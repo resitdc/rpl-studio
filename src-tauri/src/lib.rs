@@ -1,6 +1,8 @@
 pub mod core;
 pub mod features;
 
+use tauri::{Manager, WindowEvent};
+
 use crate::core::state::AppState;
 use crate::features::fs_explorer::watcher::FsWatcherState;
 use crate::features::local_server::service::LocalServerState;
@@ -20,6 +22,13 @@ pub fn run() {
         .manage(FsWatcherState::new())
         .manage(LocalServerState::new())
         .manage(TerminalState::new())
+        .on_window_event(|window, event| {
+            // Ensure no zombie php.exe or PTY shells linger after closing the main window (especially on Windows).
+            if matches!(event, WindowEvent::Destroyed) && window.label() == "main" {
+                let _ = window.state::<LocalServerState>().stop();
+                let _ = window.state::<TerminalState>().kill(None);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             features::app_info::commands::app_get_info,
             features::fs_editor::commands::fs_read_file,
@@ -40,6 +49,7 @@ pub fn run() {
             features::local_server::commands::server_stop,
             features::local_server::commands::server_status,
             features::local_server::commands::server_detect_project_type,
+            features::local_server::commands::browser_open_native_window,
             features::project_archive::commands::project_export_zip,
             features::project_templates::commands::project_get_default_dir,
             features::project_templates::commands::project_detect_installed_runtimes,
