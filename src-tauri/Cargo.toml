@@ -19,6 +19,10 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+notify = "7"
 
 # Rakoda core runtime pulled directly from the language repository.
 # Run `cargo update -p runtime` inside `src-tauri/` to pull newer commits from `main`.
