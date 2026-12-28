@@ -1,0 +1,489 @@
+import {
+  useEffect,
+  useRef,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
+import {
+  Copy,
+  Download,
+  Eye,
+  LogOut,
+  Paperclip,
+  Send,
+  Users,
+  X,
+} from 'lucide-react';
+import { cn } from '@/utils/cn';
+import {
+  getClassroomAvatarUrl,
+  useClassroomStore,
+} from '../store/classroom-store';
+import styles from './ClassroomPanel.module.scss';
+
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file lampiran'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function ClassroomPanel() {
+  const status = useClassroomStore((s) => s.status);
+  const lobbyMode = useClassroomStore((s) => s.lobbyMode);
+  const activeTab = useClassroomStore((s) => s.activeTab);
+  const isHost = useClassroomStore((s) => s.isHost);
+  const roomCode = useClassroomStore((s) => s.roomCode);
+  const joinCodeInput = useClassroomStore((s) => s.joinCodeInput);
+  const customRoomInput = useClassroomStore((s) => s.customRoomInput);
+  const students = useClassroomStore((s) => s.students);
+  const messages = useClassroomStore((s) => s.messages);
+  const unreadChatCount = useClassroomStore((s) => s.unreadChatCount);
+  const isLiveCodeSharingEnabled = useClassroomStore(
+    (s) => s.isLiveCodeSharingEnabled,
+  );
+  const watchingStudentUuid = useClassroomStore((s) => s.watchingStudentUuid);
+  const chatInput = useClassroomStore((s) => s.chatInput);
+  const pendingAttachment = useClassroomStore((s) => s.pendingAttachment);
+  const errorMessage = useClassroomStore((s) => s.errorMessage);
+  const toastMessage = useClassroomStore((s) => s.toastMessage);
+
+  const setLobbyMode = useClassroomStore((s) => s.setLobbyMode);
+  const setActiveTab = useClassroomStore((s) => s.setActiveTab);
+  const setJoinCodeInput = useClassroomStore((s) => s.setJoinCodeInput);
+  const setCustomRoomInput = useClassroomStore((s) => s.setCustomRoomInput);
+  const setChatInput = useClassroomStore((s) => s.setChatInput);
+  const setPendingAttachment = useClassroomStore((s) => s.setPendingAttachment);
+  const clearError = useClassroomStore((s) => s.clearError);
+  const hostRoom = useClassroomStore((s) => s.hostRoom);
+  const joinRoom = useClassroomStore((s) => s.joinRoom);
+  const disconnect = useClassroomStore((s) => s.disconnect);
+  const sendChat = useClassroomStore((s) => s.sendChat);
+  const downloadAttachment = useClassroomStore((s) => s.downloadAttachment);
+  const toggleLiveCodeSharing = useClassroomStore(
+    (s) => s.toggleLiveCodeSharing,
+  );
+  const watchStudent = useClassroomStore((s) => s.watchStudent);
+  const copyRoomCode = useClassroomStore((s) => s.copyRoomCode);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (activeTab === 'chat') {
+      messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
+    }
+  }, [activeTab, messages.length]);
+
+  const handleJoinSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void joinRoom();
+  };
+
+  const handleHostSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void hostRoom();
+  };
+
+  const handleChatKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void sendChat();
+    }
+  };
+
+  const handleAttachFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      useClassroomStore.setState({
+        errorMessage: 'Ukuran lampiran melebihi batas maksimal 20 MB.',
+      });
+      return;
+    }
+    try {
+      const base64 = await readFileAsBase64(file);
+      setPendingAttachment({
+        fileName: file.name,
+        fileBase64: base64,
+        sizeBytes: file.size,
+      });
+    } catch {
+      useClassroomStore.setState({
+        errorMessage: 'Gagal membaca file lampiran.',
+      });
+    }
+  };
+
+  return (
+    <div className={styles.panel}>
+      <div className={styles.header}>
+        <span>ROOM</span>
+        <Users size={13} />
+      </div>
+
+      {status !== 'connected' ? (
+        <div className={styles.lobby}>
+          <div className={styles.modeTabs} role="tablist" aria-label="Mode Room">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={lobbyMode === 'join'}
+              className={cn(
+                styles.modeTab,
+                lobbyMode === 'join' && styles.modeTabActive,
+              )}
+              onClick={() => setLobbyMode('join')}
+            >
+              Gabung
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={lobbyMode === 'host'}
+              className={cn(
+                styles.modeTab,
+                lobbyMode === 'host' && styles.modeTabActive,
+              )}
+              onClick={() => setLobbyMode('host')}
+            >
+              Buat Room
+            </button>
+          </div>
+
+          {lobbyMode === 'join' ? (
+            <form className={styles.lobbyForm} onSubmit={handleJoinSubmit}>
+              <label className={styles.fieldLabel} htmlFor="classroom-join-code">
+                Kode Room
+              </label>
+              <input
+                id="classroom-join-code"
+                type="text"
+                className={styles.input}
+                placeholder="Masukkan Kode Room..."
+                value={joinCodeInput}
+                onChange={(e) => setJoinCodeInput(e.target.value)}
+              />
+              <button
+                type="submit"
+                className={styles.primaryBtn}
+                disabled={status === 'connecting'}
+              >
+                {status === 'connecting' ? 'Menghubungkan...' : 'Gabung ke Room'}
+              </button>
+              <p className={styles.hintText}>
+                Kompatibel dengan RPL Studio (Desktop/Android) dan ekstensi
+                Rakoda Room di VS Code dalam jaringan Wi-Fi/LAN yang sama.
+              </p>
+            </form>
+          ) : (
+            <form className={styles.lobbyForm} onSubmit={handleHostSubmit}>
+              <label className={styles.fieldLabel} htmlFor="classroom-host-name">
+                Nama Room (Opsional)
+              </label>
+              <input
+                id="classroom-host-name"
+                type="text"
+                className={styles.input}
+                placeholder="Nama Room (Opsional)"
+                value={customRoomInput}
+                onChange={(e) => setCustomRoomInput(e.target.value)}
+              />
+              <button
+                type="submit"
+                className={styles.primaryBtn}
+                disabled={status === 'connecting'}
+              >
+                {status === 'connecting' ? 'Membuat Room...' : 'Buat Room Baru'}
+              </button>
+              <p className={styles.hintText}>
+                Kosongkan untuk generate kode Base32 otomatis dari IP lokal, atau
+                isi nama kustom untuk discovery UDP lokal (port 45222).
+              </p>
+            </form>
+          )}
+
+          {errorMessage ? (
+            <div className={styles.errorBox} role="alert">
+              <span>{errorMessage}</span>
+              <button
+                type="button"
+                className={styles.errorDismiss}
+                aria-label="Tutup error"
+                onClick={clearError}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          <div className={styles.activeHeader}>
+            <div className={styles.roomCodeRow}>
+              <div className={styles.roomCodeGroup}>
+                <span className={styles.roomCodeText} title={roomCode}>
+                  {roomCode}
+                </span>
+                {isHost ? <span className={styles.hostBadge}>HOST</span> : null}
+              </div>
+
+              <div className={styles.headerIconBtns}>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  title="Salin Kode Room"
+                  aria-label="Salin Kode Room"
+                  onClick={() => void copyRoomCode()}
+                >
+                  <Copy size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={cn(styles.iconBtn, styles.logoutBtn)}
+                  title="Keluar Room"
+                  aria-label="Keluar Room"
+                  onClick={() => void disconnect()}
+                >
+                  <LogOut size={14} />
+                </button>
+              </div>
+            </div>
+
+            {isHost ? (
+              <div className={styles.liveCodeSwitchRow}>
+                <label className={styles.switchLabel}>
+                  <input
+                    type="checkbox"
+                    className={styles.switchInput}
+                    checked={isLiveCodeSharingEnabled}
+                    onChange={(e) => void toggleLiveCodeSharing(e.target.checked)}
+                  />
+                  <span>Live Code</span>
+                </label>
+                <span>{isLiveCodeSharingEnabled ? 'Aktif' : 'Nonaktif'}</span>
+              </div>
+            ) : null}
+          </div>
+
+          {errorMessage ? (
+            <div className={styles.errorBox} role="alert">
+              <span>{errorMessage}</span>
+              <button
+                type="button"
+                className={styles.errorDismiss}
+                aria-label="Tutup error"
+                onClick={clearError}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+
+          <div className={styles.roomTabs} role="tablist" aria-label="Tab Room">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'students'}
+              className={cn(
+                styles.roomTabBtn,
+                activeTab === 'students' && styles.roomTabActive,
+              )}
+              onClick={() => setActiveTab('students')}
+            >
+              <span>Siswa ({students.length})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'chat'}
+              className={cn(
+                styles.roomTabBtn,
+                activeTab === 'chat' && styles.roomTabActive,
+              )}
+              onClick={() => setActiveTab('chat')}
+            >
+              <span>Chat ({messages.length})</span>
+              {unreadChatCount > 0 ? (
+                <span className={styles.unreadBadge}>{unreadChatCount}</span>
+              ) : null}
+            </button>
+          </div>
+
+          {activeTab === 'students' ? (
+            <div className={styles.studentsList}>
+              {students.length === 0 ? (
+                <div className={styles.emptyHint}>
+                  {isHost
+                    ? 'Belum ada siswa bergabung. Bagikan kode room di atas.'
+                    : 'Menunggu daftar peserta...'}
+                </div>
+              ) : (
+                students.map((stu) => {
+                  const isWatching = watchingStudentUuid === stu.uuid;
+                  return (
+                    <button
+                      key={stu.uuid}
+                      type="button"
+                      disabled={!isHost}
+                      className={cn(
+                        styles.studentRow,
+                        isHost && styles.studentRowClickable,
+                        isWatching && styles.studentRowWatching,
+                      )}
+                      title={
+                        isHost
+                          ? isWatching
+                            ? 'Klik untuk berhenti menonton kode siswa'
+                            : 'Klik untuk pantau kode siswa secara live'
+                          : stu.name
+                      }
+                      onClick={() => {
+                        if (isHost) void watchStudent(stu);
+                      }}
+                    >
+                      <div className={styles.avatarWrap}>
+                        <img
+                          src={getClassroomAvatarUrl(stu.avatar || stu.name)}
+                          alt={stu.name}
+                          className={styles.avatarImg}
+                        />
+                        <span className={styles.onlineDot} />
+                      </div>
+                      <div className={styles.studentMeta}>
+                        <span className={styles.studentName}>{stu.name}</span>
+                        <span className={styles.studentSub}>
+                          {isWatching ? 'Sedang dipantau...' : 'Online'}
+                        </span>
+                      </div>
+                      {isHost ? (
+                        <Eye size={14} className={styles.watchIcon} />
+                      ) : null}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+            <div className={styles.chatContainer}>
+              <div className={styles.messagesList}>
+                {messages.length === 0 ? (
+                  <div className={styles.emptyHint}>
+                    Belum ada pesan. Mulai diskusi kelas di sini.
+                  </div>
+                ) : (
+                  messages.map((msg, idx) => (
+                    <div
+                      key={`${msg.uuid}-${msg.timestamp ?? idx}-${idx}`}
+                      className={cn(
+                        styles.messageWrap,
+                        msg.isMine ? styles.messageMine : styles.messageOther,
+                      )}
+                    >
+                      {!msg.isMine ? (
+                        <span className={styles.messageSender}>{msg.name}</span>
+                      ) : null}
+                      <div
+                        className={cn(
+                          styles.bubble,
+                          msg.isMine ? styles.bubbleMine : styles.bubbleOther,
+                        )}
+                      >
+                        {msg.text ? <div>{msg.text}</div> : null}
+                        {msg.fileName && msg.fileBase64 ? (
+                          <button
+                            type="button"
+                            className={styles.attachmentChip}
+                            onClick={() =>
+                              void downloadAttachment(
+                                msg.fileName!,
+                                msg.fileBase64!,
+                              )
+                            }
+                          >
+                            <Download size={12} />
+                            <span>{msg.fileName}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+
+              {pendingAttachment ? (
+                <div className={styles.pendingAttachmentBar}>
+                  <span className={styles.pendingName}>
+                    Lampiran: {pendingAttachment.fileName}
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.iconBtn}
+                    aria-label="Hapus lampiran"
+                    onClick={() => setPendingAttachment(null)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ) : null}
+
+              <div className={styles.chatInputBar}>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  className={styles.hiddenFileInput}
+                  onChange={(e) => void handleAttachFile(e)}
+                />
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  title="Lampirkan File (maks 20 MB)"
+                  aria-label="Lampirkan File"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Paperclip size={15} />
+                </button>
+                <textarea
+                  rows={1}
+                  className={styles.chatTextarea}
+                  placeholder="Ketik pesan..."
+                  aria-label="Pesan Chat"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={handleChatKeyDown}
+                />
+                <button
+                  type="button"
+                  className={styles.sendCircleBtn}
+                  title="Kirim Pesan"
+                  aria-label="Kirim Pesan"
+                  disabled={!chatInput.trim() && !pendingAttachment}
+                  onClick={() => void sendChat()}
+                >
+                  <Send size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {toastMessage ? (
+        <div className={styles.toast} role="status">
+          {toastMessage}
+        </div>
+      ) : null}
+    </div>
+  );
+}
