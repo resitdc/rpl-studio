@@ -63,7 +63,7 @@ jobs:
           fi
 
       - name: 🏗️ Build APK
-        run: flutter build apk --release
+        run: flutter build apk --release --android-skip-build-dependency-validation
 
       - name: 🏷️ Get App Version and Rename
         run: |
