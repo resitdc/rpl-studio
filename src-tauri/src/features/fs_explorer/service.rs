@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use crate::core::error::{AppError, AppResult};
 use crate::features::fs_explorer::models::{
-    CreateEntryRequest, DeleteEntryRequest, FsEntry, ReadDirRequest, RenameEntryRequest,
+    CreateEntryRequest, DeleteEntryRequest, FsEntry, ImportFilesRequest, ImportFilesResponse,
+    ReadDirRequest, RenameEntryRequest,
 };
 
 fn validate_entry_name(name: &str) -> AppResult<&str> {
@@ -36,6 +37,22 @@ fn entry_from_path(path: &Path, is_dir: bool) -> FsEntry {
         is_dir,
         extension,
     }
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> AppResult<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else if file_type.is_file() {
+            fs::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn read_dir(req: ReadDirRequest) -> AppResult<Vec<FsEntry>> {
@@ -152,6 +169,42 @@ pub fn delete_entry(req: DeleteEntryRequest) -> AppResult<()> {
     Ok(())
 }
 
+pub fn import_files(req: ImportFilesRequest) -> AppResult<ImportFilesResponse> {
+    let target_dir = PathBuf::from(&req.target_dir);
+    if !target_dir.is_dir() {
+        return Err(AppError::InvalidInput(
+            "Folder tujuan impor tidak valid.".into(),
+        ));
+    }
+
+    let mut imported_paths = Vec::new();
+    for raw_src in &req.source_paths {
+        let src = PathBuf::from(raw_src);
+        if !src.exists() {
+            continue;
+        }
+        let Some(file_name) = src.file_name() else {
+            continue;
+        };
+        let dst = target_dir.join(file_name);
+        if dst == src {
+            continue;
+        }
+        if src.is_dir() {
+            copy_dir_recursive(&src, &dst)?;
+        } else if src.is_file() {
+            fs::copy(&src, &dst)?;
+        }
+        imported_paths.push(dst.to_string_lossy().into_owned());
+    }
+
+    let count = imported_paths.len();
+    Ok(ImportFilesResponse {
+        imported_paths,
+        count,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,14 +246,12 @@ mod tests {
         let root = make_temp_dir("crud");
         let root_str = root.to_string_lossy().into_owned();
 
-        // Reject path traversal
         assert!(create_file(CreateEntryRequest {
             parent_path: root_str.clone(),
             name: "../evil.rpl".into(),
         })
         .is_err());
 
-        // Create file & reject duplicate
         let created = create_file(CreateEntryRequest {
             parent_path: root_str.clone(),
             name: "main.rpl".into(),
@@ -213,7 +264,6 @@ mod tests {
         })
         .is_err());
 
-        // Rename file
         let renamed = rename_entry(RenameEntryRequest {
             old_path: created.path,
             new_name: "app.rpl".into(),
@@ -221,10 +271,44 @@ mod tests {
         .unwrap();
         assert_eq!(renamed.name, "app.rpl");
 
-        // Delete file
         delete_entry(DeleteEntryRequest { path: renamed.path }).unwrap();
         assert!(!root.join("app.rpl").exists());
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn import_files_copies_files_and_folders() {
+        let src_dir = make_temp_dir("import_src");
+        let dst_dir = make_temp_dir("import_dst");
+
+        let src_file = src_dir.join("hello.rpl");
+        fs::write(&src_file, "cetak \"halo\"").unwrap();
+
+        let src_sub = src_dir.join("assets");
+        fs::create_dir(&src_sub).unwrap();
+        fs::write(src_sub.join("note.txt"), "ok").unwrap();
+
+        let res = import_files(ImportFilesRequest {
+            target_dir: dst_dir.to_string_lossy().into_owned(),
+            source_paths: vec![
+                src_file.to_string_lossy().into_owned(),
+                src_sub.to_string_lossy().into_owned(),
+            ],
+        })
+        .unwrap();
+
+        assert_eq!(res.count, 2);
+        assert_eq!(
+            fs::read_to_string(dst_dir.join("hello.rpl")).unwrap(),
+            "cetak \"halo\""
+        );
+        assert_eq!(
+            fs::read_to_string(dst_dir.join("assets").join("note.txt")).unwrap(),
+            "ok"
+        );
+
+        fs::remove_dir_all(&src_dir).unwrap();
+        fs::remove_dir_all(&dst_dir).unwrap();
     }
 }

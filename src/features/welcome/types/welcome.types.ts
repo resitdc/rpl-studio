@@ -6,13 +6,22 @@ export interface RecentProject {
   lastOpened: number;
 }
 
+export interface ExportZipResponse {
+  outputPath: string;
+  fileName: string;
+  fileCount: number;
+}
+
 export interface WelcomeState {
   appInfo: AppInfo | null;
   recentProjects: RecentProject[];
+  exportingPath: string | null;
   noticeMessage: string | null;
+  noticeTone: 'info' | 'error';
   loadAppInfo: () => Promise<void>;
   loadRecentProjects: () => void;
   recordRecentProject: (path: string) => void;
   removeRecentProject: (path: string) => void;
-  setNotice: (message: string | null) => void;
+  exportRecentProject: (path: string) => Promise<void>;
+  setNotice: (message: string | null, tone?: 'info' | 'error') => void;
 }

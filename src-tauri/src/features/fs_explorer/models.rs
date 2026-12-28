@@ -36,3 +36,29 @@ pub struct RenameEntryRequest {
 pub struct DeleteEntryRequest {
     pub path: String,
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFilesRequest {
+    pub target_dir: String,
+    pub source_paths: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFilesResponse {
+    pub imported_paths: Vec<String>,
+    pub count: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchDirRequest {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsChangedEvent {
+    pub root_path: String,
+}

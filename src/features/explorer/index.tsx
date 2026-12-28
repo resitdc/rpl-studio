@@ -1,7 +1,12 @@
+import { listen } from '@tauri-apps/api/event';
 import { FileCode2 } from 'lucide-react';
+import { eventBus } from '@/core/events';
+import { isTauriRuntime } from '@/core/ipc';
 import type { FeatureModule } from '@/core/registry';
 import { ExplorerSidebar } from './components/ExplorerSidebar';
 import { useExplorerStore } from './store/explorer-store';
+
+let disposers: Array<() => void> = [];
 
 export const explorerFeature: FeatureModule = {
   id: 'explorer',
@@ -33,10 +38,41 @@ export const explorerFeature: FeatureModule = {
       },
     },
     {
+      id: 'explorer.importFiles',
+      title: 'Impor File ke Proyek',
+      category: 'Explorer',
+      handler: () => useExplorerStore.getState().importFilesViaDialog(),
+    },
+    {
       id: 'explorer.refresh',
       title: 'Refresh File Explorer',
       category: 'Explorer',
       handler: () => useExplorerStore.getState().refreshAll(),
     },
   ],
+  onInit: () => {
+    for (const dispose of disposers) dispose();
+    disposers = [
+      eventBus.on('workspace:closed', () => {
+        void useExplorerStore.getState().stopWatching();
+      }),
+    ];
+
+    if (isTauriRuntime()) {
+      void listen('fs:changed', () => {
+        void useExplorerStore.getState().refreshAll();
+      })
+        .then((unlisten) => {
+          disposers.push(unlisten);
+        })
+        .catch(() => {
+          // Ignore if Tauri event API is unavailable.
+        });
+    }
+  },
+  onDispose: () => {
+    for (const dispose of disposers) dispose();
+    disposers = [];
+    void useExplorerStore.getState().stopWatching();
+  },
 };

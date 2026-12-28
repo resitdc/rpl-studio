@@ -64,4 +64,25 @@ describe('Explorer Feature & Project Workbench', () => {
     expect(onOpen).toHaveBeenCalledWith({ path: '/demo/main.rpl' });
     unsubscribe();
   });
+
+  it('imports dropped files and shows success toast', async () => {
+    vi.spyOn(explorerIpc, 'readDirectory').mockResolvedValue([]);
+    vi.spyOn(editorIpc, 'findWorkspaceEntryFile').mockResolvedValue(null);
+    const importSpy = vi.spyOn(explorerIpc, 'importFiles').mockResolvedValue({
+      importedPaths: ['/demo/a.rpl', '/demo/b.rpl'],
+      count: 2,
+    });
+
+    await act(async () => {
+      await useExplorerStore.getState().setRootPath('/demo');
+    });
+    render(<App />);
+
+    await act(async () => {
+      await useExplorerStore.getState().importDroppedPaths(['/tmp/a.rpl', '/tmp/b.rpl']);
+    });
+
+    expect(importSpy).toHaveBeenCalledWith('/demo', ['/tmp/a.rpl', '/tmp/b.rpl']);
+    expect(screen.getByText('Berhasil mengimpor 2 file')).toBeInTheDocument();
+  });
 });

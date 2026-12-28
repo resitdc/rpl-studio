@@ -2,6 +2,7 @@ pub mod core;
 pub mod features;
 
 use crate::core::state::AppState;
+use crate::features::fs_explorer::watcher::FsWatcherState;
 
 /// Composition root for RPL Studio (shared by Desktop and Android/iOS).
 ///
@@ -14,6 +15,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
+        .manage(FsWatcherState::new())
         .invoke_handler(tauri::generate_handler![
             features::app_info::commands::app_get_info,
             features::fs_editor::commands::fs_read_file,
@@ -24,6 +26,10 @@ pub fn run() {
             features::fs_explorer::commands::fs_create_dir,
             features::fs_explorer::commands::fs_rename_entry,
             features::fs_explorer::commands::fs_delete_entry,
+            features::fs_explorer::commands::fs_import_files,
+            features::fs_explorer::commands::fs_watch_dir,
+            features::fs_explorer::commands::fs_unwatch_dir,
+            features::project_archive::commands::project_export_zip,
             features::rakoda_runner::commands::rakoda_execute,
         ])
         .run(tauri::generate_context!())

@@ -1,6 +1,6 @@
 import { open } from '@tauri-apps/plugin-dialog';
 import { invokeCommand, isTauriRuntime, TauriIpcError } from '@/core/ipc';
-import type { FsEntry } from '../types/explorer.types';
+import type { FsEntry, ImportFilesResponse } from '../types/explorer.types';
 
 export async function pickWorkspaceFolder(): Promise<string | null> {
   if (!isTauriRuntime()) {
@@ -15,6 +15,24 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
     title: 'Pilih Folder Proyek',
   });
   return typeof selected === 'string' ? selected : null;
+}
+
+export async function pickFilesToImport(): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    throw new TauriIpcError(
+      'NOT_IN_TAURI',
+      'Impor file membutuhkan runtime Tauri (jalankan dengan pnpm tauri:dev).',
+    );
+  }
+  const selected = await open({
+    directory: false,
+    multiple: true,
+    title: 'Impor File',
+  });
+  if (Array.isArray(selected)) {
+    return selected.filter((item): item is string => typeof item === 'string');
+  }
+  return typeof selected === 'string' ? [selected] : [];
 }
 
 export function readDirectory(path: string, includeHidden = false): Promise<FsEntry[]> {
@@ -49,4 +67,26 @@ export function deleteEntry(path: string): Promise<void> {
   return invokeCommand<void, { request: { path: string } }>('fs_delete_entry', {
     request: { path },
   });
+}
+
+export function importFiles(
+  targetDir: string,
+  sourcePaths: string[],
+): Promise<ImportFilesResponse> {
+  return invokeCommand<
+    ImportFilesResponse,
+    { request: { targetDir: string; sourcePaths: string[] } }
+  >('fs_import_files', {
+    request: { targetDir, sourcePaths },
+  });
+}
+
+export function startWatchingDir(path: string): Promise<void> {
+  return invokeCommand<void, { request: { path: string } }>('fs_watch_dir', {
+    request: { path },
+  });
+}
+
+export function stopWatchingDir(): Promise<void> {
+  return invokeCommand<void>('fs_unwatch_dir');
 }

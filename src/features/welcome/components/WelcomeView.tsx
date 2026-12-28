@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import {
+  Archive,
   Clock,
   Cpu,
   FolderOpen,
@@ -30,9 +31,12 @@ function formatRelativeTime(timestamp: number): string {
 
 export function WelcomeView() {
   const recentProjects = useWelcomeStore((s) => s.recentProjects);
+  const exportingPath = useWelcomeStore((s) => s.exportingPath);
   const noticeMessage = useWelcomeStore((s) => s.noticeMessage);
+  const noticeTone = useWelcomeStore((s) => s.noticeTone);
   const loadAppInfo = useWelcomeStore((s) => s.loadAppInfo);
   const removeRecentProject = useWelcomeStore((s) => s.removeRecentProject);
+  const exportRecentProject = useWelcomeStore((s) => s.exportRecentProject);
   const setNotice = useWelcomeStore((s) => s.setNotice);
 
   useEffect(() => {
@@ -123,7 +127,13 @@ export function WelcomeView() {
         </section>
 
         {noticeMessage ? (
-          <div className={styles.noticeBar} role="status">
+          <div
+            className={cn(
+              styles.noticeBar,
+              noticeTone === 'error' && styles.noticeBarError,
+            )}
+            role="status"
+          >
             <span>{noticeMessage}</span>
             <button
               type="button"
@@ -175,18 +185,33 @@ export function WelcomeView() {
                       {project.path} &nbsp;•&nbsp; {formatRelativeTime(project.lastOpened)}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className={styles.recentActionBtn}
-                    title="Hapus dari recent"
-                    aria-label={`Hapus ${project.name} dari recent`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removeRecentProject(project.path);
-                    }}
-                  >
-                    <X size={14} />
-                  </button>
+                  <div className={styles.recentActions}>
+                    <button
+                      type="button"
+                      className={styles.recentActionBtn}
+                      title="Export ke ZIP"
+                      aria-label={`Export ${project.name} ke ZIP`}
+                      disabled={exportingPath === project.path}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void exportRecentProject(project.path);
+                      }}
+                    >
+                      <Archive size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.recentActionBtn}
+                      title="Hapus dari recent"
+                      aria-label={`Hapus ${project.name} dari recent`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeRecentProject(project.path);
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
