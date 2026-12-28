@@ -48,6 +48,8 @@ pub fn run() {
             features::terminal::commands::terminal_resize,
             features::terminal::commands::terminal_kill,
             features::terminal::commands::terminal_run_console_command,
+            features::viewers::commands::viewer_read_binary,
+            features::viewers::commands::viewer_read_spreadsheet,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RPL Studio");

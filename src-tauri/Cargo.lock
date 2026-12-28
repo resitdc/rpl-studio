@@ -5758,6 +5758,7 @@ dependencies = [
 name = "rpl-studio"
 version = "6.0.0-alpha.1"
 dependencies = [
+ "calamine",
  "flate2",
  "notify",
  "portable-pty",
