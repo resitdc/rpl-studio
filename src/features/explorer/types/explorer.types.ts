@@ -5,6 +5,11 @@ export interface FsEntry {
   extension: string | null;
 }
 
+export interface ImportFilesResponse {
+  importedPaths: string[];
+  count: number;
+}
+
 export type ExplorerDialogState =
   | { kind: 'create-file'; parentPath: string }
   | { kind: 'create-dir'; parentPath: string }
@@ -19,7 +24,9 @@ export interface ExplorerState {
   expandedPaths: Record<string, boolean>;
   selectedPath: string | null;
   isLoading: boolean;
+  isDragOver: boolean;
   errorMessage: string | null;
+  toastMessage: string | null;
   dialog: ExplorerDialogState;
 
   openFolderDialog: () => Promise<void>;
@@ -30,6 +37,11 @@ export interface ExplorerState {
   toggleDir: (entry: FsEntry) => Promise<void>;
   selectEntry: (entry: FsEntry) => void;
   getTargetParentPath: () => string | null;
+
+  importFilesViaDialog: () => Promise<void>;
+  importDroppedPaths: (sourcePaths: string[]) => Promise<void>;
+  setDragOver: (active: boolean) => void;
+  stopWatching: () => Promise<void>;
 
   openDialog: (dialog: ExplorerDialogState) => void;
   closeDialog: () => void;
