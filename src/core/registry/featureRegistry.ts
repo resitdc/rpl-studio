@@ -20,6 +20,7 @@ interface FeatureRegistryState {
   mainViews: MainViewContribution[];
   titleBarActions: TitleBarActionContribution[];
   bottomPanels: BottomPanelContribution[];
+  bottomAccessories: OverlayContribution[];
   statusBarItems: StatusBarContribution[];
   overlays: OverlayContribution[];
   registerFeature: (feature: FeatureModule) => void;
@@ -41,6 +42,7 @@ function buildRegistryCollections(features: FeatureModule[]) {
     mainViews: features.flatMap((f) => f.mainViews ?? []).sort(byOrder),
     titleBarActions: features.flatMap((f) => f.titleBarActions ?? []).sort(byOrder),
     bottomPanels: features.flatMap((f) => f.bottomPanels ?? []).sort(byOrder),
+    bottomAccessories: features.flatMap((f) => f.bottomAccessories ?? []).sort(byOrder),
     statusBarItems: features.flatMap((f) => f.statusBarItems ?? []).sort(byOrder),
     overlays: features.flatMap((f) => f.overlays ?? []).sort(byOrder),
   };
@@ -54,6 +56,7 @@ export const useFeatureRegistry = create<FeatureRegistryState>((set, get) => ({
   mainViews: [],
   titleBarActions: [],
   bottomPanels: [],
+  bottomAccessories: [],
   statusBarItems: [],
   overlays: [],
 

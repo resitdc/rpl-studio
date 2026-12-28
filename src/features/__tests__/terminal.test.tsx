@@ -1,0 +1,120 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/app';
+import { useLayoutStore } from '@/components/layouts';
+import { eventBus } from '@/core/events';
+import { MOBILE_CODING_SYMBOLS } from '@/features/terminal/components/MobileSymbolBar';
+import { useTerminalStore } from '@/features/terminal/store/terminal-store';
+
+describe('Integrated Terminal & Mobile Coding Symbol Bar', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    useTerminalStore.setState({
+      cwd: '/demo',
+      sessionId: 'browser-console',
+      mode: 'console',
+      shell: 'rpl-console',
+      fontSize: 12,
+      isLowEndMode: false,
+      isTerminalFocused: false,
+      consoleLines: ['Selamat datang di RPL Studio Terminal!'],
+      consoleInput: '',
+      detectedServerUrl: null,
+      toastMessage: null,
+      errorMessage: null,
+    });
+    useLayoutStore.setState({
+      activeScreen: 'project',
+      projectPath: '/demo',
+      projectName: 'demo',
+      activeSidebarId: 'explorer.tree',
+      activeWorkspaceId: null,
+      isSidebarOpen: false,
+      isPanelOpen: true,
+      isExitConfirmOpen: false,
+    });
+  });
+
+  it('auto-detects localhost server URLs in terminal output and opens browser on BUKA BROWSER', () => {
+    const browserSpy = vi.fn();
+    const off = eventBus.on('browser:openUrl', browserSpy);
+
+    render(<App />);
+
+    act(() => {
+      eventBus.emit('terminal:write', {
+        text: 'PHP Development Server started at http://localhost:8000\r\n',
+        openPanel: true,
+      });
+    });
+
+    expect(screen.getByText(/Web Server terdeteksi berjalan di/i)).toBeInTheDocument();
+    expect(screen.getByText('http://localhost:8000')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'BUKA BROWSER' }));
+
+    expect(browserSpy).toHaveBeenCalledWith({ url: 'http://localhost:8000' });
+    expect(useLayoutStore.getState().activeWorkspaceId).toBe('browser.workspace');
+    off();
+  });
+
+  it('copies terminal output and clears terminal via header actions, and caps lines at 70 in Low-End Mode', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(<App />);
+
+    act(() => {
+      useTerminalStore.getState().applySettings(12, true);
+      const manyLines = Array.from({ length: 120 }, (_, i) => `line-${i}`).join('\n');
+      useTerminalStore.getState().appendOutput(manyLines);
+    });
+
+    expect(useTerminalStore.getState().consoleLines.length).toBeLessThanOrEqual(70);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Salin Output Terminal' }));
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Terminal output disalin ke clipboard')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bersihkan Terminal' }));
+    expect(useTerminalStore.getState().consoleLines).toHaveLength(0);
+  });
+
+  it('routes Mobile Coding Symbol Bar taps to terminal when focused or editor:insertText otherwise', () => {
+    expect(MOBILE_CODING_SYMBOLS).toHaveLength(16);
+
+    const insertSpy = vi.fn();
+    const off = eventBus.on('editor:insertText', insertSpy);
+
+    render(<App />);
+
+    // Editor focused (default) -> emits editor:insertText
+    fireEvent.click(screen.getByRole('button', { name: 'Sisipkan simbol {' }));
+    expect(insertSpy).toHaveBeenCalledWith({ text: '{' });
+
+    // Terminal focused -> appends to terminal input
+    act(() => {
+      useTerminalStore.getState().setTerminalFocused(true);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Sisipkan simbol ;' }));
+    expect(useTerminalStore.getState().consoleInput).toBe(';');
+
+    off();
+  });
+
+  it('toggles terminal dock with Ctrl+J shortcut', () => {
+    render(<App />);
+    expect(useLayoutStore.getState().isPanelOpen).toBe(true);
+
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
+    expect(useLayoutStore.getState().isPanelOpen).toBe(false);
+
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
+    expect(useLayoutStore.getState().isPanelOpen).toBe(true);
+  });
+});

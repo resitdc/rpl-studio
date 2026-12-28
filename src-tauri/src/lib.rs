@@ -3,6 +3,7 @@ pub mod features;
 
 use crate::core::state::AppState;
 use crate::features::fs_explorer::watcher::FsWatcherState;
+use crate::features::terminal::service::TerminalState;
 
 /// Composition root for RPL Studio (shared by Desktop and Android/iOS).
 ///
@@ -16,6 +17,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
         .manage(FsWatcherState::new())
+        .manage(TerminalState::new())
         .invoke_handler(tauri::generate_handler![
             features::app_info::commands::app_get_info,
             features::fs_editor::commands::fs_read_file,
@@ -36,6 +38,11 @@ pub fn run() {
             features::project_templates::commands::project_detect_installed_runtimes,
             features::project_templates::commands::project_create_from_template,
             features::rakoda_runner::commands::rakoda_execute,
+            features::terminal::commands::terminal_spawn,
+            features::terminal::commands::terminal_write,
+            features::terminal::commands::terminal_resize,
+            features::terminal::commands::terminal_kill,
+            features::terminal::commands::terminal_run_console_command,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RPL Studio");

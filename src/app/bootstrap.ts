@@ -5,6 +5,7 @@ import { identityFeature } from '@/features/identity';
 import { projectTemplatesFeature } from '@/features/project_templates';
 import { searchFeature } from '@/features/search';
 import { settingsFeature } from '@/features/settings';
+import { terminalFeature } from '@/features/terminal';
 import { welcomeFeature } from '@/features/welcome';
 
 let bootstrapped = false;
@@ -27,6 +28,7 @@ export function bootstrapFeatures(): void {
     explorerFeature,
     searchFeature,
     editorFeature,
+    terminalFeature,
     welcomeFeature,
     projectTemplatesFeature,
     identityFeature,

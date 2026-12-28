@@ -6,6 +6,7 @@ import {
 } from './components/EditorStatusBarItems';
 import { EditorTitleBarActions } from './components/EditorTitleBarActions';
 import { EditorWorkspace } from './components/EditorWorkspace';
+import { insertTextAtMonacoCursor } from './services/monaco-bridge';
 import { useEditorStore } from './store/editor-store';
 
 let disposers: Array<() => void> = [];
@@ -92,6 +93,9 @@ export const editorFeature: FeatureModule = {
       }),
       eventBus.on('files:replaced', ({ paths }) => {
         void useEditorStore.getState().reloadCleanTabs(paths);
+      }),
+      eventBus.on('editor:insertText', ({ text }) => {
+        insertTextAtMonacoCursor(text);
       }),
       eventBus.on('settings:changed', (s) => {
         useEditorStore.getState().applySettings({

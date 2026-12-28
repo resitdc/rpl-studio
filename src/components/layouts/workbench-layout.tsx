@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from 'react';
+import { createElement, useEffect, type ReactNode } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
@@ -33,6 +33,7 @@ export function WorkbenchLayout() {
   const mainViews = useFeatureRegistry((s) => s.mainViews);
   const titleBarActions = useFeatureRegistry((s) => s.titleBarActions);
   const bottomPanels = useFeatureRegistry((s) => s.bottomPanels);
+  const bottomAccessories = useFeatureRegistry((s) => s.bottomAccessories);
   const statusBarItems = useFeatureRegistry((s) => s.statusBarItems);
   const overlays = useFeatureRegistry((s) => s.overlays);
 
@@ -53,6 +54,19 @@ export function WorkbenchLayout() {
   const togglePanel = useLayoutStore((s) => s.togglePanel);
   const setExitConfirmOpen = useLayoutStore((s) => s.setExitConfirmOpen);
   const exitToWelcome = useLayoutStore((s) => s.exitToWelcome);
+
+  // Ctrl/Cmd+J toggles the integrated terminal dock (matching Flutter parity)
+  useEffect(() => {
+    if (activeScreen !== 'project') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'j') {
+        event.preventDefault();
+        togglePanel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeScreen, togglePanel]);
 
   if (activeScreen === 'welcome' && welcomeScreen) {
     return (
@@ -124,6 +138,7 @@ export function WorkbenchLayout() {
   const WorkspaceComponent = currentWorkspace?.component;
   const MainComponent = currentMain?.component;
   const PanelComponent = currentPanel?.component;
+  const PanelHeaderActions = currentPanel?.headerActions;
 
   return (
     <div className={styles.shell}>
@@ -276,6 +291,14 @@ export function WorkbenchLayout() {
                       </div>
                     ) : null}
                   </div>
+                  {isPanelOpen && PanelHeaderActions ? (
+                    <div
+                      className={styles.terminalHeaderRight}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {createElement(PanelHeaderActions)}
+                    </div>
+                  ) : null}
                 </div>
 
                 {isPanelOpen ? (
@@ -284,12 +307,16 @@ export function WorkbenchLayout() {
                       <PanelComponent />
                     ) : (
                       <div className={styles.terminalPlaceholder}>
-                        Terminal terintegrasi (xterm.js + PTY) akan hadir di Fase 2.
+                        Terminal tidak tersedia.
                       </div>
                     )}
                   </div>
                 ) : null}
               </section>
+
+              {bottomAccessories.map((acc) =>
+                createElement(acc.component, { key: acc.id }),
+              )}
             </div>
           </div>
         )}

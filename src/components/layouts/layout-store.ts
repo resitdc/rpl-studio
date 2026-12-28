@@ -117,3 +117,21 @@ eventBus.on('settings:changed', ({ terminalHeight, isLowEndMode }) => {
     document.documentElement.dataset.lowEnd = String(isLowEndMode);
   }
 });
+
+eventBus.on('terminal:open', () => {
+  useLayoutStore.setState({ isPanelOpen: true });
+});
+
+eventBus.on('terminal:toggle', () => {
+  useLayoutStore.getState().togglePanel();
+});
+
+eventBus.on('terminal:write', ({ openPanel }) => {
+  if (openPanel) {
+    useLayoutStore.setState({ isPanelOpen: true });
+  }
+});
+
+eventBus.on('browser:openUrl', () => {
+  useLayoutStore.setState({ activeWorkspaceId: 'browser.workspace' });
+});
