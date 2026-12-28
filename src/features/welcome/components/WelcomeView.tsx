@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { Play } from 'lucide-react';
-import { Button } from '@shared/ui';
-import { useWelcomeStore } from '../store/welcomeStore';
+import rakodaLogo from '@/assets/logos/rakoda-white.svg';
+import { Button } from '@/components/ui';
+import { useWelcomeStore } from '../store/welcome-store';
 import styles from './WelcomeView.module.scss';
 
 export function WelcomeView() {
@@ -22,11 +23,7 @@ export function WelcomeView() {
   return (
     <div className={styles.container}>
       <header className={styles.hero}>
-        <img
-          src="/brand/rakoda-white.svg"
-          alt="Rakoda Logo"
-          className={styles.logo}
-        />
+        <img src={rakodaLogo} alt="Rakoda Logo" className={styles.logo} />
         <div>
           <h1 className={styles.title}>RPL Studio v2</h1>
           <p className={styles.subtitle}>

@@ -1,5 +1,5 @@
-import type { AppInfo } from '@core/ipc';
-import type { AsyncStatus } from '@shared/types/result';
+import type { AppInfo } from '@/core/ipc';
+import type { AsyncStatus } from '@/types/result';
 
 export interface ExecuteRakodaResponse {
   output: string;

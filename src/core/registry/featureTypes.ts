@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from 'react';
-import type { CommandDefinition } from '@core/commands';
+import type { CommandDefinition } from '@/core/commands';
 
 export interface SidebarViewContribution {
   id: string;

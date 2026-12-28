@@ -1,7 +1,8 @@
 import { Sparkles } from 'lucide-react';
-import type { FeatureModule } from '@core/registry';
+import type { FeatureModule } from '@/core/registry';
+import { WelcomeSidebar } from './components/WelcomeSidebar';
 import { WelcomeView } from './components/WelcomeView';
-import { useWelcomeStore } from './store/welcomeStore';
+import { useWelcomeStore } from './store/welcome-store';
 
 function WelcomeStatusItem() {
   const version = useWelcomeStore((s) => s.appInfo?.version);
@@ -17,12 +18,7 @@ export const welcomeFeature: FeatureModule = {
       title: 'Beranda',
       icon: <Sparkles size={18} />,
       order: 1,
-      component: () => (
-        <div style={{ padding: '12px', color: 'var(--color-text-secondary)' }}>
-          Selamat datang di RPL Studio v2. Tambahkan fitur baru secara terisolasi di{' '}
-          <code>src/features/</code>.
-        </div>
-      ),
+      component: WelcomeSidebar,
     },
   ],
   mainViews: [

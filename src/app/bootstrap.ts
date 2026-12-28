@@ -1,5 +1,5 @@
-import { useFeatureRegistry } from '@core/registry';
-import { welcomeFeature } from '@features/welcome';
+import { useFeatureRegistry } from '@/core/registry';
+import { welcomeFeature } from '@/features/welcome';
 
 let bootstrapped = false;
 
@@ -7,7 +7,7 @@ let bootstrapped = false;
  * Single Composition Root for all RPL Studio features.
  *
  * To add a new feature:
- * 1. Create `src/features/<feature-name>/` with a public `index.ts` exporting `FeatureModule`.
+ * 1. Create `src/features/<feature-name>/` with a public `index.tsx` exporting `FeatureModule`.
  * 2. Import and register it in the array below.
  * Never modify other features when adding a new one.
  */

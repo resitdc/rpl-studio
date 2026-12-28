@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { AppErrorPayload } from '@shared/types/result';
+import type { AppErrorPayload } from '@/types/result';
 
 export class TauriIpcError extends Error {
   readonly code: string;

@@ -12,7 +12,7 @@ export default tseslint.config(
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['src/**/*.{ts,tsx}'],
     languageOptions: {
-      ecmaVersion: 2022,
+      ecmaVersion: 2023,
       globals: globals.browser,
     },
     plugins: {
@@ -22,9 +22,10 @@ export default tseslint.config(
     settings: {
       'boundaries/include': ['src/**/*'],
       'boundaries/elements': [
+        { type: 'entry', pattern: 'src/main.tsx', mode: 'full' },
         { type: 'app', pattern: 'src/app/**/*', mode: 'full' },
-        { type: 'core', pattern: 'src/core/**/*', mode: 'full' },
-        { type: 'shared', pattern: 'src/shared/**/*', mode: 'full' },
+        { type: 'testing', pattern: 'src/testing/**/*', mode: 'full' },
+        { type: 'feature-test', pattern: 'src/features/__tests__/**/*', mode: 'full' },
         {
           type: 'feature-public',
           pattern: 'src/features/*/index.{ts,tsx}',
@@ -37,21 +38,29 @@ export default tseslint.config(
           capture: ['featureName'],
           mode: 'full',
         },
+        { type: 'layout', pattern: 'src/components/layouts/**/*', mode: 'full' },
+        { type: 'ui', pattern: 'src/components/{ui,errors}/**/*', mode: 'full' },
+        { type: 'core', pattern: 'src/core/**/*', mode: 'full' },
+        {
+          type: 'shared',
+          pattern: 'src/{assets,config,hooks,lib,styles,types,utils}/**/*',
+          mode: 'full',
+        },
       ],
       'import/resolver': {
         typescript: {
           alwaysTryTypes: true,
+          project: './tsconfig.app.json',
         },
       },
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      // Strict Architectural Isolation Rules:
-      // 1. `shared` is pure — cannot depend on `core`, `features`, or `app`.
-      // 2. `core` is the IDE kernel — cannot depend on `features` or `app`.
-      // 3. `features/<A>` can ONLY import `shared`, `core`, and its own internals —
-      //    NEVER another feature (`features/<B>`).
-      // 4. Only `app` (the composition root) may import `feature-public` (`features/*/index.ts`).
+      // Strict Bulletproof React + Zero Cross-Feature Coupling Rules:
+      // 1. `shared` & `ui` (atoms/molecules/organisms) are pure — never import `core`, `layout`, `features`, or `app`.
+      // 2. `core` & `layout` never import `features` or `app`.
+      // 3. `features/<A>` can ONLY import `shared`, `ui`, `core`, and its own internals — NEVER `features/<B>`.
+      // 4. Only `app` (composition root) may import `feature-public` (`src/features/*/index.tsx`).
       'boundaries/element-types': [
         'error',
         {
@@ -62,13 +71,22 @@ export default tseslint.config(
               allow: ['shared'],
             },
             {
+              from: 'ui',
+              allow: ['shared', 'ui'],
+            },
+            {
               from: 'core',
               allow: ['shared', 'core'],
+            },
+            {
+              from: 'layout',
+              allow: ['shared', 'ui', 'core', 'layout'],
             },
             {
               from: ['feature-public', 'feature-internal'],
               allow: [
                 'shared',
+                'ui',
                 'core',
                 ['feature-internal', { featureName: '${from.featureName}' }],
                 ['feature-public', { featureName: '${from.featureName}' }],
@@ -76,7 +94,15 @@ export default tseslint.config(
             },
             {
               from: 'app',
-              allow: ['shared', 'core', 'app', 'feature-public'],
+              allow: ['shared', 'ui', 'core', 'layout', 'app', 'feature-public'],
+            },
+            {
+              from: 'entry',
+              allow: ['shared', 'app'],
+            },
+            {
+              from: ['testing', 'feature-test'],
+              allow: ['shared', 'ui', 'core', 'layout', 'app', 'feature-public', 'testing'],
             },
           ],
         },

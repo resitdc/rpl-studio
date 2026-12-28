@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { commandRegistry } from '@core/commands';
+import { commandRegistry } from '@/core/commands';
 import type {
   BottomPanelContribution,
   FeatureModule,
