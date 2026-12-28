@@ -1,50 +1,40 @@
-# RPL Studio
+# RPL Studio v2 (Tauri v2)
 
-IDE resmi lintas-platform (Windows, macOS, Linux, Android) untuk **Rakoda Programming Language**, dibangun dengan Flutter dan Rust (`flutter_rust_bridge`).
+IDE resmi lintas-platform (**Windows, macOS, Linux, Android**) untuk **Rakoda Programming Language**, dibangun ulang dengan arsitektur modular di atas **Tauri v2 + React + TypeScript + Vite + SCSS + Zustand + Rust**.
 
-## Integrasi Rust (`rakoda-programming-language`)
+> Baca [ARCHITECTURE.md](ARCHITECTURE.md), [AGENTS.md](AGENTS.md), dan [docs/FEATURE_GUIDE.md](docs/FEATURE_GUIDE.md) sebelum mulai berkontribusi atau menambah fitur baru.
 
-Bridge Rust berada di direktori `rust/` (`rust_lib_rpl_studio`) dan mengambil crate `runtime` langsung dari repositori inti [rakoda-programming-language](https://github.com/resitdc/rakoda-programming-language) melalui Cargo Git dependency:
+## Pengembangan Lokal
 
-```toml
-runtime = { git = "https://github.com/resitdc/rakoda-programming-language.git", branch = "main" }
+### Prasyarat
+- Node.js 22+ & `pnpm`
+- Rust toolchain (`rustup`)
+- Untuk Android: Android SDK + NDK (`ANDROID_HOME` & `NDK_HOME`) + target Rust Android
+
+### Menjalankan Desktop
+```bash
+pnpm install
+pnpm tauri:dev
 ```
 
-Versi commit yang dipakai dikunci di `rust/Cargo.lock` agar build lokal maupun CI/CD selalu konsisten.
-
-### Memperbarui versi Rakoda Runtime
-Setelah ada pembaruan di repositori `rakoda-programming-language`:
+### Menjalankan Android
 ```bash
-cd rust
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export NDK_HOME="$ANDROID_HOME/ndk/<versi-ndk>"
+pnpm tauri:android:dev
+```
+
+### Validasi Kualitas & Batas Arsitektur
+```bash
+pnpm typecheck
+pnpm lint
+pnpm build
+cargo check --manifest-path src-tauri/Cargo.toml
+```
+
+## Memperbarui Runtime Rakoda
+Backend Rust mengambil crate `runtime` langsung dari `resitdc/rakoda-programming-language`:
+```bash
+cd src-tauri
 cargo update -p runtime
 ```
-
-### Pengembangan Lokal Bersamaan (Co-development)
-Jika ingin menguji perubahan lokal di `crates/runtime` tanpa push terlebih dahulu, aktifkan blok `[patch]` di `rust/Cargo.toml`:
-```toml
-[patch."https://github.com/resitdc/rakoda-programming-language.git"]
-runtime = { path = "../../indonesia-programming-language/crates/runtime" }
-```
-
-## Menjalankan Secara Lokal
-
-```bash
-flutter pub get
-flutter run
-```
-
-## CI/CD & Rilis
-
-Workflow build otomatis tersedia di `.github/workflows/`:
-- `build-windows.yml` — Windows Installer (Inno Setup `.exe`)
-- `build-macos.yml` — macOS `.dmg`
-- `build-linux.yml` — Linux `.tar.gz`
-- `build-apk.yml` — Android `.apk`
-
-Trigger rilis otomatis dengan membuat dan push tag (`v*` atau `studio-v*`):
-```bash
-git tag v5.2.0
-git push origin v5.2.0
-```
-
-> **Catatan Android Signing:** Untuk menandatangani APK rilis, pastikan repository secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, dan `KEY_ALIAS` sudah ditambahkan di GitHub Settings → Secrets and variables → Actions.

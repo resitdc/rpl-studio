@@ -1,0 +1,47 @@
+import type { ComponentType, ReactNode } from 'react';
+import type { CommandDefinition } from '@core/commands';
+
+export interface SidebarViewContribution {
+  id: string;
+  title: string;
+  icon: ReactNode;
+  order?: number;
+  component: ComponentType;
+}
+
+export interface MainViewContribution {
+  id: string;
+  title: string;
+  order?: number;
+  component: ComponentType;
+}
+
+export interface BottomPanelContribution {
+  id: string;
+  title: string;
+  order?: number;
+  component: ComponentType;
+}
+
+export interface StatusBarContribution {
+  id: string;
+  alignment: 'left' | 'right';
+  order?: number;
+  component: ComponentType;
+}
+
+/**
+ * Every feature under `src/features/<name>/index.ts` exports a single `FeatureModule`.
+ * Adding or removing a feature only requires registering/unregistering it in `src/app/bootstrap.ts`.
+ */
+export interface FeatureModule {
+  id: string;
+  name: string;
+  sidebarViews?: SidebarViewContribution[];
+  mainViews?: MainViewContribution[];
+  bottomPanels?: BottomPanelContribution[];
+  statusBarItems?: StatusBarContribution[];
+  commands?: CommandDefinition[];
+  onInit?: () => void | Promise<void>;
+  onDispose?: () => void;
+}
