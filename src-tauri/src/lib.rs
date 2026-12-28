@@ -16,6 +16,9 @@ pub fn run() {
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             features::app_info::commands::app_get_info,
+            features::fs_editor::commands::fs_read_file,
+            features::fs_editor::commands::fs_write_file,
+            features::fs_editor::commands::fs_find_entry_file,
             features::fs_explorer::commands::fs_read_dir,
             features::fs_explorer::commands::fs_create_file,
             features::fs_explorer::commands::fs_create_dir,
