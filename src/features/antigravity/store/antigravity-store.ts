@@ -122,6 +122,7 @@ interface AntigravityState {
   // 1 persistent chat per project
   conversationId: string;
   messages: AgyChatMessage[];
+  composerAttachments: AgyAttachment[];
   isLoadingChat: boolean;
 
   // Streaming state
@@ -167,6 +168,9 @@ interface AntigravityState {
   setResetConfirmOpen: (open: boolean) => void;
   confirmResetChat: () => Promise<void>;
   setAccountModalOpen: (open: boolean) => void;
+  addComposerAttachments: (atts: AgyAttachment[]) => void;
+  removeComposerAttachment: (id: string) => void;
+  clearComposerAttachments: () => void;
   showToast: (msg: string) => void;
   clearError: () => void;
   handleStreamEvent: (ev: AgyStreamPayload) => void;
@@ -206,6 +210,7 @@ export const useAntigravityStore = create<AntigravityState>((set, get) => ({
 
   conversationId: '',
   messages: [],
+  composerAttachments: [],
   isLoadingChat: false,
 
   isStreaming: false,
@@ -249,6 +254,24 @@ export const useAntigravityStore = create<AntigravityState>((set, get) => ({
   },
 
   setResetConfirmOpen: (open) => set({ isResetConfirmOpen: open }),
+
+  addComposerAttachments: (atts) =>
+    set((s) => {
+      const next = [...s.composerAttachments];
+      for (const att of atts) {
+        if (!next.some((existing) => existing.path === att.path)) {
+          next.push(att);
+        }
+      }
+      return { composerAttachments: next };
+    }),
+
+  removeComposerAttachment: (id) =>
+    set((s) => ({
+      composerAttachments: s.composerAttachments.filter((a) => a.id !== id),
+    })),
+
+  clearComposerAttachments: () => set({ composerAttachments: [] }),
 
   initialize: async () => {
     if (!listenersBound) {
@@ -868,4 +891,17 @@ eventBus.on('editor:activeFileChanged', ({ path, fileName }) => {
   useAntigravityStore.setState({
     activeEditorFile: path && fileName ? { path, fileName } : null,
   });
+});
+
+eventBus.on('antigravity:attachFile', ({ path, name }) => {
+  const isImage = /\.(png|jpe?g|webp|gif|heic)$/i.test(name);
+  useAntigravityStore.getState().addComposerAttachments([
+    {
+      id: `ctx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      path,
+      kind: isImage ? 'image' : 'file',
+    },
+  ]);
+  useAntigravityStore.getState().showToast(`Dilampirkan: ${name}`);
 });

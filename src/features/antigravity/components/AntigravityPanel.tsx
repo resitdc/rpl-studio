@@ -45,7 +45,6 @@ import {
 } from '../store/antigravity-store';
 import type {
   AgyAccountInfo,
-  AgyAttachment,
   AgyChatMessage,
   AgyExecutionMode,
   AgyModel,
@@ -280,6 +279,7 @@ export function AntigravityPanel() {
   const isInitializing = useAntigravityStore((s) => s.isInitializing);
   const isLoadingChat = useAntigravityStore((s) => s.isLoadingChat);
   const messages = useAntigravityStore((s) => s.messages);
+  const attachments = useAntigravityStore((s) => s.composerAttachments);
   const isStreaming = useAntigravityStore((s) => s.isStreaming);
   const pendingPerms = useAntigravityStore((s) => s.pendingPerms);
   const answeringPermIds = useAntigravityStore((s) => s.answeringPermIds);
@@ -301,10 +301,18 @@ export function AntigravityPanel() {
   const setAccountModalOpen = useAntigravityStore((s) => s.setAccountModalOpen);
   const setResetConfirmOpen = useAntigravityStore((s) => s.setResetConfirmOpen);
   const confirmResetChat = useAntigravityStore((s) => s.confirmResetChat);
+  const addComposerAttachments = useAntigravityStore(
+    (s) => s.addComposerAttachments,
+  );
+  const removeComposerAttachment = useAntigravityStore(
+    (s) => s.removeComposerAttachment,
+  );
+  const clearComposerAttachments = useAntigravityStore(
+    (s) => s.clearComposerAttachments,
+  );
   const showToast = useAntigravityStore((s) => s.showToast);
 
   const [input, setInput] = useState('');
-  const [attachments, setAttachments] = useState<AgyAttachment[]>([]);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [streamElapsedSec, setStreamElapsedSec] = useState(0);
   const [showJumpBtn, setShowJumpBtn] = useState(false);
@@ -400,18 +408,16 @@ export function AntigravityPanel() {
   const handlePickAttachments = async () => {
     const picked = await pickAttachmentFilesIpc();
     if (picked.length > 0) {
-      setAttachments((prev) => [...prev, ...picked]);
+      addComposerAttachments(picked);
     }
   };
 
   const handleAttachActiveFile = () => {
     if (!activeEditorFile) return;
     const { path, fileName } = activeEditorFile;
-    setAttachments((prev) =>
-      prev.some((a) => a.path === path)
-        ? prev
-        : [...prev, { id: `ed-${Date.now()}`, name: fileName, path, kind: 'file' }],
-    );
+    addComposerAttachments([
+      { id: `ed-${Date.now()}`, name: fileName, path, kind: 'file' },
+    ]);
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -420,7 +426,7 @@ export function AntigravityPanel() {
     const promptVal = input;
     const atts = attachments;
     setInput('');
-    setAttachments([]);
+    clearComposerAttachments();
     void sendMessage(promptVal, atts);
   };
 
@@ -431,7 +437,7 @@ export function AntigravityPanel() {
         const promptVal = input;
         const atts = attachments;
         setInput('');
-        setAttachments([]);
+        clearComposerAttachments();
         void sendMessage(promptVal, atts);
       }
     }
@@ -1109,11 +1115,7 @@ export function AntigravityPanel() {
                       type="button"
                       className={styles.attachRmBtn}
                       aria-label={`Hapus ${att.name}`}
-                      onClick={() =>
-                        setAttachments((prev) =>
-                          prev.filter((a) => a.id !== att.id),
-                        )
-                      }
+                      onClick={() => removeComposerAttachment(att.id)}
                     >
                       <X size={10} />
                     </button>

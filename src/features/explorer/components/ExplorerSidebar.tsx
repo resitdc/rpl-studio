@@ -1,6 +1,20 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { FilePlus, FolderInput, FolderPlus, RefreshCw, Upload } from 'lucide-react';
+import {
+  ClipboardPaste,
+  Copy,
+  FileCode2,
+  FilePlus,
+  FolderInput,
+  FolderPlus,
+  Link2,
+  Pencil,
+  RefreshCw,
+  Scissors,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { Button, VirtualList } from '@/components/ui';
 import { isTauriRuntime } from '@/core/ipc';
 import { cn } from '@/utils/cn';
@@ -25,6 +39,8 @@ export function ExplorerSidebar() {
   const errorMessage = useExplorerStore((s) => s.errorMessage);
   const toastMessage = useExplorerStore((s) => s.toastMessage);
   const dialog = useExplorerStore((s) => s.dialog);
+  const clipboard = useExplorerStore((s) => s.clipboard);
+  const contextMenu = useExplorerStore((s) => s.contextMenu);
 
   const openFolderDialog = useExplorerStore((s) => s.openFolderDialog);
   const refreshAll = useExplorerStore((s) => s.refreshAll);
@@ -34,6 +50,45 @@ export function ExplorerSidebar() {
   const setDragOver = useExplorerStore((s) => s.setDragOver);
   const openDialog = useExplorerStore((s) => s.openDialog);
   const clearError = useExplorerStore((s) => s.clearError);
+  const closeContextMenu = useExplorerStore((s) => s.closeContextMenu);
+  const cutEntry = useExplorerStore((s) => s.cutEntry);
+  const copyEntry = useExplorerStore((s) => s.copyEntry);
+  const pasteIntoEntry = useExplorerStore((s) => s.pasteIntoEntry);
+  const copyPath = useExplorerStore((s) => s.copyPath);
+  const startRename = useExplorerStore((s) => s.startRename);
+  const addToAntigravityChat = useExplorerStore((s) => s.addToAntigravityChat);
+
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!contextMenu || !menuRef.current) return;
+    const maxX = Math.max(8, window.innerWidth - 230);
+    const maxY = Math.max(8, window.innerHeight - 310);
+    menuRef.current.style.setProperty(
+      '--ctx-x',
+      `${Math.min(contextMenu.x, maxX)}px`,
+    );
+    menuRef.current.style.setProperty(
+      '--ctx-y',
+      `${Math.min(contextMenu.y, maxY)}px`,
+    );
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onClose = () => closeContextMenu();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeContextMenu();
+    };
+    window.addEventListener('click', onClose);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('blur', onClose);
+    return () => {
+      window.removeEventListener('click', onClose);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('blur', onClose);
+    };
+  }, [contextMenu, closeContextMenu]);
 
   const flatNodes = useMemo(
     () =>
@@ -224,6 +279,102 @@ export function ExplorerSidebar() {
 
       {isDragOver ? (
         <div className={styles.dropHint}>Lepas file untuk mengimpor ke proyek</div>
+      ) : null}
+
+      {contextMenu ? (
+        <div
+          ref={menuRef}
+          className={styles.contextMenu}
+          role="menu"
+          aria-label="Explorer Context Menu"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.ctxItem}
+            onClick={() => cutEntry(contextMenu.entry)}
+          >
+            <Scissors size={13} />
+            <span>Cut</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.ctxItem}
+            onClick={() => copyEntry(contextMenu.entry)}
+          >
+            <Copy size={13} />
+            <span>Copy</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.ctxItem}
+            disabled={!clipboard}
+            onClick={() => void pasteIntoEntry(contextMenu.entry)}
+          >
+            <ClipboardPaste size={13} />
+            <span>Paste</span>
+          </button>
+
+          <div className={styles.ctxDivider} role="separator" />
+
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.ctxItem}
+            onClick={() => void copyPath(contextMenu.entry, false)}
+          >
+            <Link2 size={13} />
+            <span>Copy Path</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.ctxItem}
+            onClick={() => void copyPath(contextMenu.entry, true)}
+          >
+            <FileCode2 size={13} />
+            <span>Copy Relative Path</span>
+          </button>
+
+          <div className={styles.ctxDivider} role="separator" />
+
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.ctxItem}
+            onClick={() => startRename(contextMenu.entry)}
+          >
+            <Pencil size={13} />
+            <span>Rename</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={cn(styles.ctxItem, styles.ctxItemDanger)}
+            onClick={() => {
+              closeContextMenu();
+              openDialog({ kind: 'delete', entry: contextMenu.entry });
+            }}
+          >
+            <Trash2 size={13} />
+            <span>Delete</span>
+          </button>
+
+          <div className={styles.ctxDivider} role="separator" />
+
+          <button
+            type="button"
+            role="menuitem"
+            className={cn(styles.ctxItem, styles.ctxItemAccent)}
+            onClick={() => addToAntigravityChat(contextMenu.entry)}
+          >
+            <Sparkles size={13} />
+            <span>Add to Antigravity Chat</span>
+          </button>
+        </div>
       ) : null}
 
       <ExplorerDialog />

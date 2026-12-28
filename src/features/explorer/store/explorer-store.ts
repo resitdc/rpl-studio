@@ -2,10 +2,12 @@ import { create } from 'zustand';
 import { eventBus } from '@/core/events';
 import { isTauriRuntime, TauriIpcError } from '@/core/ipc';
 import {
+  copyEntryIpc,
   createDirectory,
   createFile,
   deleteEntry,
   importFiles,
+  moveEntryIpc,
   pickFilesToImport,
   pickWorkspaceFolder,
   readDirectory,
@@ -41,6 +43,23 @@ function getParentPath(fullPath: string): string | null {
   return normalized.slice(0, lastSep);
 }
 
+function toRelativePath(fullPath: string, rootPath: string | null): string {
+  if (!rootPath) return fullPath;
+  const normRoot = rootPath.replace(/[\\/]+$/, '');
+  if (fullPath === normRoot) return '.';
+  if (
+    fullPath.startsWith(`${normRoot}/`) ||
+    fullPath.startsWith(`${normRoot}\\`)
+  ) {
+    return fullPath.slice(normRoot.length + 1);
+  }
+  return fullPath;
+}
+
+function isMobileViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 600;
+}
+
 function formatError(err: unknown): string {
   if (err instanceof TauriIpcError) {
     return err.message;
@@ -63,6 +82,9 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
     entriesByDir: {},
     expandedPaths: {},
     selectedPath: null,
+    clipboard: null,
+    renamingPath: null,
+    contextMenu: null,
     isLoading: false,
     isDragOver: false,
     errorMessage: null,
@@ -87,6 +109,9 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
         entriesByDir: {},
         expandedPaths: {},
         selectedPath: null,
+        clipboard: null,
+        renamingPath: null,
+        contextMenu: null,
         isLoading: true,
         errorMessage: null,
       });
@@ -220,6 +245,115 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
       return rootPath;
     },
 
+    openContextMenu: (entry, x, y) => {
+      set({
+        selectedPath: entry.path,
+        contextMenu: { entry, x, y },
+      });
+    },
+
+    closeContextMenu: () => set({ contextMenu: null }),
+
+    cutEntry: (entry) => {
+      set({
+        clipboard: { mode: 'cut', entry },
+        contextMenu: null,
+      });
+      showToast(`Cut: ${entry.name}`);
+    },
+
+    copyEntry: (entry) => {
+      set({
+        clipboard: { mode: 'copy', entry },
+        contextMenu: null,
+      });
+      showToast(`Copy: ${entry.name}`);
+    },
+
+    pasteIntoEntry: async (targetEntry) => {
+      const { clipboard, rootPath } = get();
+      set({ contextMenu: null });
+      if (!clipboard || !rootPath) return;
+
+      const targetDir = targetEntry
+        ? targetEntry.isDir
+          ? targetEntry.path
+          : (getParentPath(targetEntry.path) ?? rootPath)
+        : (get().getTargetParentPath() ?? rootPath);
+
+      try {
+        if (clipboard.mode === 'copy') {
+          const copied = await copyEntryIpc(clipboard.entry.path, targetDir);
+          set((state) => ({
+            expandedPaths: { ...state.expandedPaths, [targetDir]: true },
+            selectedPath: copied.path,
+            errorMessage: null,
+          }));
+          await get().refreshAll();
+          showToast(`Disalin: ${copied.name}`);
+        } else {
+          const oldPath = clipboard.entry.path;
+          const moved = await moveEntryIpc(oldPath, targetDir);
+          set((state) => ({
+            expandedPaths: { ...state.expandedPaths, [targetDir]: true },
+            selectedPath: moved.path,
+            clipboard: null,
+            errorMessage: null,
+          }));
+          if (moved.path !== oldPath) {
+            eventBus.emit('file:renamed', {
+              oldPath,
+              newPath: moved.path,
+              newName: moved.name,
+            });
+          }
+          await get().refreshAll();
+          showToast(`Dipindahkan: ${moved.name}`);
+        }
+      } catch (err) {
+        set({ errorMessage: formatError(err) });
+      }
+    },
+
+    copyPath: async (entry, relative) => {
+      const text = relative
+        ? toRelativePath(entry.path, get().rootPath)
+        : entry.path;
+      set({ contextMenu: null });
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+        }
+        showToast(relative ? 'Relative path disalin' : 'Path disalin');
+      } catch {
+        set({ errorMessage: 'Gagal menyalin path ke clipboard.' });
+      }
+    },
+
+    startRename: (entry) => {
+      set({ contextMenu: null, selectedPath: entry.path, errorMessage: null });
+      if (isMobileViewport()) {
+        set({ dialog: { kind: 'rename', entry }, renamingPath: null });
+      } else {
+        set({ renamingPath: entry.path, dialog: null });
+      }
+    },
+
+    cancelInlineRename: () => set({ renamingPath: null }),
+
+    addToAntigravityChat: (entry) => {
+      set({ contextMenu: null });
+      eventBus.emit('antigravity:attachFile', {
+        path: entry.path,
+        name: entry.name,
+      });
+      eventBus.emit('rightPanel:setOpen', {
+        open: true,
+        id: 'antigravity.panel',
+      });
+      showToast(`Ditambahkan ke Antigravity: ${entry.name}`);
+    },
+
     importFilesViaDialog: async () => {
       const targetDir = get().getTargetParentPath();
       if (!targetDir) return;
@@ -304,9 +438,20 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
     },
 
     submitRename: async (oldPath, newName) => {
+      const trimmed = newName.trim();
+      const currentName = extractBaseName(oldPath);
+      if (!trimmed || trimmed === currentName) {
+        set({ renamingPath: null, dialog: null, errorMessage: null });
+        return true;
+      }
       try {
-        const renamed = await renameEntry(oldPath, newName);
-        set({ selectedPath: renamed.path, dialog: null, errorMessage: null });
+        const renamed = await renameEntry(oldPath, trimmed);
+        set({
+          selectedPath: renamed.path,
+          renamingPath: null,
+          dialog: null,
+          errorMessage: null,
+        });
         eventBus.emit('file:renamed', {
           oldPath,
           newPath: renamed.path,
@@ -315,7 +460,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
         await get().refreshAll();
         return true;
       } catch (err) {
-        set({ errorMessage: formatError(err) });
+        set({ renamingPath: null, errorMessage: formatError(err) });
         return false;
       }
     },

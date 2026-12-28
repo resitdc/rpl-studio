@@ -69,6 +69,30 @@ export function deleteEntry(path: string): Promise<void> {
   });
 }
 
+export function copyEntryIpc(
+  sourcePath: string,
+  targetDir: string,
+): Promise<FsEntry> {
+  return invokeCommand<
+    FsEntry,
+    { request: { sourcePath: string; targetDir: string } }
+  >('fs_copy_entry', {
+    request: { sourcePath, targetDir },
+  });
+}
+
+export function moveEntryIpc(
+  sourcePath: string,
+  targetDir: string,
+): Promise<FsEntry> {
+  return invokeCommand<
+    FsEntry,
+    { request: { sourcePath: string; targetDir: string } }
+  >('fs_move_entry', {
+    request: { sourcePath, targetDir },
+  });
+}
+
 export function importFiles(
   targetDir: string,
   sourcePaths: string[],
