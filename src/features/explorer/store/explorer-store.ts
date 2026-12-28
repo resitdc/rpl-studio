@@ -1,0 +1,257 @@
+import { create } from 'zustand';
+import { eventBus } from '@/core/events';
+import { isTauriRuntime, TauriIpcError } from '@/core/ipc';
+import {
+  createDirectory,
+  createFile,
+  deleteEntry,
+  pickWorkspaceFolder,
+  readDirectory,
+  renameEntry,
+} from '../services/explorer-ipc';
+import type { ExplorerState, FsEntry } from '../types/explorer.types';
+
+const LAST_WORKSPACE_KEY = 'rpl_studio_last_workspace';
+
+function extractBaseName(fullPath: string): string {
+  const normalized = fullPath.replace(/[\\/]+$/, '');
+  const parts = normalized.split(/[\\/]/);
+  return parts[parts.length - 1] || normalized;
+}
+
+function getParentPath(fullPath: string): string | null {
+  const normalized = fullPath.replace(/[\\/]+$/, '');
+  const lastSep = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'));
+  if (lastSep <= 0) return null;
+  return normalized.slice(0, lastSep);
+}
+
+function formatError(err: unknown): string {
+  if (err instanceof TauriIpcError) {
+    return err.message;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+export const useExplorerStore = create<ExplorerState>((set, get) => ({
+  rootPath: null,
+  rootName: null,
+  entriesByDir: {},
+  expandedPaths: {},
+  selectedPath: null,
+  isLoading: false,
+  errorMessage: null,
+  dialog: null,
+
+  openFolderDialog: async () => {
+    try {
+      const folder = await pickWorkspaceFolder();
+      if (folder) {
+        await get().setRootPath(folder);
+      }
+    } catch (err) {
+      set({ errorMessage: formatError(err) });
+    }
+  },
+
+  setRootPath: async (path) => {
+    set({
+      rootPath: path,
+      rootName: extractBaseName(path),
+      entriesByDir: {},
+      expandedPaths: {},
+      selectedPath: null,
+      isLoading: true,
+      errorMessage: null,
+    });
+
+    try {
+      const entries = await readDirectory(path);
+      set({
+        entriesByDir: { [path]: entries },
+        isLoading: false,
+      });
+      try {
+        localStorage.setItem(LAST_WORKSPACE_KEY, path);
+      } catch {
+        // Ignore storage errors in restricted environments.
+      }
+      eventBus.emit('workspace:opened', { path });
+    } catch (err) {
+      set({
+        isLoading: false,
+        errorMessage: formatError(err),
+      });
+    }
+  },
+
+  restoreLastWorkspace: async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const saved = localStorage.getItem(LAST_WORKSPACE_KEY);
+      if (saved) {
+        await get().setRootPath(saved);
+      }
+    } catch {
+      // Ignore if previous workspace no longer exists or storage is unavailable.
+    }
+  },
+
+  refreshDir: async (dirPath) => {
+    try {
+      const entries = await readDirectory(dirPath);
+      set((state) => ({
+        entriesByDir: { ...state.entriesByDir, [dirPath]: entries },
+        errorMessage: null,
+      }));
+    } catch (err) {
+      set({ errorMessage: formatError(err) });
+    }
+  },
+
+  refreshAll: async () => {
+    const { rootPath, expandedPaths } = get();
+    if (!rootPath) return;
+
+    const dirsToRefresh = [
+      rootPath,
+      ...Object.keys(expandedPaths).filter((p) => expandedPaths[p]),
+    ];
+
+    set({ isLoading: true, errorMessage: null });
+    try {
+      const results = await Promise.all(
+        dirsToRefresh.map(async (dir) => {
+          try {
+            const entries = await readDirectory(dir);
+            return [dir, entries] as const;
+          } catch {
+            return null;
+          }
+        }),
+      );
+
+      const nextEntries: Record<string, FsEntry[]> = {};
+      for (const item of results) {
+        if (item) {
+          nextEntries[item[0]] = item[1];
+        }
+      }
+
+      set({ entriesByDir: nextEntries, isLoading: false });
+    } catch (err) {
+      set({ isLoading: false, errorMessage: formatError(err) });
+    }
+  },
+
+  toggleDir: async (entry) => {
+    if (!entry.isDir) return;
+    const isCurrentlyExpanded = Boolean(get().expandedPaths[entry.path]);
+    if (isCurrentlyExpanded) {
+      set((state) => ({
+        expandedPaths: { ...state.expandedPaths, [entry.path]: false },
+        selectedPath: entry.path,
+      }));
+      return;
+    }
+
+    set((state) => ({
+      expandedPaths: { ...state.expandedPaths, [entry.path]: true },
+      selectedPath: entry.path,
+    }));
+    await get().refreshDir(entry.path);
+  },
+
+  selectEntry: (entry) => {
+    set({ selectedPath: entry.path });
+    if (!entry.isDir) {
+      eventBus.emit('file:openRequested', { path: entry.path });
+    }
+  },
+
+  getTargetParentPath: () => {
+    const { rootPath, selectedPath, entriesByDir } = get();
+    if (!rootPath) return null;
+    if (!selectedPath) return rootPath;
+
+    for (const entries of Object.values(entriesByDir)) {
+      const found = entries.find((e) => e.path === selectedPath);
+      if (found) {
+        return found.isDir ? found.path : (getParentPath(found.path) ?? rootPath);
+      }
+    }
+    return rootPath;
+  },
+
+  openDialog: (dialog) => set({ dialog, errorMessage: null }),
+  closeDialog: () => set({ dialog: null }),
+
+  submitCreateFile: async (parentPath, name) => {
+    try {
+      const created = await createFile(parentPath, name);
+      set((state) => ({
+        expandedPaths: { ...state.expandedPaths, [parentPath]: true },
+        selectedPath: created.path,
+        dialog: null,
+        errorMessage: null,
+      }));
+      await get().refreshDir(parentPath);
+      eventBus.emit('file:openRequested', { path: created.path });
+      return true;
+    } catch (err) {
+      set({ errorMessage: formatError(err) });
+      return false;
+    }
+  },
+
+  submitCreateDir: async (parentPath, name) => {
+    try {
+      const created = await createDirectory(parentPath, name);
+      set((state) => ({
+        expandedPaths: {
+          ...state.expandedPaths,
+          [parentPath]: true,
+          [created.path]: true,
+        },
+        selectedPath: created.path,
+        dialog: null,
+        errorMessage: null,
+      }));
+      await get().refreshDir(parentPath);
+      return true;
+    } catch (err) {
+      set({ errorMessage: formatError(err) });
+      return false;
+    }
+  },
+
+  submitRename: async (oldPath, newName) => {
+    try {
+      const renamed = await renameEntry(oldPath, newName);
+      set({ selectedPath: renamed.path, dialog: null, errorMessage: null });
+      await get().refreshAll();
+      return true;
+    } catch (err) {
+      set({ errorMessage: formatError(err) });
+      return false;
+    }
+  },
+
+  submitDelete: async (path) => {
+    try {
+      await deleteEntry(path);
+      set((state) => ({
+        selectedPath: state.selectedPath === path ? null : state.selectedPath,
+        dialog: null,
+        errorMessage: null,
+      }));
+      await get().refreshAll();
+      return true;
+    } catch (err) {
+      set({ errorMessage: formatError(err) });
+      return false;
+    }
+  },
+
+  clearError: () => set({ errorMessage: null }),
+}));

@@ -1,2 +1,2 @@
-// Molecule components (combinations of atoms) live here.
-export {};
+export { Modal } from './Modal';
+export type { ModalProps } from './Modal';

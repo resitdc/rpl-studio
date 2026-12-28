@@ -102,7 +102,16 @@ export default tseslint.config(
             },
             {
               from: ['testing', 'feature-test'],
-              allow: ['shared', 'ui', 'core', 'layout', 'app', 'feature-public', 'testing'],
+              allow: [
+                'shared',
+                'ui',
+                'core',
+                'layout',
+                'app',
+                'feature-public',
+                'feature-internal',
+                'testing',
+              ],
             },
           ],
         },

@@ -1,4 +1,5 @@
 import { useFeatureRegistry } from '@/core/registry';
+import { explorerFeature } from '@/features/explorer';
 import { welcomeFeature } from '@/features/welcome';
 
 let bootstrapped = false;
@@ -17,7 +18,7 @@ export function bootstrapFeatures(): void {
 
   const { registerFeature } = useFeatureRegistry.getState();
 
-  const enabledFeatures = [welcomeFeature];
+  const enabledFeatures = [explorerFeature, welcomeFeature];
 
   for (const feature of enabledFeatures) {
     registerFeature(feature);

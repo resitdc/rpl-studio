@@ -14,10 +14,10 @@ interface LayoutState {
 }
 
 export const useLayoutStore = create<LayoutState>((set, get) => ({
-  activeSidebarId: null,
+  activeSidebarId: 'explorer.tree',
   activeMainViewId: null,
   activePanelId: null,
-  isSidebarOpen: false,
+  isSidebarOpen: true,
   isPanelOpen: false,
 
   setActiveSidebar: (id) => {

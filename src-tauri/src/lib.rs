@@ -12,9 +12,15 @@ use crate::core::state::AppState;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             features::app_info::commands::app_get_info,
+            features::fs_explorer::commands::fs_read_dir,
+            features::fs_explorer::commands::fs_create_file,
+            features::fs_explorer::commands::fs_create_dir,
+            features::fs_explorer::commands::fs_rename_entry,
+            features::fs_explorer::commands::fs_delete_entry,
             features::rakoda_runner::commands::rakoda_execute,
         ])
         .run(tauri::generate_context!())

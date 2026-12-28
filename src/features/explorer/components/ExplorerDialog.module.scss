@@ -1,0 +1,23 @@
+@use '@/styles/variables' as *;
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: $space-2;
+}
+
+.confirmText {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.highlight {
+  color: var(--color-text-primary);
+}
+
+.errorText {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 12px;
+}
