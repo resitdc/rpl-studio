@@ -1,4 +1,5 @@
 import { useFeatureRegistry } from '@/core/registry';
+import { browserFeature } from '@/features/browser';
 import { editorFeature } from '@/features/editor';
 import { explorerFeature } from '@/features/explorer';
 import { identityFeature } from '@/features/identity';
@@ -31,6 +32,7 @@ export function bootstrapFeatures(): void {
     searchFeature,
     editorFeature,
     viewersFeature,
+    browserFeature,
     terminalFeature,
     runtimeFeature,
     welcomeFeature,
