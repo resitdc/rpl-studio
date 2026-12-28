@@ -99,3 +99,35 @@ pub fn classroom_save_attachment(
 ) -> AppResult<SavedAttachmentResult> {
     state.save_attachment(project_path, file_name, file_base64)
 }
+
+#[tauri::command]
+pub fn classroom_broadcast_project_zip(
+    state: State<'_, ClassroomState>,
+) -> AppResult<ClassroomPacket> {
+    state.broadcast_project_zip()
+}
+
+#[tauri::command]
+pub fn classroom_extract_project_zip(
+    state: State<'_, ClassroomState>,
+    project_path: String,
+    file_base64: String,
+) -> AppResult<usize> {
+    state.extract_project_zip(project_path, file_base64)
+}
+
+#[tauri::command]
+pub fn classroom_set_collaborative_mode(
+    state: State<'_, ClassroomState>,
+    enabled: bool,
+) -> AppResult<()> {
+    state.set_collaborative_mode(enabled)
+}
+
+#[tauri::command]
+pub fn classroom_send_peer_cursor(
+    state: State<'_, ClassroomState>,
+    payload: LiveCodePayload,
+) -> AppResult<()> {
+    state.send_peer_cursor(payload)
+}

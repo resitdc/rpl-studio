@@ -1,6 +1,7 @@
 use crate::core::error::AppResult;
 use crate::features::fs_editor::models::{
-    FindEntryFileRequest, ReadFileRequest, ReadFileResponse, WriteFileRequest, WriteFileResponse,
+    FindEntryFileRequest, ReadFileRequest, ReadFileResponse, WorkspaceFileItem, WriteFileRequest,
+    WriteFileResponse,
 };
 use crate::features::fs_editor::service;
 
@@ -17,4 +18,9 @@ pub fn fs_write_file(request: WriteFileRequest) -> AppResult<WriteFileResponse> 
 #[tauri::command]
 pub fn fs_find_entry_file(request: FindEntryFileRequest) -> AppResult<Option<String>> {
     service::find_entry_file(request)
+}
+
+#[tauri::command]
+pub fn fs_list_workspace_files(root_path: String) -> AppResult<Vec<WorkspaceFileItem>> {
+    service::list_workspace_files(&root_path)
 }

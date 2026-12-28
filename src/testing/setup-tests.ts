@@ -142,10 +142,17 @@ const fakeMonaco = {
       this.endColumn = endColumn;
     }
   },
+  MarkerSeverity: {
+    Error: 8,
+    Warning: 4,
+    Info: 2,
+    Hint: 1,
+  },
   editor: {
     TrackedRangeStickiness: {
       NeverGrowsWhenTypingAtEdges: 1,
     },
+    setModelMarkers: vi.fn(),
     getModel: (uri: { path: string }) => mockModels.get(uri.path) ?? null,
     getModels: () => Array.from(mockModels.values()),
   },

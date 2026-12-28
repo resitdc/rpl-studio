@@ -1,9 +1,10 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::core::error::{AppError, AppResult};
 use crate::features::fs_editor::models::{
-    FindEntryFileRequest, ReadFileRequest, ReadFileResponse, WriteFileRequest, WriteFileResponse,
+    FindEntryFileRequest, ReadFileRequest, ReadFileResponse, WorkspaceFileItem, WriteFileRequest,
+    WriteFileResponse,
 };
 
 const MAX_TEXT_FILE_BYTES: u64 = 50 * 1024 * 1024; // 50 MB safety guard
@@ -176,6 +177,83 @@ pub fn find_entry_file(req: FindEntryFileRequest) -> AppResult<Option<String>> {
     Ok(fallback_files
         .first()
         .map(|p| p.to_string_lossy().into_owned()))
+}
+
+const SKIP_DIRS: &[&str] = &[
+    "node_modules",
+    "build",
+    "target",
+    "dist",
+    "ios",
+    "android",
+    "macos",
+    ".git",
+    ".rpl_studio",
+];
+
+fn walk_workspace_files(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<WorkspaceFileItem>,
+    max_files: usize,
+) {
+    if out.len() >= max_files {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if let Ok(ft) = entry.file_type() {
+            if ft.is_dir() {
+                if !SKIP_DIRS.contains(&name.as_str()) {
+                    dirs.push(path);
+                }
+            } else if ft.is_file() {
+                files.push((path, name));
+            }
+        }
+    }
+
+    files.sort_by(|a, b| a.1.cmp(&b.1));
+    dirs.sort();
+
+    for (path, file_name) in files {
+        if out.len() >= max_files {
+            return;
+        }
+        let relative_path = path
+            .strip_prefix(root)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| file_name.clone());
+        out.push(WorkspaceFileItem {
+            path: path.to_string_lossy().into_owned(),
+            relative_path,
+            file_name,
+        });
+    }
+
+    for sub in dirs {
+        walk_workspace_files(root, &sub, out, max_files);
+    }
+}
+
+pub fn list_workspace_files(root_path: &str) -> AppResult<Vec<WorkspaceFileItem>> {
+    let root = PathBuf::from(root_path);
+    if !root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    walk_workspace_files(&root, &root, &mut out, 3000);
+    Ok(out)
 }
 
 #[cfg(test)]

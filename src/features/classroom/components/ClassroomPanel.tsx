@@ -9,8 +9,10 @@ import {
   Copy,
   Download,
   Eye,
+  FolderArchive,
   LogOut,
   Paperclip,
+  RefreshCw,
   Send,
   Users,
   X,
@@ -51,6 +53,10 @@ export function ClassroomPanel() {
   const isLiveCodeSharingEnabled = useClassroomStore(
     (s) => s.isLiveCodeSharingEnabled,
   );
+  const isCollaborativeMode = useClassroomStore((s) => s.isCollaborativeMode);
+  const reconnectingAttempt = useClassroomStore((s) => s.reconnectingAttempt);
+  const pendingProjectBundle = useClassroomStore((s) => s.pendingProjectBundle);
+  const isSyncingProject = useClassroomStore((s) => s.isSyncingProject);
   const watchingStudentUuid = useClassroomStore((s) => s.watchingStudentUuid);
   const chatInput = useClassroomStore((s) => s.chatInput);
   const pendingAttachment = useClassroomStore((s) => s.pendingAttachment);
@@ -71,6 +77,16 @@ export function ClassroomPanel() {
   const downloadAttachment = useClassroomStore((s) => s.downloadAttachment);
   const toggleLiveCodeSharing = useClassroomStore(
     (s) => s.toggleLiveCodeSharing,
+  );
+  const toggleCollaborativeMode = useClassroomStore(
+    (s) => s.toggleCollaborativeMode,
+  );
+  const broadcastStarterProject = useClassroomStore(
+    (s) => s.broadcastStarterProject,
+  );
+  const applyStarterProject = useClassroomStore((s) => s.applyStarterProject);
+  const dismissStarterProject = useClassroomStore(
+    (s) => s.dismissStarterProject,
   );
   const watchStudent = useClassroomStore((s) => s.watchStudent);
   const copyRoomCode = useClassroomStore((s) => s.copyRoomCode);
@@ -261,20 +277,83 @@ export function ClassroomPanel() {
             </div>
 
             {isHost ? (
-              <div className={styles.liveCodeSwitchRow}>
-                <label className={styles.switchLabel}>
-                  <input
-                    type="checkbox"
-                    className={styles.switchInput}
-                    checked={isLiveCodeSharingEnabled}
-                    onChange={(e) => void toggleLiveCodeSharing(e.target.checked)}
-                  />
-                  <span>Live Code</span>
-                </label>
-                <span>{isLiveCodeSharingEnabled ? 'Aktif' : 'Nonaktif'}</span>
+              <>
+                <div className={styles.liveCodeSwitchRow}>
+                  <label className={styles.switchLabel}>
+                    <input
+                      type="checkbox"
+                      className={styles.switchInput}
+                      checked={isLiveCodeSharingEnabled}
+                      onChange={(e) => void toggleLiveCodeSharing(e.target.checked)}
+                    />
+                    <span>Live Code</span>
+                  </label>
+                  <span>{isLiveCodeSharingEnabled ? 'Aktif' : 'Nonaktif'}</span>
+                </div>
+
+                <div className={styles.liveCodeSwitchRow}>
+                  <label className={styles.switchLabel}>
+                    <input
+                      type="checkbox"
+                      className={styles.switchInput}
+                      checked={isCollaborativeMode}
+                      onChange={(e) => void toggleCollaborativeMode(e.target.checked)}
+                    />
+                    <span>Multi-Kursor</span>
+                  </label>
+                  <span>{isCollaborativeMode ? 'Aktif' : 'Nonaktif'}</span>
+                </div>
+
+                <button
+                  type="button"
+                  className={styles.syncProjectBtn}
+                  disabled={isSyncingProject}
+                  onClick={() => void broadcastStarterProject()}
+                >
+                  <FolderArchive size={13} />
+                  <span>
+                    {isSyncingProject
+                      ? 'Mengirim Proyek...'
+                      : 'Kirim Starter Project'}
+                  </span>
+                </button>
+              </>
+            ) : null}
+
+            {reconnectingAttempt !== null ? (
+              <div className={styles.reconnectBanner} role="status">
+                <RefreshCw size={12} />
+                <span>
+                  Menyambungkan ulang ({reconnectingAttempt}/3)...
+                </span>
               </div>
             ) : null}
           </div>
+
+          {pendingProjectBundle ? (
+            <div className={styles.bundleBanner} role="region" aria-label="Starter Project">
+              <div className={styles.bundleText}>
+                <strong>Starter Project</strong> dari {pendingProjectBundle.senderName} ({pendingProjectBundle.fileName})
+              </div>
+              <div className={styles.bundleActions}>
+                <button
+                  type="button"
+                  className={styles.bundleApplyBtn}
+                  disabled={isSyncingProject}
+                  onClick={() => void applyStarterProject()}
+                >
+                  {isSyncingProject ? 'Menerapkan...' : 'Terapkan'}
+                </button>
+                <button
+                  type="button"
+                  className={styles.bundleDismissBtn}
+                  onClick={dismissStarterProject}
+                >
+                  Nanti
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {errorMessage ? (
             <div className={styles.errorBox} role="alert">

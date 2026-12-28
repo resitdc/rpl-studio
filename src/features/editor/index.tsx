@@ -6,12 +6,15 @@ import {
 } from './components/EditorStatusBarItems';
 import { EditorTitleBarActions } from './components/EditorTitleBarActions';
 import { EditorWorkspace } from './components/EditorWorkspace';
+import { QuickPaletteModal } from './components/QuickPaletteModal';
 import {
   getActiveSelectionSnapshot,
   getLiveDocumentContent,
   insertTextAtMonacoCursor,
+  triggerMonacoFormat,
 } from './services/monaco-bridge';
 import { useEditorStore } from './store/editor-store';
+import { usePaletteStore } from './store/palette-store';
 
 let disposers: Array<() => void> = [];
 
@@ -47,7 +50,35 @@ export const editorFeature: FeatureModule = {
       component: EditorCursorStatus,
     },
   ],
+  overlays: [
+    {
+      id: 'editor.quickPalette',
+      order: 15,
+      component: QuickPaletteModal,
+    },
+  ],
   commands: [
+    {
+      id: 'editor.quickOpen',
+      title: 'Quick Open File',
+      category: 'Editor',
+      shortcut: 'Ctrl+P',
+      handler: () => usePaletteStore.getState().openPalette('files'),
+    },
+    {
+      id: 'editor.commandPalette',
+      title: 'Command Palette',
+      category: 'Editor',
+      shortcut: 'Ctrl+Shift+P',
+      handler: () => usePaletteStore.getState().openPalette('commands'),
+    },
+    {
+      id: 'editor.formatDocument',
+      title: 'Rapikan Kode (Format Document)',
+      category: 'Editor',
+      shortcut: 'Shift+Alt+F',
+      handler: () => triggerMonacoFormat(),
+    },
     {
       id: 'editor.save',
       title: 'Simpan File Aktif',
@@ -116,9 +147,12 @@ export const editorFeature: FeatureModule = {
         void useEditorStore.getState().openFile(path, line);
       }),
       eventBus.on('workspace:opened', ({ path }) => {
+        usePaletteStore.getState().setWorkspaceRoot(path);
         void useEditorStore.getState().openEntryFileForWorkspace(path);
       }),
       eventBus.on('workspace:closed', () => {
+        usePaletteStore.getState().setWorkspaceRoot('');
+        usePaletteStore.getState().closePalette();
         useEditorStore.getState().resetAll();
       }),
       eventBus.on('file:renamed', ({ oldPath, newPath, newName }) => {

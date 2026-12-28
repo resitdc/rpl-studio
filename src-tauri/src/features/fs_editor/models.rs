@@ -37,3 +37,11 @@ pub struct WriteFileResponse {
 pub struct FindEntryFileRequest {
     pub root_path: String,
 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFileItem {
+    pub path: String,
+    pub relative_path: String,
+    pub file_name: String,
+}

@@ -152,3 +152,17 @@
   border-left: 2px solid #4ec9b0;
   box-shadow: 0 0 6px rgba(78, 201, 176, 0.8);
 }
+
+/* Multi-cursor collaborative peer palette (6 distinct high-contrast colors) */
+:global(.rpl-peer-cursor-0) { border-left: 2px solid #fb923c; }
+:global(.rpl-peer-sel-0) { background-color: rgba(251, 146, 60, 0.28); }
+:global(.rpl-peer-cursor-1) { border-left: 2px solid #c084fc; }
+:global(.rpl-peer-sel-1) { background-color: rgba(192, 132, 252, 0.28); }
+:global(.rpl-peer-cursor-2) { border-left: 2px solid #f472b6; }
+:global(.rpl-peer-sel-2) { background-color: rgba(244, 114, 182, 0.28); }
+:global(.rpl-peer-cursor-3) { border-left: 2px solid #facc15; }
+:global(.rpl-peer-sel-3) { background-color: rgba(250, 204, 21, 0.25); }
+:global(.rpl-peer-cursor-4) { border-left: 2px solid #38bdf8; }
+:global(.rpl-peer-sel-4) { background-color: rgba(56, 189, 248, 0.28); }
+:global(.rpl-peer-cursor-5) { border-left: 2px solid #4ade80; }
+:global(.rpl-peer-sel-5) { background-color: rgba(74, 222, 128, 0.28); }

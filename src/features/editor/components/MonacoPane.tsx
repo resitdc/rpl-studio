@@ -5,12 +5,14 @@ import { eventBus } from '@/core/events';
 import {
   getMonacoThemeId,
   HTML_VOID_ELEMENTS,
+  RAKODA_LANGUAGE_ID,
   type StudioEditorTheme,
 } from '@/lib/monaco';
 import {
   configureMonacoPerformanceMode,
   ensureMonacoSetup,
 } from '@/lib/monaco/setup-monaco';
+import { checkRakodaDiagnostics } from '../services/editor-ipc';
 import {
   bindLoadedModelVersion,
   getInitialBufferContent,
@@ -59,6 +61,61 @@ export default function MonacoPane({
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof Monaco | null>(null);
   const isApplyingAutoCloseRef = useRef(false);
+  const diagTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const scheduleRakodaDiagnostics = () => {
+    if (diagTimerRef.current) clearTimeout(diagTimerRef.current);
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    const model = editor?.getModel?.();
+    const state = useEditorStore.getState();
+    const tab = state.activePath
+      ? state.tabs.find((t) => t.path === state.activePath)
+      : null;
+
+    if (!editor || !monaco || !model || !tab) return;
+    if (
+      tab.language !== RAKODA_LANGUAGE_ID ||
+      state.isLowEndMode ||
+      tab.isLargeFile ||
+      typeof monaco.editor.setModelMarkers !== 'function'
+    ) {
+      if (typeof monaco.editor.setModelMarkers === 'function') {
+        monaco.editor.setModelMarkers(model, 'rakoda', []);
+      }
+      return;
+    }
+
+    const targetPath = tab.path;
+    diagTimerRef.current = setTimeout(() => {
+      const latestModel = editorRef.current?.getModel?.();
+      if (!latestModel || useEditorStore.getState().activePath !== targetPath) {
+        return;
+      }
+      void checkRakodaDiagnostics(latestModel.getValue())
+        .then((diags) => {
+          if (useEditorStore.getState().activePath !== targetPath) return;
+          const markers: Monaco.editor.IMarkerData[] = diags.map((d) => ({
+            severity:
+              d.severity === 'error'
+                ? monaco.MarkerSeverity.Error
+                : monaco.MarkerSeverity.Warning,
+            startLineNumber: d.line,
+            startColumn: d.column,
+            endLineNumber: d.line,
+            endColumn: Math.max(d.column + 1, d.endColumn),
+            message: d.suggestion
+              ? `${d.message}\n💡 Saran: ${d.suggestion}`
+              : d.message,
+            source: 'Rakoda',
+          }));
+          monaco.editor.setModelMarkers(latestModel, 'rakoda', markers);
+        })
+        .catch(() => {
+          // Ignore diagnostics failure in non-Tauri environments
+        });
+    }, 250);
+  };
 
   // Apply pending line jump when opened from Search or Go-to-Line
   useEffect(() => {
@@ -78,6 +135,7 @@ export default function MonacoPane({
 
   useEffect(() => {
     return () => {
+      if (diagTimerRef.current) clearTimeout(diagTimerRef.current);
       setActiveMonacoInstance(null);
     };
   }, []);
@@ -100,8 +158,10 @@ export default function MonacoPane({
     };
 
     bindCurrentModel();
+    scheduleRakodaDiagnostics();
     editor.onDidChangeModel(() => {
       bindCurrentModel();
+      scheduleRakodaDiagnostics();
     });
 
     editor.onDidChangeCursorPosition((ev) => {
@@ -156,6 +216,7 @@ export default function MonacoPane({
       markTabModified(currentPath, dirty);
       scheduleAutoSave(currentPath);
       emitLiveSnapshot();
+      scheduleRakodaDiagnostics();
 
       if (isApplyingAutoCloseRef.current) return;
       const tab = state.tabs.find((t) => t.path === currentPath);
