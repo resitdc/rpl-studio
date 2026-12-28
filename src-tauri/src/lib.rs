@@ -29,6 +29,8 @@ pub fn run() {
             features::fs_explorer::commands::fs_import_files,
             features::fs_explorer::commands::fs_watch_dir,
             features::fs_explorer::commands::fs_unwatch_dir,
+            features::fs_search::commands::search_workspace,
+            features::fs_search::commands::search_replace_all,
             features::project_archive::commands::project_export_zip,
             features::rakoda_runner::commands::rakoda_execute,
         ])
