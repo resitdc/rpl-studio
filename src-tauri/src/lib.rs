@@ -44,6 +44,7 @@ pub fn run() {
             features::fs_explorer::commands::fs_unwatch_dir,
             features::fs_search::commands::search_workspace,
             features::fs_search::commands::search_replace_all,
+            features::http_client::commands::http_send_request,
             features::local_server::commands::server_start_static,
             features::local_server::commands::server_start_php,
             features::local_server::commands::server_stop,
