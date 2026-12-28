@@ -56,6 +56,7 @@ describe('Settings Feature (Reactive Settings & Low-End Mode)', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Mode Ringan (Low-End Mode)' }));
     expect(localStorage.getItem('setting_low_end_mode')).toBe('true');
     expect(useEditorStore.getState().isLowEndMode).toBe(true);
+    expect(document.documentElement.dataset.lowEnd).toBe('true');
 
     // Toggle Auto Save
     fireEvent.click(screen.getByRole('switch', { name: 'Auto Save' }));
@@ -93,7 +94,7 @@ describe('Settings Feature (Reactive Settings & Low-End Mode)', () => {
     expect(screen.getByText('Mode Ringan (Low-End Mode)')).toBeInTheDocument();
   });
 
-  it('limits open editor tabs to 2 clean tabs when Low-End Mode is enabled', async () => {
+  it('hibernates excess clean tabs in Low-End Mode while keeping all tabs open in tab bar', async () => {
     vi.spyOn(editorIpc, 'readFileContent').mockImplementation(async (path) => {
       const content = `content of ${path}`;
       const fileName = path.split('/').pop() ?? path;
@@ -108,8 +109,12 @@ describe('Settings Feature (Reactive Settings & Low-End Mode)', () => {
       await useEditorStore.getState().openFile('/p/c.rpl');
     });
 
-    const paths = useEditorStore.getState().tabs.map((t) => t.path);
-    expect(paths).toHaveLength(2);
-    expect(paths).toEqual(['/p/b.rpl', '/p/c.rpl']);
+    const tabs = useEditorStore.getState().tabs;
+    expect(tabs.map((t) => t.path)).toEqual(['/p/a.rpl', '/p/b.rpl', '/p/c.rpl']);
+    expect(tabs.filter((t) => t.isLoaded).map((t) => t.path)).toEqual([
+      '/p/b.rpl',
+      '/p/c.rpl',
+    ]);
+    expect(tabs[0]?.isLoaded).toBe(false);
   });
 });
