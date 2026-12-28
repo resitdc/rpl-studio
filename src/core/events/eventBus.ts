@@ -12,6 +12,7 @@ export interface StudioEventMap {
   'file:saved': { path: string };
   'file:renamed': { oldPath: string; newPath: string; newName: string };
   'file:deleted': { path: string };
+  'files:replaced': { paths: string[] };
   'rakoda:executed': { output: string; durationMs: number };
   'notification:show': { level: 'info' | 'success' | 'warning' | 'error'; message: string };
 }

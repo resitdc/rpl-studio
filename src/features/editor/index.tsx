@@ -90,6 +90,9 @@ export const editorFeature: FeatureModule = {
       eventBus.on('file:deleted', ({ path }) => {
         useEditorStore.getState().handleFileDeleted(path);
       }),
+      eventBus.on('files:replaced', ({ paths }) => {
+        void useEditorStore.getState().reloadCleanTabs(paths);
+      }),
     ];
   },
   onDispose: () => {

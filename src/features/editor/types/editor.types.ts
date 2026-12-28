@@ -51,6 +51,7 @@ export interface EditorState {
   cancelClose: () => void;
   handleFileRenamed: (oldPath: string, newPath: string, newName: string) => void;
   handleFileDeleted: (path: string) => void;
+  reloadCleanTabs: (paths: string[]) => Promise<void>;
   zoomIn: () => void;
   zoomOut: () => void;
   clearError: () => void;
