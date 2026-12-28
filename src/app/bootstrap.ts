@@ -2,6 +2,7 @@ import { useFeatureRegistry } from '@/core/registry';
 import { editorFeature } from '@/features/editor';
 import { explorerFeature } from '@/features/explorer';
 import { identityFeature } from '@/features/identity';
+import { projectTemplatesFeature } from '@/features/project_templates';
 import { searchFeature } from '@/features/search';
 import { settingsFeature } from '@/features/settings';
 import { welcomeFeature } from '@/features/welcome';
@@ -27,6 +28,7 @@ export function bootstrapFeatures(): void {
     searchFeature,
     editorFeature,
     welcomeFeature,
+    projectTemplatesFeature,
     identityFeature,
     settingsFeature,
   ];
