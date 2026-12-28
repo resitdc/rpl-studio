@@ -148,6 +148,14 @@ const fakeMonaco = {
     Info: 2,
     Hint: 1,
   },
+  KeyMod: {
+    CtrlCmd: 2048,
+    Shift: 1024,
+    Alt: 512,
+  },
+  KeyCode: {
+    Enter: 3,
+  },
   editor: {
     TrackedRangeStickiness: {
       NeverGrowsWhenTypingAtEdges: 1,
@@ -162,22 +170,30 @@ function MockMonacoEditor({
   path = '/untitled',
   value,
   defaultValue,
+  onChange,
   onMount,
 }: {
   path?: string;
   value?: string;
   defaultValue?: string;
+  onChange?: (val: string | undefined) => void;
   onMount?: (editor: unknown, monaco: unknown) => void;
 }) {
   const [, setTick] = useState(0);
   const initial = value ?? defaultValue ?? '';
   const model = getOrCreateMockModel(path, initial);
+  if (value !== undefined && model.getValue() !== value) {
+    model.setValue(value);
+  }
 
   useEffect(() => {
     currentMockPath = path;
-    getOrCreateMockModel(path, initial);
+    const m = getOrCreateMockModel(path, initial);
+    if (value !== undefined && m.getValue() !== value) {
+      m.setValue(value);
+    }
     for (const cb of mockModelListeners) cb();
-  }, [path, initial]);
+  }, [path, initial, value]);
 
   useEffect(() => {
     currentMockPath = path;
@@ -202,6 +218,7 @@ function MockMonacoEditor({
       deltaDecorations: vi.fn((_oldIds: string[], next: unknown[]) =>
         next.map((_, i) => `dec-${i}`),
       ),
+      addCommand: vi.fn(),
       revealRangeInCenterIfOutsideViewport: vi.fn(),
       revealLineInCenter: vi.fn(),
       setPosition: vi.fn(),
@@ -221,9 +238,10 @@ function MockMonacoEditor({
 
   const handleChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
     const nextVal = e.target.value;
-    const targetModel = getOrCreateMockModel(currentMockPath, '');
+    const targetModel = getOrCreateMockModel(path, '');
     targetModel.setValue(nextVal);
     setTick((t) => t + 1);
+    onChange?.(nextVal);
     for (const cb of mockContentListeners) {
       cb({
         changes: [
