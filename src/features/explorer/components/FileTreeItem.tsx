@@ -8,9 +8,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { cn } from '@/utils/cn';
+import { getFileIconSrc } from '@/utils/file-icon';
 import { useExplorerStore } from '../store/explorer-store';
 import type { FsEntry } from '../types/explorer.types';
-import { getFileIconSrc } from '../utils/file-icon';
 import styles from './FileTreeItem.module.scss';
 
 interface FileTreeItemProps {
