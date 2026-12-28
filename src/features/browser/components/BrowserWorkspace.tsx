@@ -15,9 +15,15 @@ import {
   Zap,
 } from 'lucide-react';
 import rakodaBlueLogo from '@/assets/logos/rakoda-blue.svg';
+import { eventBus } from '@/core/events';
 import { isTauriRuntime } from '@/core/ipc';
 import { cn } from '@/utils/cn';
-import { openNativeBrowserWindow } from '../services/server-ipc';
+import {
+  hideEmbeddedBrowser,
+  openNativeBrowserWindow,
+  runEmbeddedBrowserAction,
+  syncEmbeddedBrowser,
+} from '../services/server-ipc';
 import { useBrowserStore } from '../store/browser-store';
 import type { NetworkRequestEntry } from '../types/browser.types';
 import {
@@ -36,6 +42,7 @@ export function BrowserWorkspace() {
   const isLoading = useBrowserStore((s) => s.isLoading);
   const deviceMode = useBrowserStore((s) => s.deviceMode);
   const isLiveReloadEnabled = useBrowserStore((s) => s.isLiveReloadEnabled);
+  const isDevToolsOpen = useBrowserStore((s) => s.isDevToolsOpen);
   const serverStatus = useBrowserStore((s) => s.serverStatus);
 
   const navigate = useBrowserStore((s) => s.navigate);
@@ -52,20 +59,110 @@ export function BrowserWorkspace() {
 
   const [startQuery, setStartQuery] = useState('');
   const [dismissedBannerUrl, setDismissedBannerUrl] = useState<string | null>(null);
+  const [isModalBlocking, setIsModalBlocking] = useState(false);
+  const [nativeUnavailable, setNativeUnavailable] = useState(false);
+
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const nativeHostRef = useRef<HTMLDivElement | null>(null);
+  const lastReloadNonceRef = useRef(reloadNonce);
 
   const isStartPage = currentUrl === BROWSER_START_URL;
   const isLocal = isLocalServerUrl(currentUrl);
+  const useEmbeddedNative =
+    isTauriRuntime() && !isStartPage && !isLocal && !nativeUnavailable;
   const showExternalHint =
-    !isStartPage && !isLocal && dismissedBannerUrl !== currentUrl;
+    !isStartPage &&
+    !isLocal &&
+    !useEmbeddedNative &&
+    dismissedBannerUrl !== currentUrl;
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < history.length - 1;
 
-  const sendBridgeCommand = useCallback((command: Record<string, unknown>) => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    win.postMessage({ source: 'rpl-studio-devtools', ...command }, '*');
+  // Hide native child webview whenever an app modal (e.g. Exit Confirm) opens
+  useEffect(() => {
+    return eventBus.on('ui:modalVisibilityChanged', ({ open }) => {
+      setIsModalBlocking(open);
+    });
   }, []);
+
+  // Sync embedded native Tauri child webview position, size, and URL for external sites
+  useEffect(() => {
+    if (!useEmbeddedNative || isModalBlocking) {
+      if (isTauriRuntime()) {
+        void hideEmbeddedBrowser().catch(() => {});
+      }
+      return;
+    }
+
+    const hostEl = nativeHostRef.current;
+    if (!hostEl) return;
+
+    const forceNav = lastReloadNonceRef.current !== reloadNonce;
+    lastReloadNonceRef.current = reloadNonce;
+
+    const pushBounds = (forceNavigate: boolean) => {
+      const rect = hostEl.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      void syncEmbeddedBrowser({
+        url: currentUrl,
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+        forceNavigate,
+      }).catch(() => {
+        setNativeUnavailable(true);
+      });
+    };
+
+    const rafId = window.requestAnimationFrame(() => pushBounds(forceNav));
+
+    const handleResize = () => pushBounds(false);
+    window.addEventListener('resize', handleResize);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => pushBounds(false));
+      observer.observe(hostEl);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', handleResize);
+      observer?.disconnect();
+    };
+  }, [
+    useEmbeddedNative,
+    isModalBlocking,
+    currentUrl,
+    reloadNonce,
+    deviceMode,
+    isDevToolsOpen,
+  ]);
+
+  // Always hide native child webview when leaving Browser workspace
+  useEffect(() => {
+    return () => {
+      if (isTauriRuntime()) {
+        void hideEmbeddedBrowser().catch(() => {});
+      }
+    };
+  }, []);
+
+  const sendBridgeCommand = useCallback(
+    (command: Record<string, unknown>) => {
+      if (useEmbeddedNative) {
+        if (command.kind === 'eval' && typeof command.code === 'string') {
+          void runEmbeddedBrowserAction('eval', command.code).catch(() => {});
+        }
+        return;
+      }
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      win.postMessage({ source: 'rpl-studio-devtools', ...command }, '*');
+    },
+    [useEmbeddedNative],
+  );
 
   // Listen to live DevTools messages from locally served HTML/PHP pages
   useEffect(() => {
@@ -121,6 +218,13 @@ export function BrowserWorkspace() {
     setStartQuery('');
   };
 
+  const handleReload = () => {
+    reload();
+    if (useEmbeddedNative) {
+      void runEmbeddedBrowserAction('reload').catch(() => {});
+    }
+  };
+
   const handleOpenExternal = () => {
     if (isStartPage) return;
     if (isTauriRuntime()) {
@@ -168,7 +272,7 @@ export function BrowserWorkspace() {
           title="Muat Ulang"
           aria-label="Muat Ulang Halaman"
           disabled={isStartPage}
-          onClick={reload}
+          onClick={handleReload}
         >
           <RotateCw size={15} />
         </button>
@@ -311,7 +415,7 @@ export function BrowserWorkspace() {
             />
             <h2 className={styles.startTitle}>RPL Browser</h2>
             <p className={styles.startSubtitle}>
-              Pratinjau server lokal &amp; inspeksi DevTools langsung di dalam IDE
+              Pratinjau server lokal &amp; jelajahi situs web langsung di dalam IDE
             </p>
 
             <form className={styles.startSearchForm} onSubmit={handleStartSearch}>
@@ -337,6 +441,16 @@ export function BrowserWorkspace() {
               </button>
             ) : null}
           </div>
+        ) : useEmbeddedNative ? (
+          <div
+            ref={nativeHostRef}
+            aria-label="RPL Native Browser Viewport"
+            className={cn(
+              styles.iframe,
+              deviceMode === 'tablet' && styles.iframeTablet,
+              deviceMode === 'mobile' && styles.iframeMobile,
+            )}
+          />
         ) : (
           <iframe
             key={`${currentUrl}#${reloadNonce}`}

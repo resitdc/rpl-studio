@@ -78,6 +78,7 @@ export interface BrowserState {
 
   // Actions
   navigate: (rawInput: string) => void;
+  syncNativeUrl: (url: string) => void;
   setAddressInput: (val: string) => void;
   goBack: () => void;
   goForward: () => void;

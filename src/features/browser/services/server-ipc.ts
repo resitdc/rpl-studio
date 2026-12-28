@@ -43,3 +43,35 @@ export function openNativeBrowserWindow(url: string): Promise<void> {
     url,
   });
 }
+
+export interface EmbeddedBrowserSyncPayload {
+  url: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  forceNavigate?: boolean;
+}
+
+export function syncEmbeddedBrowser(
+  request: EmbeddedBrowserSyncPayload,
+): Promise<void> {
+  return invokeCommand<void, { request: EmbeddedBrowserSyncPayload }>(
+    'browser_embedded_sync',
+    { request },
+  );
+}
+
+export function hideEmbeddedBrowser(): Promise<void> {
+  return invokeCommand<void>('browser_embedded_hide');
+}
+
+export function runEmbeddedBrowserAction(
+  action: 'back' | 'forward' | 'reload' | 'eval',
+  script?: string,
+): Promise<void> {
+  return invokeCommand<void, { action: string; script?: string }>(
+    'browser_embedded_action',
+    { action, script },
+  );
+}

@@ -58,6 +58,7 @@ export function QuickPaletteModal() {
 
   // Load workspace files whenever Quick Open opens
   useEffect(() => {
+    eventBus.emit('ui:modalVisibilityChanged', { open: isOpen });
     if (!isOpen) return;
     let active = true;
     const load = async () => {

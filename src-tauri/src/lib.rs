@@ -7,6 +7,7 @@ use crate::core::state::AppState;
 use crate::features::classroom::service::ClassroomState;
 use crate::features::fs_explorer::watcher::FsWatcherState;
 use crate::features::http_client::ws_service::WsClientState;
+use crate::features::local_server::embedded_browser::EmbeddedBrowserState;
 use crate::features::local_server::service::LocalServerState;
 use crate::features::terminal::service::TerminalState;
 
@@ -23,6 +24,7 @@ pub fn run() {
         .manage(AppState::new())
         .manage(ClassroomState::new())
         .manage(WsClientState::new())
+        .manage(EmbeddedBrowserState::new())
         .manage(FsWatcherState::new())
         .manage(LocalServerState::new())
         .manage(TerminalState::new())
@@ -31,6 +33,7 @@ pub fn run() {
             if matches!(event, WindowEvent::Destroyed) && window.label() == "main" {
                 window.state::<ClassroomState>().disconnect();
                 window.state::<WsClientState>().disconnect();
+                window.state::<EmbeddedBrowserState>().close(window.app_handle());
                 let _ = window.state::<LocalServerState>().stop();
                 let _ = window.state::<TerminalState>().kill(None);
             }
@@ -93,6 +96,9 @@ pub fn run() {
             features::local_server::commands::server_status,
             features::local_server::commands::server_detect_project_type,
             features::local_server::commands::browser_open_native_window,
+            features::local_server::commands::browser_embedded_sync,
+            features::local_server::commands::browser_embedded_hide,
+            features::local_server::commands::browser_embedded_action,
             features::project_archive::commands::project_export_zip,
             features::project_templates::commands::project_get_default_dir,
             features::project_templates::commands::project_detect_installed_runtimes,

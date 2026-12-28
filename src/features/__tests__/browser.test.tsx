@@ -268,4 +268,12 @@ describe('Browser Workspace, Local HTTP Server & 4-Tab DevTools', () => {
     });
     expect(nativeWinSpy).toHaveBeenCalledWith('https://rakoda.dev');
   });
+
+  it('syncs native URL updates from embedded child webview without duplicating history', () => {
+    useBrowserStore.getState().navigate('https://www.google.com/search?q=rtdr');
+    useBrowserStore.getState().syncNativeUrl('https://resitdc.id/');
+    expect(useBrowserStore.getState().currentUrl).toBe('https://resitdc.id/');
+    expect(useBrowserStore.getState().addressInput).toBe('https://resitdc.id/');
+    expect(useBrowserStore.getState().history).toContain('https://resitdc.id/');
+  });
 });

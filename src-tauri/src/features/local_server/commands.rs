@@ -1,6 +1,9 @@
 use tauri::{AppHandle, Manager, State};
 
 use crate::core::error::{AppError, AppResult};
+use crate::features::local_server::embedded_browser::{
+    EmbeddedBrowserState, EmbeddedBrowserSyncRequest,
+};
 use crate::features::local_server::models::{
     DetectProjectTypeRequest, DetectProjectTypeResponse, LocalServerStatus, StartPhpServerRequest,
     StartStaticServerRequest,
@@ -87,4 +90,31 @@ pub fn browser_open_native_window(app: AppHandle, url: String) -> AppResult<()> 
             "Jendela browser native tersedia pada versi Desktop.".into(),
         ))
     }
+}
+
+#[tauri::command]
+pub fn browser_embedded_sync(
+    app: AppHandle,
+    state: State<'_, EmbeddedBrowserState>,
+    request: EmbeddedBrowserSyncRequest,
+) -> AppResult<()> {
+    state.sync(&app, &request)
+}
+
+#[tauri::command]
+pub fn browser_embedded_hide(
+    app: AppHandle,
+    state: State<'_, EmbeddedBrowserState>,
+) -> AppResult<()> {
+    state.hide(&app)
+}
+
+#[tauri::command]
+pub fn browser_embedded_action(
+    app: AppHandle,
+    state: State<'_, EmbeddedBrowserState>,
+    action: String,
+    script: Option<String>,
+) -> AppResult<()> {
+    state.run_action(&app, &action, script.as_deref())
 }
