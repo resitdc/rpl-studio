@@ -147,6 +147,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
     createTableModal: null,
     rowModal: null,
     dropTableTarget: null,
+    deleteRowTabId: null,
+    cellPreview: null,
 
     errorMessage: null,
     toastMessage: null,
@@ -696,13 +698,24 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
       if (!conn) return false;
 
       try {
-        await createTableIpc(
+        const createdSql = await createTableIpc(
           conn,
           modal.database,
           modal.schema ?? null,
           tableName,
           columns,
         );
+        await appendHistory({
+          id: nextId('qh'),
+          connectionId: conn.id,
+          connectionName: conn.name,
+          database: modal.database,
+          sql: createdSql || `CREATE TABLE "${tableName}" (...)`,
+          durationMs: 0,
+          rowCount: 0,
+          error: null,
+          timestamp: Date.now(),
+        });
         const tables = await listTablesIpc(
           conn,
           modal.database,
@@ -740,6 +753,17 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
           target.schema ?? null,
           target.table,
         );
+        await appendHistory({
+          id: nextId('qh'),
+          connectionId: conn.id,
+          connectionName: conn.name,
+          database: target.database,
+          sql: `DROP TABLE "${target.table}"`,
+          durationMs: 0,
+          rowCount: 0,
+          error: null,
+          timestamp: Date.now(),
+        });
         const tables = await listTablesIpc(
           conn,
           target.database,
@@ -860,6 +884,17 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
             modal.table,
             payload,
           );
+          await appendHistory({
+            id: nextId('qh'),
+            connectionId: conn.id,
+            connectionName: conn.name,
+            database: modal.database,
+            sql: `INSERT INTO "${modal.table}" (${Object.keys(payload).join(', ')}) VALUES (...)`,
+            durationMs: 0,
+            rowCount: 1,
+            error: null,
+            timestamp: Date.now(),
+          });
           showToast('Baris berhasil ditambahkan');
         } else if (modal.originalRow) {
           const whereMatch = buildWhereMatch(modal.columns, modal.originalRow);
@@ -871,6 +906,17 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
             whereMatch,
             payload,
           );
+          await appendHistory({
+            id: nextId('qh'),
+            connectionId: conn.id,
+            connectionName: conn.name,
+            database: modal.database,
+            sql: `UPDATE "${modal.table}" SET ...`,
+            durationMs: 0,
+            rowCount: 1,
+            error: null,
+            timestamp: Date.now(),
+          });
           showToast('Baris berhasil diperbarui');
         }
         const tab = get().tabs.find((t) => t.id === modal.tabId);
@@ -882,6 +928,16 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
       } catch (err) {
         set({ errorMessage: formatErr(err) });
         return false;
+      }
+    },
+
+    requestDeleteSelectedRow: (tabId) => set({ deleteRowTabId: tabId }),
+    cancelDeleteSelectedRow: () => set({ deleteRowTabId: null }),
+    confirmDeleteSelectedRow: async () => {
+      const tabId = get().deleteRowTabId;
+      set({ deleteRowTabId: null });
+      if (tabId) {
+        await get().deleteSelectedRow(tabId);
       }
     },
 
@@ -915,12 +971,26 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
           tab.table,
           whereMatch,
         );
+        await appendHistory({
+          id: nextId('qh'),
+          connectionId: conn.id,
+          connectionName: conn.name,
+          database: tab.database,
+          sql: `DELETE FROM "${tab.table}" WHERE ...`,
+          durationMs: 0,
+          rowCount: 1,
+          error: null,
+          timestamp: Date.now(),
+        });
         showToast('Baris berhasil dihapus');
         await get().loadTableTabPage(tab.id, tab.page ?? 1);
       } catch (err) {
         set({ errorMessage: formatErr(err) });
       }
     },
+
+    openCellPreview: (column, value) => set({ cellPreview: { column, value } }),
+    closeCellPreview: () => set({ cellPreview: null }),
 
     clearQueryHistory: async () => {
       set({ queryHistory: [] });
