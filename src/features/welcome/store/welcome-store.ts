@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { eventBus } from '@/core/events';
-import { fetchAppInfo } from '../services/welcome-ipc';
+import { TauriIpcError } from '@/core/ipc';
+import { exportProjectZip, fetchAppInfo } from '../services/welcome-ipc';
 import type { RecentProject, WelcomeState } from '../types/welcome.types';
 
 const RECENT_PROJECTS_KEY = 'rpl_studio_recent_projects';
@@ -45,7 +46,9 @@ function writeStoredRecents(items: RecentProject[]): void {
 export const useWelcomeStore = create<WelcomeState>((set, get) => ({
   appInfo: null,
   recentProjects: readStoredRecents(),
+  exportingPath: null,
   noticeMessage: null,
+  noticeTone: 'info',
 
   loadAppInfo: async () => {
     try {
@@ -79,7 +82,27 @@ export const useWelcomeStore = create<WelcomeState>((set, get) => ({
     set({ recentProjects: next });
   },
 
-  setNotice: (message) => set({ noticeMessage: message }),
+  exportRecentProject: async (path) => {
+    set({ exportingPath: path, noticeMessage: null });
+    try {
+      const result = await exportProjectZip(path);
+      set({
+        exportingPath: null,
+        noticeMessage: `Berhasil diekspor ke: ${result.fileName}`,
+        noticeTone: 'info',
+      });
+    } catch (err) {
+      const msg = err instanceof TauriIpcError ? err.message : String(err);
+      set({
+        exportingPath: null,
+        noticeMessage: `Gagal mengekspor: ${msg}`,
+        noticeTone: 'error',
+      });
+    }
+  },
+
+  setNotice: (message, tone = 'info') =>
+    set({ noticeMessage: message, noticeTone: tone }),
 }));
 
 // Record every opened workspace automatically via Event Bus (zero cross-feature coupling).
