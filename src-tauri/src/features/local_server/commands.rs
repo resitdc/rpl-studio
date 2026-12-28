@@ -1,6 +1,6 @@
 use tauri::{AppHandle, Manager, State};
 
-use crate::core::error::AppResult;
+use crate::core::error::{AppError, AppResult};
 use crate::features::local_server::models::{
     DetectProjectTypeRequest, DetectProjectTypeResponse, LocalServerStatus, StartPhpServerRequest,
     StartStaticServerRequest,
@@ -16,7 +16,7 @@ pub async fn server_start_static(
 }
 
 #[tauri::command]
-pub fn server_start_php(
+pub async fn server_start_php(
     app: AppHandle,
     state: State<'_, LocalServerState>,
     request: StartPhpServerRequest,
@@ -25,7 +25,7 @@ pub fn server_start_php(
         .path()
         .app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir());
-    state.start_php(&app_data_dir, &request)
+    state.start_php(&app_data_dir, &request).await
 }
 
 #[tauri::command]
@@ -43,4 +43,48 @@ pub fn server_detect_project_type(
     request: DetectProjectTypeRequest,
 ) -> AppResult<DetectProjectTypeResponse> {
     Ok(detect_project_type(&request.root_path))
+}
+
+/// Opens an external URL in a native Tauri WebView2/WKWebView window (no iframe
+/// X-Frame-Options restrictions) on Desktop builds.
+#[tauri::command]
+pub fn browser_open_native_window(app: AppHandle, url: String) -> AppResult<()> {
+    let parsed: tauri::Url = url
+        .parse()
+        .map_err(|_| AppError::InvalidInput(format!("URL tidak valid: {url}")))?;
+
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(AppError::InvalidInput(
+            "Hanya URL http:// atau https:// yang diizinkan.".into(),
+        ));
+    }
+
+    #[cfg(desktop)]
+    {
+        if let Some(existing) = app.get_webview_window("rpl-external-browser") {
+            let _ = existing.navigate(parsed);
+            let _ = existing.set_focus();
+            return Ok(());
+        }
+
+        tauri::WebviewWindowBuilder::new(
+            &app,
+            "rpl-external-browser",
+            tauri::WebviewUrl::External(parsed),
+        )
+        .title("RPL Browser")
+        .inner_size(1100.0, 740.0)
+        .center()
+        .build()
+        .map_err(|e| AppError::ExecutionFailed(format!("Gagal membuka jendela browser: {e}")))?;
+        Ok(())
+    }
+
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err(AppError::NotSupported(
+            "Jendela browser native tersedia pada versi Desktop.".into(),
+        ))
+    }
 }

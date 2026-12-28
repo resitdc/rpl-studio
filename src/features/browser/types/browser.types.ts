@@ -1,5 +1,7 @@
 export type DevToolsTab = 'elements' | 'console' | 'network' | 'application';
 
+export type DeviceViewportMode = 'desktop' | 'tablet' | 'mobile';
+
 export type NetworkFilter =
   | 'all'
   | 'fetch'
@@ -51,6 +53,8 @@ export interface BrowserState {
   historyIndex: number;
   reloadNonce: number;
   isLoading: boolean;
+  deviceMode: DeviceViewportMode;
+  isLiveReloadEnabled: boolean;
 
   // Local HTTP / PHP Server
   workspaceRoot: string | null;
@@ -79,6 +83,9 @@ export interface BrowserState {
   goForward: () => void;
   reload: () => void;
   setLoading: (loading: boolean) => void;
+  setDeviceMode: (mode: DeviceViewportMode) => void;
+  toggleLiveReload: () => void;
+  handleFileSaved: () => void;
 
   setWorkspaceRoot: (rootPath: string | null) => Promise<void>;
   setActiveEditorFile: (fileName: string | null) => void;

@@ -37,3 +37,9 @@ export function detectWebProjectType(
     { request: { rootPath: string } }
   >('server_detect_project_type', { request: { rootPath } });
 }
+
+export function openNativeBrowserWindow(url: string): Promise<void> {
+  return invokeCommand<void, { url: string }>('browser_open_native_window', {
+    url,
+  });
+}

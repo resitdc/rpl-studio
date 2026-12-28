@@ -2,6 +2,7 @@ use std::fs;
 use std::net::{TcpListener as StdTcpListener, UdpSocket};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -14,6 +15,13 @@ use crate::features::local_server::models::{
 
 #[cfg(desktop)]
 use crate::features::runtime::service as runtime_service;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const CONNECTION_READ_TIMEOUT_SECS: u64 = 5;
+const PHP_READY_TIMEOUT_MS: u64 = 3000;
+const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 const WORDPRESS_COMPAT_MU_PLUGIN: &str = r#"<?php
 /**
@@ -35,9 +43,9 @@ add_action('wp_head', function() {
 }, 1);
 "#;
 
-/// Lightweight postMessage bridge injected into locally served HTML files so
-/// RPL Studio's 4-tab DevTools (Elements, Console, Network, Application) work
-/// live across origins on Desktop and Android.
+/// Lightweight postMessage bridge injected into locally served HTML files
+/// (both Static HTML and proxied PHP/WordPress/Laravel) so RPL Studio's 4-tab
+/// DevTools work live on Windows, macOS, Linux, and Android.
 const DEVTOOLS_BRIDGE_SCRIPT: &str = r#"<script data-rpl-devtools="1">(function(){
 if(window.__RPL_DEVTOOLS_INSTALLED__)return;window.__RPL_DEVTOOLS_INSTALLED__=true;
 function post(kind,payload){try{window.parent.postMessage({source:'rpl-devtools',kind:kind,payload:payload},'*');}catch(_){}}
@@ -132,6 +140,7 @@ enum RunningBackend {
     #[cfg(desktop)]
     Php {
         child: std::process::Child,
+        proxy_shutdown_tx: Option<oneshot::Sender<()>>,
     },
 }
 
@@ -199,7 +208,13 @@ impl LocalServerState {
                     }
                 }
                 #[cfg(desktop)]
-                RunningBackend::Php { mut child } => {
+                RunningBackend::Php {
+                    mut child,
+                    mut proxy_shutdown_tx,
+                } => {
+                    if let Some(tx) = proxy_shutdown_tx.take() {
+                        let _ = tx.send(());
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                 }
@@ -259,7 +274,8 @@ impl LocalServerState {
         });
 
         let lan_ip = detect_local_ip();
-        let local_url = format!("http://localhost:{port}");
+        // Always use 127.0.0.1 instead of localhost to avoid Windows IPv6 (::1) resolution stalls
+        let local_url = format!("http://127.0.0.1:{port}");
         let network_url = format!("http://{lan_ip}:{port}");
 
         let mut guard = self
@@ -287,7 +303,7 @@ impl LocalServerState {
         })
     }
 
-    pub fn start_php(
+    pub async fn start_php(
         &self,
         app_data_dir: &Path,
         req: &StartPhpServerRequest,
@@ -317,7 +333,8 @@ impl LocalServerState {
             let php_exe = match &req.php_path {
                 Some(p) if !p.trim().is_empty() => p.clone(),
                 _ => {
-                    let installed = runtime_service::list_installed_for_language(app_data_dir, "php")?;
+                    let installed =
+                        runtime_service::list_installed_for_language(app_data_dir, "php")?;
                     installed
                         .options
                         .first()
@@ -331,30 +348,86 @@ impl LocalServerState {
                 }
             };
 
-            let port = find_available_port(req.port)?;
-            let bind_addr = format!("0.0.0.0:{port}");
-            let child = std::process::Command::new(&php_exe)
-                .args([
-                    "-d",
-                    "opcache.enable=0",
-                    "-d",
-                    "opcache.enable_cli=0",
-                    "-d",
-                    "error_reporting=22527",
-                    "-S",
-                    &bind_addr,
-                    "-t",
-                    &req.root_path,
-                ])
-                .env("TMPDIR", std::env::temp_dir())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
+            // Bind public proxy listener first (preferred port or fallback ephemeral)
+            let public_listener = match TcpListener::bind(("0.0.0.0", req.port)).await {
+                Ok(l) => l,
+                Err(_) => TcpListener::bind(("0.0.0.0", 0))
+                    .await
+                    .map_err(|e| AppError::ExecutionFailed(format!("Gagal membuka port server: {e}")))?,
+            };
+            let public_port = public_listener.local_addr()?.port();
+
+            // Pick an internal loopback port for PHP built-in server
+            let internal_php_port = find_available_port(0)?;
+            let php_bind = format!("127.0.0.1:{internal_php_port}");
+
+            let mut cmd = std::process::Command::new(&php_exe);
+            cmd.args([
+                "-d",
+                "opcache.enable=0",
+                "-d",
+                "opcache.enable_cli=0",
+                "-d",
+                "error_reporting=22527",
+                "-S",
+                &php_bind,
+                "-t",
+                &req.root_path,
+            ])
+            .env("TMPDIR", std::env::temp_dir())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+
+            let mut child = cmd
                 .spawn()
                 .map_err(|e| AppError::ExecutionFailed(format!("Gagal menjalankan PHP server: {e}")))?;
 
+            // Wait until PHP is actually accepting TCP connections (prevents Windows ERR_CONNECTION_REFUSED)
+            if !wait_for_port_ready(internal_php_port, PHP_READY_TIMEOUT_MS).await {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(AppError::ExecutionFailed(
+                    "PHP server tidak merespons dalam 3 detik. Pastikan runtime PHP berfungsi dengan benar."
+                        .to_string(),
+                ));
+            }
+
+            // Start async reverse proxy that strips X-Frame-Options/frame-ancestors & injects DevTools bridge
+            let (proxy_shutdown_tx, mut proxy_shutdown_rx) = oneshot::channel::<()>();
+            let client = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|e| AppError::Internal(format!("Gagal membuat proxy client: {e}")))?;
+
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = &mut proxy_shutdown_rx => break,
+                        accept_res = public_listener.accept() => {
+                            match accept_res {
+                                Ok((stream, _)) => {
+                                    let c = client.clone();
+                                    tokio::spawn(async move {
+                                        let _ = handle_php_proxy_connection(stream, internal_php_port, &c).await;
+                                    });
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                }
+            });
+
             let lan_ip = detect_local_ip();
-            let local_url = format!("http://localhost:{port}");
-            let network_url = format!("http://{lan_ip}:{port}");
+            let local_url = format!("http://127.0.0.1:{public_port}");
+            let network_url = format!("http://{lan_ip}:{public_port}");
 
             let mut guard = self
                 .active
@@ -362,23 +435,69 @@ impl LocalServerState {
                 .map_err(|_| AppError::Internal("Server state lock poisoned".into()))?;
             *guard = Some(ActiveServer {
                 kind: "php".to_string(),
-                port,
+                port: public_port,
                 root_path: req.root_path.clone(),
                 local_url: local_url.clone(),
                 network_url: network_url.clone(),
-                backend: RunningBackend::Php { child },
+                backend: RunningBackend::Php {
+                    child,
+                    proxy_shutdown_tx: Some(proxy_shutdown_tx),
+                },
             });
 
             Ok(LocalServerStatus {
                 is_running: true,
                 kind: Some("php".to_string()),
-                port: Some(port),
+                port: Some(public_port),
                 local_url: Some(local_url),
                 network_url: Some(network_url),
                 root_path: Some(req.root_path.clone()),
             })
         }
     }
+}
+
+pub async fn wait_for_port_ready(port: u16, timeout_ms: u64) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// Filters out frame-blocking headers (`X-Frame-Options` and CSP `frame-ancestors`)
+/// so WordPress admin, Laravel, and CodeIgniter render cleanly inside RPL Browser.
+pub fn strip_frame_blocking_headers(
+    headers: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut out = Vec::with_capacity(headers.len());
+    for (k, v) in headers {
+        let lower = k.to_lowercase();
+        if lower == "x-frame-options"
+            || lower == "content-length"
+            || lower == "transfer-encoding"
+            || lower == "connection"
+            || lower == "content-encoding"
+        {
+            continue;
+        }
+        if lower == "content-security-policy" {
+            let filtered: Vec<&str> = v
+                .split(';')
+                .map(|part| part.trim())
+                .filter(|part| !part.is_empty() && !part.to_lowercase().starts_with("frame-ancestors"))
+                .collect();
+            if !filtered.is_empty() {
+                out.push((k.clone(), filtered.join("; ")));
+            }
+            continue;
+        }
+        out.push((k.clone(), v.clone()));
+    }
+    out
 }
 
 pub fn ensure_wordpress_compat_plugin(root: &Path) -> bool {
@@ -429,10 +548,12 @@ pub fn detect_project_type(root_path: &str) -> DetectProjectTypeResponse {
 
 #[cfg(desktop)]
 fn find_available_port(preferred: u16) -> AppResult<u16> {
-    if let Ok(listener) = StdTcpListener::bind(("0.0.0.0", preferred)) {
-        return Ok(listener.local_addr()?.port());
+    if preferred != 0 {
+        if let Ok(listener) = StdTcpListener::bind(("127.0.0.1", preferred)) {
+            return Ok(listener.local_addr()?.port());
+        }
     }
-    let listener = StdTcpListener::bind(("0.0.0.0", 0))?;
+    let listener = StdTcpListener::bind(("127.0.0.1", 0))?;
     Ok(listener.local_addr()?.port())
 }
 
@@ -447,12 +568,166 @@ fn detect_local_ip() -> String {
     "127.0.0.1".to_string()
 }
 
+#[cfg(desktop)]
+async fn read_raw_http_request(stream: &mut TcpStream) -> std::io::Result<Option<Vec<u8>>> {
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let mut header_end: Option<usize> = None;
+    let mut content_length: usize = 0;
+
+    loop {
+        let read_res = tokio::time::timeout(
+            Duration::from_secs(CONNECTION_READ_TIMEOUT_SECS),
+            stream.read(&mut chunk),
+        )
+        .await;
+
+        let n = match read_res {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => n,
+            _ => break,
+        };
+        data.extend_from_slice(&chunk[..n]);
+
+        if header_end.is_none() {
+            if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                header_end = Some(pos + 4);
+                let header_str = String::from_utf8_lossy(&data[..pos]);
+                for line in header_str.lines().skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            content_length = v.trim().parse::<usize>().unwrap_or(0);
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(end) = header_end {
+            if data.len() >= end + content_length || data.len() >= MAX_HTTP_BODY_BYTES {
+                break;
+            }
+        } else if data.len() >= 65536 {
+            break;
+        }
+    }
+
+    if data.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(data))
+    }
+}
+
+#[cfg(desktop)]
+async fn handle_php_proxy_connection(
+    mut stream: TcpStream,
+    php_port: u16,
+    client: &reqwest::Client,
+) -> std::io::Result<()> {
+    let Some(raw) = read_raw_http_request(&mut stream).await? else {
+        return Ok(());
+    };
+    let Some(header_pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return Ok(());
+    };
+
+    let header_text = String::from_utf8_lossy(&raw[..header_pos]);
+    let body_bytes = raw[header_pos + 4..].to_vec();
+
+    let mut lines = header_text.lines();
+    let first_line = lines.next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method_str = parts.next().unwrap_or("GET");
+    let target = parts.next().unwrap_or("/");
+
+    let method = reqwest::Method::from_bytes(method_str.as_bytes()).unwrap_or(reqwest::Method::GET);
+    let url = format!("http://127.0.0.1:{php_port}{target}");
+
+    let mut req_builder = client.request(method, &url);
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("accept-encoding") || key.eq_ignore_ascii_case("connection") {
+                continue;
+            }
+            req_builder = req_builder.header(key, val);
+        }
+    }
+    if !body_bytes.is_empty() {
+        req_builder = req_builder.body(body_bytes);
+    }
+
+    let resp = match req_builder.send().await {
+        Ok(r) => r,
+        Err(err) => {
+            let msg = format!("502 Bad Gateway: {err}");
+            return write_http_response(
+                &mut stream,
+                502,
+                "Bad Gateway",
+                "text/plain; charset=utf-8",
+                msg.as_bytes(),
+                false,
+            )
+            .await;
+        }
+    };
+
+    let status_code = resp.status().as_u16();
+    let reason = resp.status().canonical_reason().unwrap_or("OK");
+    let raw_headers: Vec<(String, String)> = resp
+        .headers()
+        .iter()
+        .filter_map(|(k, v)| {
+            v.to_str()
+                .ok()
+                .map(|val| (k.as_str().to_string(), val.to_string()))
+        })
+        .collect();
+    let is_html = raw_headers
+        .iter()
+        .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.to_lowercase().contains("text/html"));
+
+    let mut resp_body = resp.bytes().await.map(|b| b.to_vec()).unwrap_or_default();
+    if is_html {
+        if let Ok(html) = String::from_utf8(resp_body.clone()) {
+            resp_body = inject_devtools_bridge(&html).into_bytes();
+        }
+    }
+
+    let safe_headers = strip_frame_blocking_headers(&raw_headers);
+    let mut header_out = format!("HTTP/1.1 {status_code} {reason}\r\n");
+    for (k, v) in safe_headers {
+        header_out.push_str(&format!("{k}: {v}\r\n"));
+    }
+    header_out.push_str(&format!(
+        "Content-Length: {}\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Cache-Control: no-cache, no-store, must-revalidate\r\n\
+         Connection: close\r\n\r\n",
+        resp_body.len()
+    ));
+
+    stream.write_all(header_out.as_bytes()).await?;
+    if method_str != "HEAD" {
+        stream.write_all(&resp_body).await?;
+    }
+    stream.flush().await
+}
+
 async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::Result<()> {
     let mut buf = [0u8; 8192];
-    let n = stream.read(&mut buf).await?;
-    if n == 0 {
-        return Ok(());
-    }
+    let n = match tokio::time::timeout(
+        Duration::from_secs(CONNECTION_READ_TIMEOUT_SECS),
+        stream.read(&mut buf),
+    )
+    .await
+    {
+        Ok(Ok(n)) if n > 0 => n,
+        _ => return Ok(()),
+    };
 
     let req_text = String::from_utf8_lossy(&buf[..n]);
     let first_line = req_text.lines().next().unwrap_or("");
@@ -461,14 +736,30 @@ async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::
     let raw_target = parts.next().unwrap_or("/");
 
     if method != "GET" && method != "HEAD" {
-        return write_http_response(&mut stream, 405, "Method Not Allowed", "text/plain", b"405 Method Not Allowed", false).await;
+        return write_http_response(
+            &mut stream,
+            405,
+            "Method Not Allowed",
+            "text/plain",
+            b"405 Method Not Allowed",
+            false,
+        )
+        .await;
     }
 
     let path_only = raw_target.split('?').next().unwrap_or("/");
     let decoded = percent_decode(path_only);
 
     if decoded.contains("..") {
-        return write_http_response(&mut stream, 403, "Forbidden", "text/plain", b"403 Forbidden", false).await;
+        return write_http_response(
+            &mut stream,
+            403,
+            "Forbidden",
+            "text/plain",
+            b"403 Forbidden",
+            false,
+        )
+        .await;
     }
 
     let rel_str = decoded.trim_start_matches('/');
@@ -482,7 +773,15 @@ async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::
         .components()
         .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
     {
-        return write_http_response(&mut stream, 403, "Forbidden", "text/plain", b"403 Forbidden", false).await;
+        return write_http_response(
+            &mut stream,
+            403,
+            "Forbidden",
+            "text/plain",
+            b"403 Forbidden",
+            false,
+        )
+        .await;
     }
 
     let mut target_file = root.join(&rel_path);
@@ -491,7 +790,15 @@ async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::
     }
 
     if !target_file.is_file() {
-        return write_http_response(&mut stream, 404, "Not Found", "text/plain; charset=utf-8", b"404 Not Found", false).await;
+        return write_http_response(
+            &mut stream,
+            404,
+            "Not Found",
+            "text/plain; charset=utf-8",
+            b"404 Not Found",
+            false,
+        )
+        .await;
     }
 
     let ext = target_file
@@ -504,7 +811,15 @@ async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::
     let mut body = match fs::read(&target_file) {
         Ok(b) => b,
         Err(_) => {
-            return write_http_response(&mut stream, 500, "Internal Server Error", "text/plain", b"500 Internal Server Error", false).await;
+            return write_http_response(
+                &mut stream,
+                500,
+                "Internal Server Error",
+                "text/plain",
+                b"500 Internal Server Error",
+                false,
+            )
+            .await;
         }
     };
 
@@ -614,7 +929,7 @@ mod tests {
     }
 
     #[test]
-    fn static_server_serves_html_with_devtools_bridge_and_blocks_traversal() {
+    fn static_server_uses_ipv4_127_url_serves_html_and_blocks_traversal() {
         let root = make_temp_dir("static");
         fs::write(root.join("index.html"), "<html><body><h1>Halo</h1></body></html>").unwrap();
 
@@ -629,11 +944,12 @@ mod tests {
                 .unwrap();
             assert!(status.is_running);
             let port = status.port.unwrap();
+            assert_eq!(status.local_url.as_deref(), Some(format!("http://127.0.0.1:{port}").as_str()));
+            assert!(wait_for_port_ready(port, 1000).await);
 
-            // Fetch /index.html via raw TCP to test exact HTTP response
             let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             stream
-                .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
                 .await
                 .unwrap();
             let mut resp = String::new();
@@ -643,10 +959,9 @@ mod tests {
             assert!(resp.contains("<h1>Halo</h1>"));
             assert!(resp.contains("data-rpl-devtools=\"1\""));
 
-            // Traversal attempt must return 403
             let mut stream2 = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             stream2
-                .write_all(b"GET /../secret.txt HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .write_all(b"GET /../secret.txt HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
                 .await
                 .unwrap();
             let mut resp2 = String::new();
@@ -658,6 +973,30 @@ mod tests {
         });
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn strip_frame_blocking_headers_removes_xfo_and_csp_frame_ancestors() {
+        let headers = vec![
+            ("Content-Type".into(), "text/html".into()),
+            ("X-Frame-Options".into(), "SAMEORIGIN".into()),
+            (
+                "Content-Security-Policy".into(),
+                "default-src 'self'; frame-ancestors 'none'; img-src *".into(),
+            ),
+            ("Set-Cookie".into(), "sid=123; Path=/".into()),
+        ];
+
+        let cleaned = strip_frame_blocking_headers(&headers);
+        assert!(!cleaned.iter().any(|(k, _)| k.eq_ignore_ascii_case("x-frame-options")));
+        let csp = cleaned
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-security-policy"))
+            .map(|(_, v)| v.as_str())
+            .unwrap();
+        assert!(!csp.contains("frame-ancestors"));
+        assert!(csp.contains("default-src 'self'"));
+        assert!(cleaned.iter().any(|(k, _)| k == "Set-Cookie"));
     }
 
     #[test]

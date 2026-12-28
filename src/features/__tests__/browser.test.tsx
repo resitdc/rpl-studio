@@ -20,6 +20,8 @@ describe('Browser Workspace, Local HTTP Server & 4-Tab DevTools', () => {
       historyIndex: 0,
       reloadNonce: 0,
       isLoading: false,
+      deviceMode: 'desktop',
+      isLiveReloadEnabled: true,
       workspaceRoot: '/demo-web',
       activeEditorFile: 'index.html',
       detectedProjectType: 'static-html',
@@ -212,5 +214,58 @@ describe('Browser Workspace, Local HTTP Server & 4-Tab DevTools', () => {
     });
 
     offTerm();
+  });
+
+  it('auto-reloads local preview on file:saved, toggles device viewport, and opens native window for external sites', async () => {
+    const nativeWinSpy = vi
+      .spyOn(serverIpc, 'openNativeBrowserWindow')
+      .mockResolvedValue(undefined);
+
+    useLayoutStore.setState({ activeWorkspaceId: 'browser.workspace' });
+    useBrowserStore.setState({
+      currentUrl: 'http://127.0.0.1:8000',
+      addressInput: 'http://127.0.0.1:8000',
+      serverStatus: {
+        isRunning: true,
+        kind: 'static',
+        port: 8000,
+        localUrl: 'http://127.0.0.1:8000',
+        networkUrl: 'http://192.168.1.5:8000',
+        rootPath: '/demo-web',
+      },
+      isLiveReloadEnabled: true,
+    });
+
+    render(<App />);
+
+    // Live reload triggers on file:saved
+    const nonceBefore = useBrowserStore.getState().reloadNonce;
+    act(() => {
+      eventBus.emit('file:saved', { path: '/demo-web/index.html' });
+    });
+    expect(useBrowserStore.getState().reloadNonce).toBe(nonceBefore + 1);
+
+    // Turning off Live Reload stops auto-reload
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle Live Reload' }));
+    act(() => {
+      eventBus.emit('file:saved', { path: '/demo-web/index.html' });
+    });
+    expect(useBrowserStore.getState().reloadNonce).toBe(nonceBefore + 1);
+
+    // Responsive device viewport switching
+    fireEvent.click(screen.getByRole('button', { name: 'Tampilan Mobile' }));
+    expect(useBrowserStore.getState().deviceMode).toBe('mobile');
+    fireEvent.click(screen.getByRole('button', { name: 'Tampilan Tablet' }));
+    expect(useBrowserStore.getState().deviceMode).toBe('tablet');
+
+    // External URL displays X-Frame-Options hint and opens Native Browser Window
+    act(() => {
+      useBrowserStore.getState().navigate('https://rakoda.dev');
+    });
+    expect(screen.getByRole('button', { name: 'Jendela Native' })).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Jendela Native' }));
+    });
+    expect(nativeWinSpy).toHaveBeenCalledWith('https://rakoda.dev');
   });
 });

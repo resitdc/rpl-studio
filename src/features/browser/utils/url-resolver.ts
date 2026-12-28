@@ -29,6 +29,10 @@ export function resolveBrowserUrl(rawInput: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
 }
 
+export function isLocalServerUrl(url: string): boolean {
+  return /^http:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(url);
+}
+
 export function extractRequestName(url: string): string {
   try {
     const parsed = new URL(url, 'http://localhost');

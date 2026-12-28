@@ -783,6 +783,11 @@ pub async fn execute_code(
         cmd.current_dir(dir);
     }
 
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW — avoid flashing black CMD window
+    }
+
     let child = cmd
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
