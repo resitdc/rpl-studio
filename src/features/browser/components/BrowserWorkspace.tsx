@@ -1,18 +1,29 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
+  AppWindow,
   ArrowLeft,
   ArrowRight,
   ExternalLink,
   Globe,
+  Monitor,
   RotateCw,
   Search,
+  Smartphone,
+  Tablet,
+  X,
+  Zap,
 } from 'lucide-react';
 import rakodaBlueLogo from '@/assets/logos/rakoda-blue.svg';
 import { isTauriRuntime } from '@/core/ipc';
+import { cn } from '@/utils/cn';
+import { openNativeBrowserWindow } from '../services/server-ipc';
 import { useBrowserStore } from '../store/browser-store';
 import type { NetworkRequestEntry } from '../types/browser.types';
-import { BROWSER_START_URL } from '../utils/url-resolver';
+import {
+  BROWSER_START_URL,
+  isLocalServerUrl,
+} from '../utils/url-resolver';
 import { DevToolsPanel } from './DevToolsPanel';
 import styles from './BrowserWorkspace.module.scss';
 
@@ -23,6 +34,8 @@ export function BrowserWorkspace() {
   const historyIndex = useBrowserStore((s) => s.historyIndex);
   const reloadNonce = useBrowserStore((s) => s.reloadNonce);
   const isLoading = useBrowserStore((s) => s.isLoading);
+  const deviceMode = useBrowserStore((s) => s.deviceMode);
+  const isLiveReloadEnabled = useBrowserStore((s) => s.isLiveReloadEnabled);
   const serverStatus = useBrowserStore((s) => s.serverStatus);
 
   const navigate = useBrowserStore((s) => s.navigate);
@@ -31,14 +44,20 @@ export function BrowserWorkspace() {
   const goForward = useBrowserStore((s) => s.goForward);
   const reload = useBrowserStore((s) => s.reload);
   const setLoading = useBrowserStore((s) => s.setLoading);
+  const setDeviceMode = useBrowserStore((s) => s.setDeviceMode);
+  const toggleLiveReload = useBrowserStore((s) => s.toggleLiveReload);
   const appendConsoleLog = useBrowserStore((s) => s.appendConsoleLog);
   const upsertNetworkRequest = useBrowserStore((s) => s.upsertNetworkRequest);
   const applyPageSnapshot = useBrowserStore((s) => s.applyPageSnapshot);
 
   const [startQuery, setStartQuery] = useState('');
+  const [dismissedBannerUrl, setDismissedBannerUrl] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const isStartPage = currentUrl === BROWSER_START_URL;
+  const isLocal = isLocalServerUrl(currentUrl);
+  const showExternalHint =
+    !isStartPage && !isLocal && dismissedBannerUrl !== currentUrl;
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < history.length - 1;
 
@@ -48,7 +67,7 @@ export function BrowserWorkspace() {
     win.postMessage({ source: 'rpl-studio-devtools', ...command }, '*');
   }, []);
 
-  // Listen to live DevTools messages from locally served HTML pages
+  // Listen to live DevTools messages from locally served HTML/PHP pages
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data as
@@ -111,6 +130,15 @@ export function BrowserWorkspace() {
     }
   };
 
+  const handleOpenNativeWindow = async () => {
+    if (isStartPage) return;
+    try {
+      await openNativeBrowserWindow(currentUrl);
+    } catch {
+      handleOpenExternal();
+    }
+  };
+
   return (
     <div className={styles.workspace}>
       <header className={styles.addressBar}>
@@ -156,6 +184,81 @@ export function BrowserWorkspace() {
           />
         </form>
 
+        <div
+          className={styles.deviceGroup}
+          role="group"
+          aria-label="Ukuran layar pratinjau"
+        >
+          <button
+            type="button"
+            className={cn(
+              styles.deviceBtn,
+              deviceMode === 'desktop' && styles.deviceBtnActive,
+            )}
+            title="Desktop (Full)"
+            aria-label="Tampilan Desktop"
+            aria-pressed={deviceMode === 'desktop'}
+            onClick={() => setDeviceMode('desktop')}
+          >
+            <Monitor size={14} />
+          </button>
+          <button
+            type="button"
+            className={cn(
+              styles.deviceBtn,
+              deviceMode === 'tablet' && styles.deviceBtnActive,
+            )}
+            title="Tablet (768px)"
+            aria-label="Tampilan Tablet"
+            aria-pressed={deviceMode === 'tablet'}
+            onClick={() => setDeviceMode('tablet')}
+          >
+            <Tablet size={14} />
+          </button>
+          <button
+            type="button"
+            className={cn(
+              styles.deviceBtn,
+              deviceMode === 'mobile' && styles.deviceBtnActive,
+            )}
+            title="Mobile (375px)"
+            aria-label="Tampilan Mobile"
+            aria-pressed={deviceMode === 'mobile'}
+            onClick={() => setDeviceMode('mobile')}
+          >
+            <Smartphone size={14} />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className={cn(
+            styles.navBtn,
+            isLiveReloadEnabled && styles.liveReloadActive,
+          )}
+          title={
+            isLiveReloadEnabled
+              ? 'Live Reload saat Save: AKTIF'
+              : 'Live Reload saat Save: NONAKTIF'
+          }
+          aria-label="Toggle Live Reload"
+          aria-pressed={isLiveReloadEnabled}
+          onClick={toggleLiveReload}
+        >
+          <Zap size={14} />
+        </button>
+
+        <button
+          type="button"
+          className={styles.navBtn}
+          title="Buka di Jendela Browser Native"
+          aria-label="Buka di Jendela Native"
+          disabled={isStartPage}
+          onClick={() => void handleOpenNativeWindow()}
+        >
+          <AppWindow size={15} />
+        </button>
+
         <button
           type="button"
           className={styles.navBtn}
@@ -170,7 +273,35 @@ export function BrowserWorkspace() {
 
       {isLoading ? <div className={styles.loadingBar} /> : null}
 
-      <div className={styles.viewport}>
+      {showExternalHint ? (
+        <div className={styles.externalBanner} role="status">
+          <span className={styles.externalBannerText}>
+            Beberapa situs eksternal memblokir pratinjau tertanam (X-Frame-Options). Jika blank, buka lewat Jendela Native.
+          </span>
+          <button
+            type="button"
+            className={styles.externalActionBtn}
+            onClick={() => void handleOpenNativeWindow()}
+          >
+            Jendela Native
+          </button>
+          <button
+            type="button"
+            className={styles.externalDismissBtn}
+            aria-label="Tutup informasi situs eksternal"
+            onClick={() => setDismissedBannerUrl(currentUrl)}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      ) : null}
+
+      <div
+        className={cn(
+          styles.viewport,
+          !isStartPage && deviceMode !== 'desktop' && styles.viewportFramed,
+        )}
+      >
         {isStartPage ? (
           <div className={styles.startPage}>
             <img
@@ -188,7 +319,7 @@ export function BrowserWorkspace() {
               <input
                 type="text"
                 className={styles.startSearchInput}
-                placeholder="Cari di Google atau ketik localhost:8000..."
+                placeholder="Cari di Google atau ketik 127.0.0.1:8000..."
                 aria-label="Pencarian cepat browser"
                 value={startQuery}
                 onChange={(e) => setStartQuery(e.target.value)}
@@ -212,7 +343,11 @@ export function BrowserWorkspace() {
             ref={iframeRef}
             src={currentUrl}
             title="RPL Browser Viewport"
-            className={styles.iframe}
+            className={cn(
+              styles.iframe,
+              deviceMode === 'tablet' && styles.iframeTablet,
+              deviceMode === 'mobile' && styles.iframeMobile,
+            )}
             onLoad={() => {
               setLoading(false);
               sendBridgeCommand({ kind: 'requestSnapshot' });

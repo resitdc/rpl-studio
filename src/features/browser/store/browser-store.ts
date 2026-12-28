@@ -8,7 +8,11 @@ import {
   stopLocalServerIpc,
 } from '../services/server-ipc';
 import type { BrowserState, LocalServerStatus } from '../types/browser.types';
-import { BROWSER_START_URL, resolveBrowserUrl } from '../utils/url-resolver';
+import {
+  BROWSER_START_URL,
+  isLocalServerUrl,
+  resolveBrowserUrl,
+} from '../utils/url-resolver';
 
 const EMPTY_SERVER: LocalServerStatus = {
   isRunning: false,
@@ -28,6 +32,8 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
   historyIndex: 0,
   reloadNonce: 0,
   isLoading: false,
+  deviceMode: 'desktop',
+  isLiveReloadEnabled: true,
 
   workspaceRoot: null,
   activeEditorFile: null,
@@ -104,6 +110,18 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
   },
 
   setLoading: (loading) => set({ isLoading: loading }),
+
+  setDeviceMode: (mode) => set({ deviceMode: mode }),
+
+  toggleLiveReload: () =>
+    set((s) => ({ isLiveReloadEnabled: !s.isLiveReloadEnabled })),
+
+  handleFileSaved: () => {
+    const { isLiveReloadEnabled, serverStatus, currentUrl } = get();
+    if (!isLiveReloadEnabled || !serverStatus.isRunning) return;
+    if (!isLocalServerUrl(currentUrl)) return;
+    get().reload();
+  },
 
   setWorkspaceRoot: async (rootPath) => {
     if (!rootPath) {
