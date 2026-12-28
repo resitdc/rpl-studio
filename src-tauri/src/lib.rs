@@ -4,6 +4,7 @@ pub mod features;
 use tauri::{Manager, WindowEvent};
 
 use crate::core::state::AppState;
+use crate::features::classroom::service::ClassroomState;
 use crate::features::fs_explorer::watcher::FsWatcherState;
 use crate::features::local_server::service::LocalServerState;
 use crate::features::terminal::service::TerminalState;
@@ -19,18 +20,30 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
+        .manage(ClassroomState::new())
         .manage(FsWatcherState::new())
         .manage(LocalServerState::new())
         .manage(TerminalState::new())
         .on_window_event(|window, event| {
             // Ensure no zombie php.exe or PTY shells linger after closing the main window (especially on Windows).
             if matches!(event, WindowEvent::Destroyed) && window.label() == "main" {
+                window.state::<ClassroomState>().disconnect();
                 let _ = window.state::<LocalServerState>().stop();
                 let _ = window.state::<TerminalState>().kill(None);
             }
         })
         .invoke_handler(tauri::generate_handler![
             features::app_info::commands::app_get_info,
+            features::classroom::commands::classroom_host_room,
+            features::classroom::commands::classroom_join_room,
+            features::classroom::commands::classroom_disconnect,
+            features::classroom::commands::classroom_send_chat,
+            features::classroom::commands::classroom_send_live_code,
+            features::classroom::commands::classroom_set_live_code_sharing,
+            features::classroom::commands::classroom_request_student_code,
+            features::classroom::commands::classroom_broadcast_terminal,
+            features::classroom::commands::classroom_load_chat_history,
+            features::classroom::commands::classroom_save_attachment,
             features::fs_editor::commands::fs_read_file,
             features::fs_editor::commands::fs_write_file,
             features::fs_editor::commands::fs_find_entry_file,

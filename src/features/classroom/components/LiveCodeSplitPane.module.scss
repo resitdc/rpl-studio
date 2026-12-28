@@ -1,0 +1,154 @@
+@use '@/styles/variables' as *;
+@use '@/styles/mixins' as *;
+
+.splitPane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--color-border);
+  background-color: var(--color-bg-base);
+
+  @include mobile {
+    border-left: none;
+    border-top: 1px solid var(--color-border);
+  }
+}
+
+.minimizedStrip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 40px;
+  padding: 10px 4px;
+  border-left: 1px solid var(--color-border);
+  background-color: #2d2d2d;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:hover {
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-primary);
+  }
+
+  @include mobile {
+    flex-direction: row;
+    justify-content: space-between;
+    width: 100%;
+    height: 35px;
+    padding: 0 12px;
+    border-left: none;
+    border-top: 1px solid var(--color-border);
+  }
+}
+
+.minimizedLabel {
+  font-size: 11px;
+  font-weight: 600;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  letter-spacing: 0.4px;
+  color: #4ec9b0;
+
+  @include mobile {
+    writing-mode: horizontal-tb;
+    transform: none;
+  }
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 35px;
+  padding: 0 10px;
+  background-color: #2d2d2d;
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.titleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.liveDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: #4ec9b0;
+  flex-shrink: 0;
+}
+
+.titleText {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  @include truncate;
+}
+
+.fileBadge {
+  font-family: $font-mono;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  @include truncate;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.headerBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: $radius-xs;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-primary);
+  }
+}
+
+.editorContainer {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+/* Global Monaco deltaDecorations classes for exact remote cursor & selection */
+:global(.rpl-remote-selection) {
+  background-color: rgba(37, 104, 231, 0.36);
+  border-radius: 2px;
+}
+
+:global(.rpl-remote-cursor) {
+  border-left: 2px solid #4ec9b0;
+  box-shadow: 0 0 6px rgba(78, 201, 176, 0.8);
+}

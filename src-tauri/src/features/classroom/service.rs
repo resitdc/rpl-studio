@@ -1,0 +1,1014 @@
+use std::collections::HashMap;
+use std::fs;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use tauri::{AppHandle, Emitter};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::{mpsc, watch};
+
+use crate::core::error::{AppError, AppResult};
+use crate::features::classroom::chat_db::{
+    current_epoch_ms, load_chat_history, save_chat_message, MAX_ATTACHMENT_BYTES,
+};
+use crate::features::classroom::models::{
+    ClassroomPacket, ConnectedStudent, IdentityPayload, LiveCodePayload, RoomSessionInfo,
+    SavedAttachmentResult,
+};
+use crate::features::classroom::room_code::{
+    decode_room_code, detect_best_local_ipv4, encode_room_code,
+};
+
+pub const UDP_DISCOVERY_PORT: u16 = 45222;
+
+struct ClientEntry {
+    tx: mpsc::UnboundedSender<String>,
+    student: Option<ConnectedStudent>,
+}
+
+struct ActiveSession {
+    is_host: bool,
+    room_code: String,
+    identity: IdentityPayload,
+    project_path: String,
+    is_live_code_sharing_enabled: Arc<AtomicBool>,
+    is_broadcasting_to_host: Arc<AtomicBool>,
+    watching_student_uuid: Arc<Mutex<Option<String>>>,
+    /// Host side: client_id -> ClientEntry
+    clients: Arc<Mutex<HashMap<u64, ClientEntry>>>,
+    /// Student side: outbound TCP line sender
+    outbound_tx: Option<mpsc::UnboundedSender<String>>,
+    /// Shutdown signal for all spawned TCP/UDP background tasks
+    shutdown_tx: watch::Sender<bool>,
+}
+
+pub struct ClassroomState {
+    session: Mutex<Option<ActiveSession>>,
+}
+
+impl Default for ClassroomState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClassroomState {
+    pub fn new() -> Self {
+        Self {
+            session: Mutex::new(None),
+        }
+    }
+
+    pub fn disconnect(&self) {
+        if let Ok(mut guard) = self.session.lock() {
+            if let Some(active) = guard.take() {
+                let _ = active.shutdown_tx.send(true);
+                if let Ok(mut clients) = active.clients.lock() {
+                    clients.clear();
+                }
+            }
+        }
+    }
+
+    pub async fn host_room(
+        &self,
+        app: AppHandle,
+        custom_code: Option<String>,
+        identity: IdentityPayload,
+        project_path: String,
+    ) -> AppResult<RoomSessionInfo> {
+        // Tear down any previous room first
+        self.disconnect();
+
+        let listener = TcpListener::bind("0.0.0.0:0")
+            .await
+            .map_err(|e| AppError::InvalidInput(format!("Gagal membuka server room: {e}")))?;
+
+        let port = listener
+            .local_addr()
+            .map_err(|e| AppError::InvalidInput(format!("Gagal membaca port TCP: {e}")))?
+            .port();
+
+        let local_ip = detect_best_local_ipv4();
+        let trimmed_custom = custom_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let room_code = match trimmed_custom.clone() {
+            Some(code) => code,
+            None => encode_room_code(local_ip, port),
+        };
+
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let clients: Arc<Mutex<HashMap<u64, ClientEntry>>> = Arc::new(Mutex::new(HashMap::new()));
+        let is_live_code_sharing_enabled = Arc::new(AtomicBool::new(true));
+        let is_broadcasting_to_host = Arc::new(AtomicBool::new(false));
+        let watching_student_uuid: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+
+        // Always listen on UDP 45222 for FIND:<roomCode> discovery (especially for custom room names)
+        spawn_udp_responder(room_code.clone(), port, shutdown_rx.clone());
+
+        // Spawn TCP accept loop
+        let clients_for_accept = Arc::clone(&clients);
+        let app_for_accept = app.clone();
+        let room_code_for_accept = room_code.clone();
+        let project_path_for_accept = project_path.clone();
+        let mut accept_shutdown = shutdown_rx.clone();
+        let next_client_id = Arc::new(AtomicU64::new(1));
+
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = accept_shutdown.changed() => {
+                        if *accept_shutdown.borrow() {
+                            break;
+                        }
+                    }
+                    accepted = listener.accept() => {
+                        match accepted {
+                            Ok((stream, _addr)) => {
+                                let client_id = next_client_id.fetch_add(1, Ordering::Relaxed);
+                                spawn_host_client_handler(
+                                    client_id,
+                                    stream,
+                                    Arc::clone(&clients_for_accept),
+                                    app_for_accept.clone(),
+                                    room_code_for_accept.clone(),
+                                    project_path_for_accept.clone(),
+                                    accept_shutdown.clone(),
+                                );
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
+        });
+
+        let session = ActiveSession {
+            is_host: true,
+            room_code: room_code.clone(),
+            identity,
+            project_path,
+            is_live_code_sharing_enabled,
+            is_broadcasting_to_host,
+            watching_student_uuid,
+            clients,
+            outbound_tx: None,
+            shutdown_tx,
+        };
+
+        if let Ok(mut guard) = self.session.lock() {
+            *guard = Some(session);
+        }
+
+        Ok(RoomSessionInfo {
+            room_code,
+            is_host: true,
+            local_ip: local_ip.to_string(),
+            port,
+        })
+    }
+
+    pub async fn join_room(
+        &self,
+        app: AppHandle,
+        room_code: String,
+        identity: IdentityPayload,
+        project_path: String,
+    ) -> AppResult<RoomSessionInfo> {
+        let trimmed_code = room_code.trim().to_string();
+        if trimmed_code.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Kode room tidak boleh kosong.".into(),
+            ));
+        }
+
+        self.disconnect();
+
+        let (target_ip, target_port) = match decode_room_code(&trimmed_code) {
+            Some((ip, port)) => (IpAddr::V4(ip), port),
+            None => discover_custom_room_udp(&trimmed_code).await?,
+        };
+
+        let target_addr = SocketAddr::new(target_ip, target_port);
+        let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(target_addr))
+            .await
+            .map_err(|_| {
+                AppError::InvalidInput(format!(
+                    "Timeout menghubungkan ke room {trimmed_code} ({target_addr})."
+                ))
+            })?
+            .map_err(|e| {
+                AppError::InvalidInput(format!("Gagal terhubung ke room {trimmed_code}: {e}"))
+            })?;
+
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel::<String>();
+        let is_broadcasting_to_host = Arc::new(AtomicBool::new(false));
+        let is_live_code_sharing_enabled = Arc::new(AtomicBool::new(false));
+        let watching_student_uuid = Arc::new(Mutex::new(None));
+        let clients = Arc::new(Mutex::new(HashMap::new()));
+
+        // Queue initial `join` handshake packet
+        let join_pkt = ClassroomPacket {
+            uuid: identity.uuid.clone(),
+            name: identity.name.clone(),
+            avatar: identity.avatar.clone(),
+            text: String::new(),
+            file_name: None,
+            file_base64: None,
+            is_mine: true,
+            event_type: "join".to_string(),
+            selection_start: None,
+            selection_end: None,
+            selection_start_line: None,
+            selection_start_column: None,
+            selection_end_line: None,
+            selection_end_column: None,
+            timestamp: Some(current_epoch_ms()),
+            students: None,
+        };
+        if let Ok(line) = serde_json::to_string(&join_pkt) {
+            let _ = outbound_tx.send(format!("{line}\n"));
+        }
+
+        let (read_half, mut write_half) = stream.into_split();
+
+        // Writer task
+        let mut write_shutdown = shutdown_rx.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = write_shutdown.changed() => {
+                        if *write_shutdown.borrow() {
+                            break;
+                        }
+                    }
+                    maybe_line = outbound_rx.recv() => {
+                        match maybe_line {
+                            Some(line) => {
+                                if write_half.write_all(line.as_bytes()).await.is_err() {
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                }
+            }
+        });
+
+        // Reader task
+        let mut read_shutdown = shutdown_rx.clone();
+        let app_for_read = app.clone();
+        let my_uuid = identity.uuid.clone();
+        let bcast_flag = Arc::clone(&is_broadcasting_to_host);
+        let room_code_for_read = trimmed_code.clone();
+        let project_path_for_read = project_path.clone();
+
+        tauri::async_runtime::spawn(async move {
+            let mut reader = BufReader::new(read_half);
+            let mut line = String::new();
+            let mut ended_by_shutdown = false;
+
+            loop {
+                line.clear();
+                tokio::select! {
+                    _ = read_shutdown.changed() => {
+                        if *read_shutdown.borrow() {
+                            ended_by_shutdown = true;
+                            break;
+                        }
+                    }
+                    res = reader.read_line(&mut line) => {
+                        match res {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                let trimmed = line.trim();
+                                if trimmed.is_empty() {
+                                    continue;
+                                }
+                                let Ok(mut pkt) = serde_json::from_str::<ClassroomPacket>(trimmed) else {
+                                    continue;
+                                };
+                                pkt.is_mine = false;
+
+                                match pkt.event_type.as_str() {
+                                    "students_list" => {
+                                        if let Some(list) = pkt.students {
+                                            let _ = app_for_read.emit("classroom:students", list);
+                                        }
+                                    }
+                                    "request_code_stream" => {
+                                        if pkt.uuid == my_uuid {
+                                            let should_stream = pkt.text == "true";
+                                            bcast_flag.store(should_stream, Ordering::Relaxed);
+                                        }
+                                        let _ = app_for_read.emit("classroom:event", pkt);
+                                    }
+                                    "chat" => {
+                                        if pkt.timestamp.is_none() {
+                                            pkt.timestamp = Some(current_epoch_ms());
+                                        }
+                                        let _ = save_chat_message(&project_path_for_read, &room_code_for_read, &pkt);
+                                        let _ = app_for_read.emit("classroom:event", pkt);
+                                    }
+                                    _ => {
+                                        let _ = app_for_read.emit("classroom:event", pkt);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !ended_by_shutdown {
+                let _ = app_for_read.emit("classroom:disconnected", ());
+            }
+        });
+
+        let session = ActiveSession {
+            is_host: false,
+            room_code: trimmed_code.clone(),
+            identity,
+            project_path,
+            is_live_code_sharing_enabled,
+            is_broadcasting_to_host,
+            watching_student_uuid,
+            clients,
+            outbound_tx: Some(outbound_tx),
+            shutdown_tx,
+        };
+
+        if let Ok(mut guard) = self.session.lock() {
+            *guard = Some(session);
+        }
+
+        Ok(RoomSessionInfo {
+            room_code: trimmed_code,
+            is_host: false,
+            local_ip: target_ip.to_string(),
+            port: target_port,
+        })
+    }
+
+    pub fn send_chat(
+        &self,
+        text: String,
+        file_name: Option<String>,
+        file_base64: Option<String>,
+    ) -> AppResult<ClassroomPacket> {
+        if let Some(ref b64) = file_base64 {
+            // Base64 expands 3 bytes into 4 chars; check decoded estimate against 20 MB cap
+            let approx_bytes = (b64.len() * 3) / 4;
+            if approx_bytes > MAX_ATTACHMENT_BYTES {
+                return Err(AppError::InvalidInput(
+                    "Ukuran lampiran melebihi batas maksimal 20 MB.".into(),
+                ));
+            }
+        }
+
+        let guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::InvalidInput("Classroom state lock error".into()))?;
+        let active = guard
+            .as_ref()
+            .ok_or_else(|| AppError::InvalidInput("Belum terhubung ke room.".into()))?;
+
+        let pkt = ClassroomPacket {
+            uuid: active.identity.uuid.clone(),
+            name: active.identity.name.clone(),
+            avatar: active.identity.avatar.clone(),
+            text,
+            file_name,
+            file_base64,
+            is_mine: true,
+            event_type: "chat".to_string(),
+            selection_start: None,
+            selection_end: None,
+            selection_start_line: None,
+            selection_start_column: None,
+            selection_end_line: None,
+            selection_end_column: None,
+            timestamp: Some(current_epoch_ms()),
+            students: None,
+        };
+
+        let wire = format!(
+            "{}\n",
+            serde_json::to_string(&pkt)
+                .map_err(|e| AppError::InvalidInput(format!("Gagal serialize chat: {e}")))?
+        );
+
+        let _ = save_chat_message(&active.project_path, &active.room_code, &pkt);
+
+        if active.is_host {
+            broadcast_to_clients(&active.clients, &wire, None);
+        } else if let Some(ref tx) = active.outbound_tx {
+            let _ = tx.send(wire);
+        }
+
+        Ok(pkt)
+    }
+
+    pub fn send_live_code(&self, payload: LiveCodePayload) -> AppResult<()> {
+        let guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::InvalidInput("Classroom state lock error".into()))?;
+        let Some(active) = guard.as_ref() else {
+            return Ok(());
+        };
+
+        if active.is_host {
+            if !active.is_live_code_sharing_enabled.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let pkt = ClassroomPacket {
+                uuid: active.identity.uuid.clone(),
+                name: active.identity.name.clone(),
+                avatar: active.identity.avatar.clone(),
+                text: payload.code,
+                file_name: payload.file_name,
+                file_base64: None,
+                is_mine: true,
+                event_type: "live_code".to_string(),
+                selection_start: payload.selection_start,
+                selection_end: payload.selection_end,
+                selection_start_line: payload.selection_start_line,
+                selection_start_column: payload.selection_start_column,
+                selection_end_line: payload.selection_end_line,
+                selection_end_column: payload.selection_end_column,
+                timestamp: Some(current_epoch_ms()),
+                students: None,
+            };
+            if let Ok(json) = serde_json::to_string(&pkt) {
+                broadcast_to_clients(&active.clients, &format!("{json}\n"), None);
+            }
+        } else if active.is_broadcasting_to_host.load(Ordering::Relaxed) {
+            let pkt = ClassroomPacket {
+                uuid: active.identity.uuid.clone(),
+                name: active.identity.name.clone(),
+                avatar: active.identity.avatar.clone(),
+                text: payload.code,
+                file_name: payload.file_name,
+                file_base64: None,
+                is_mine: true,
+                event_type: "student_live_code".to_string(),
+                selection_start: payload.selection_start,
+                selection_end: payload.selection_end,
+                selection_start_line: payload.selection_start_line,
+                selection_start_column: payload.selection_start_column,
+                selection_end_line: payload.selection_end_line,
+                selection_end_column: payload.selection_end_column,
+                timestamp: Some(current_epoch_ms()),
+                students: None,
+            };
+            if let (Ok(json), Some(ref tx)) = (serde_json::to_string(&pkt), &active.outbound_tx) {
+                let _ = tx.send(format!("{json}\n"));
+            }
+        }
+
+        Ok(())
+    }
+
+    pub fn set_live_code_sharing(&self, enabled: bool) -> AppResult<()> {
+        let guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::InvalidInput("Classroom state lock error".into()))?;
+        let Some(active) = guard.as_ref() else {
+            return Ok(());
+        };
+        if !active.is_host {
+            return Ok(());
+        }
+
+        active
+            .is_live_code_sharing_enabled
+            .store(enabled, Ordering::Relaxed);
+
+        if !enabled {
+            let pkt = ClassroomPacket {
+                uuid: active.identity.uuid.clone(),
+                name: active.identity.name.clone(),
+                avatar: active.identity.avatar.clone(),
+                text: String::new(),
+                file_name: None,
+                file_base64: None,
+                is_mine: true,
+                event_type: "hide_live_code".to_string(),
+                selection_start: None,
+                selection_end: None,
+                selection_start_line: None,
+                selection_start_column: None,
+                selection_end_line: None,
+                selection_end_column: None,
+                timestamp: Some(current_epoch_ms()),
+                students: None,
+            };
+            if let Ok(json) = serde_json::to_string(&pkt) {
+                broadcast_to_clients(&active.clients, &format!("{json}\n"), None);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn request_student_code(&self, target_uuid: String, enable: bool) -> AppResult<()> {
+        let guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::InvalidInput("Classroom state lock error".into()))?;
+        let Some(active) = guard.as_ref() else {
+            return Ok(());
+        };
+        if !active.is_host {
+            return Ok(());
+        }
+
+        // Stop previously watched student if switching targets
+        let previous_uuid: Option<String> = active
+            .watching_student_uuid
+            .lock()
+            .ok()
+            .and_then(|mut w| {
+                let prev = w.clone();
+                if enable {
+                    *w = Some(target_uuid.clone());
+                } else if prev.as_deref() == Some(target_uuid.as_str()) {
+                    *w = None;
+                }
+                prev
+            });
+
+        if enable {
+            if let Some(prev) = previous_uuid {
+                if prev != target_uuid {
+                    send_stream_request_packet(active, &prev, false);
+                }
+            }
+        }
+
+        send_stream_request_packet(active, &target_uuid, enable);
+        Ok(())
+    }
+
+    pub fn broadcast_terminal_output(&self, output: String) -> AppResult<()> {
+        let guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::InvalidInput("Classroom state lock error".into()))?;
+        let Some(active) = guard.as_ref() else {
+            return Ok(());
+        };
+        if !active.is_host || output.is_empty() {
+            return Ok(());
+        }
+
+        let pkt = ClassroomPacket {
+            uuid: active.identity.uuid.clone(),
+            name: active.identity.name.clone(),
+            avatar: active.identity.avatar.clone(),
+            text: output,
+            file_name: None,
+            file_base64: None,
+            is_mine: true,
+            event_type: "terminal_output".to_string(),
+            selection_start: None,
+            selection_end: None,
+            selection_start_line: None,
+            selection_start_column: None,
+            selection_end_line: None,
+            selection_end_column: None,
+            timestamp: Some(current_epoch_ms()),
+            students: None,
+        };
+        if let Ok(json) = serde_json::to_string(&pkt) {
+            broadcast_to_clients(&active.clients, &format!("{json}\n"), None);
+        }
+        Ok(())
+    }
+
+    pub fn load_history(
+        &self,
+        project_path: String,
+        room_code: String,
+    ) -> AppResult<Vec<ClassroomPacket>> {
+        load_chat_history(&project_path, &room_code)
+    }
+
+    pub fn save_attachment(
+        &self,
+        project_path: String,
+        file_name: String,
+        file_base64: String,
+    ) -> AppResult<SavedAttachmentResult> {
+        let clean_name = Path::new(&file_name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("attachment.bin");
+
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(file_base64.trim())
+            .map_err(|e| AppError::InvalidInput(format!("Lampiran base64 tidak valid: {e}")))?;
+
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(AppError::InvalidInput(
+                "Ukuran lampiran melebihi batas maksimal 20 MB.".into(),
+            ));
+        }
+
+        let downloads_dir = if project_path.trim().is_empty() {
+            std::env::temp_dir().join("rpl_studio_downloads")
+        } else {
+            Path::new(&project_path).join("downloads")
+        };
+        fs::create_dir_all(&downloads_dir)?;
+
+        let mut target_path = downloads_dir.join(clean_name);
+        if target_path.exists() {
+            let stem = Path::new(clean_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file");
+            let ext = Path::new(clean_name)
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|e| format!(".{e}"))
+                .unwrap_or_default();
+            target_path = downloads_dir.join(format!("{stem}_{}{ext}", current_epoch_ms()));
+        }
+
+        fs::write(&target_path, &bytes)?;
+
+        Ok(SavedAttachmentResult {
+            saved_path: target_path.to_string_lossy().to_string(),
+            size_bytes: bytes.len(),
+        })
+    }
+}
+
+fn send_stream_request_packet(active: &ActiveSession, target_uuid: &str, enable: bool) {
+    let pkt = ClassroomPacket {
+        uuid: target_uuid.to_string(),
+        name: active.identity.name.clone(),
+        avatar: active.identity.avatar.clone(),
+        text: if enable { "true" } else { "false" }.to_string(),
+        file_name: None,
+        file_base64: None,
+        is_mine: false,
+        event_type: "request_code_stream".to_string(),
+        selection_start: None,
+        selection_end: None,
+        selection_start_line: None,
+        selection_start_column: None,
+        selection_end_line: None,
+        selection_end_column: None,
+        timestamp: Some(current_epoch_ms()),
+        students: None,
+    };
+
+    if let Ok(json) = serde_json::to_string(&pkt) {
+        broadcast_to_clients(&active.clients, &format!("{json}\n"), None);
+    }
+}
+
+fn broadcast_to_clients(
+    clients: &Arc<Mutex<HashMap<u64, ClientEntry>>>,
+    wire: &str,
+    exclude_client_id: Option<u64>,
+) {
+    if let Ok(guard) = clients.lock() {
+        for (id, entry) in guard.iter() {
+            if exclude_client_id == Some(*id) {
+                continue;
+            }
+            let _ = entry.tx.send(wire.to_string());
+        }
+    }
+}
+
+fn broadcast_students_list(
+    clients: &Arc<Mutex<HashMap<u64, ClientEntry>>>,
+    app: &AppHandle,
+) {
+    let students: Vec<ConnectedStudent> = clients
+        .lock()
+        .map(|guard| {
+            guard
+                .values()
+                .filter_map(|e| e.student.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let pkt = ClassroomPacket {
+        uuid: String::new(),
+        name: String::new(),
+        avatar: String::new(),
+        text: String::new(),
+        file_name: None,
+        file_base64: None,
+        is_mine: false,
+        event_type: "students_list".to_string(),
+        selection_start: None,
+        selection_end: None,
+        selection_start_line: None,
+        selection_start_column: None,
+        selection_end_line: None,
+        selection_end_column: None,
+        timestamp: None,
+        students: Some(students.clone()),
+    };
+
+    if let Ok(json) = serde_json::to_string(&pkt) {
+        broadcast_to_clients(clients, &format!("{json}\n"), None);
+    }
+    let _ = app.emit("classroom:students", students);
+}
+
+fn spawn_host_client_handler(
+    client_id: u64,
+    stream: TcpStream,
+    clients: Arc<Mutex<HashMap<u64, ClientEntry>>>,
+    app: AppHandle,
+    room_code: String,
+    project_path: String,
+    shutdown_rx: watch::Receiver<bool>,
+) {
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    if let Ok(mut guard) = clients.lock() {
+        guard.insert(client_id, ClientEntry { tx, student: None });
+    }
+
+    let (read_half, mut write_half) = stream.into_split();
+
+    let mut write_shutdown = shutdown_rx.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = write_shutdown.changed() => {
+                    if *write_shutdown.borrow() {
+                        break;
+                    }
+                }
+                msg = rx.recv() => {
+                    match msg {
+                        Some(wire) => {
+                            if write_half.write_all(wire.as_bytes()).await.is_err() {
+                                break;
+                            }
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+    });
+
+    let mut read_shutdown = shutdown_rx;
+    tauri::async_runtime::spawn(async move {
+        let mut reader = BufReader::new(read_half);
+        let mut line = String::new();
+
+        loop {
+            line.clear();
+            tokio::select! {
+                _ = read_shutdown.changed() => {
+                    if *read_shutdown.borrow() {
+                        break;
+                    }
+                }
+                res = reader.read_line(&mut line) => {
+                    match res {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            let trimmed = line.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            let Ok(mut pkt) = serde_json::from_str::<ClassroomPacket>(trimmed) else {
+                                continue;
+                            };
+
+                            if pkt.event_type == "join" {
+                                let student = ConnectedStudent {
+                                    uuid: pkt.uuid.clone(),
+                                    name: if pkt.name.is_empty() { "Unknown".into() } else { pkt.name.clone() },
+                                    avatar: if pkt.avatar.is_empty() { "🐼".into() } else { pkt.avatar.clone() },
+                                };
+                                if let Ok(mut guard) = clients.lock() {
+                                    if let Some(entry) = guard.get_mut(&client_id) {
+                                        entry.student = Some(student);
+                                    }
+                                }
+                                broadcast_students_list(&clients, &app);
+                                continue;
+                            }
+
+                            pkt.is_mine = false;
+                            if pkt.event_type == "chat" {
+                                if pkt.timestamp.is_none() {
+                                    pkt.timestamp = Some(current_epoch_ms());
+                                }
+                                let _ = save_chat_message(&project_path, &room_code, &pkt);
+                                // Relay chat to all other connected students
+                                broadcast_to_clients(&clients, &format!("{trimmed}\n"), Some(client_id));
+                            }
+
+                            let _ = app.emit("classroom:event", pkt);
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Ok(mut guard) = clients.lock() {
+            guard.remove(&client_id);
+        }
+        broadcast_students_list(&clients, &app);
+    });
+}
+
+fn spawn_udp_responder(room_code: String, tcp_port: u16, mut shutdown_rx: watch::Receiver<bool>) {
+    tauri::async_runtime::spawn(async move {
+        let Ok(socket) = UdpSocket::bind(SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            UDP_DISCOVERY_PORT,
+        ))
+        .await
+        else {
+            return;
+        };
+
+        let _ = socket.set_broadcast(true);
+        let expected_prefix = format!("FIND:{}", room_code.to_ascii_uppercase());
+        let reply = format!("FOUND:{tcp_port}");
+        let mut buf = [0u8; 512];
+
+        loop {
+            tokio::select! {
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+                recv = socket.recv_from(&mut buf) => {
+                    if let Ok((len, peer)) = recv {
+                        let msg = String::from_utf8_lossy(&buf[..len]).trim().to_ascii_uppercase();
+                        if msg == expected_prefix {
+                            let _ = socket.send_to(reply.as_bytes(), peer).await;
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Discovers a custom-named room on the LAN via UDP broadcast on port 45222
+/// (4 probes at 200ms intervals, 2s total timeout — exact Flutter & VSCode parity).
+pub async fn discover_custom_room_udp(room_code: &str) -> AppResult<(IpAddr, u16)> {
+    let socket = UdpSocket::bind("0.0.0.0:0")
+        .await
+        .map_err(|e| AppError::InvalidInput(format!("Gagal membuka soket UDP: {e}")))?;
+    socket
+        .set_broadcast(true)
+        .map_err(|e| AppError::InvalidInput(format!("Gagal mengaktifkan UDP broadcast: {e}")))?;
+
+    let probe = format!("FIND:{room_code}");
+    let broadcast_target = SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), UDP_DISCOVERY_PORT);
+
+    let mut buf = [0u8; 256];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+
+    for attempt in 0..4 {
+        let _ = socket.send_to(probe.as_bytes(), broadcast_target).await;
+        let slice_end = if attempt < 3 {
+            tokio::time::Instant::now() + Duration::from_millis(200)
+        } else {
+            deadline
+        };
+        let wait_until = slice_end.min(deadline);
+
+        loop {
+            let now = tokio::time::Instant::now();
+            if now >= wait_until {
+                break;
+            }
+            match tokio::time::timeout(wait_until - now, socket.recv_from(&mut buf)).await {
+                Ok(Ok((len, peer))) => {
+                    let reply = String::from_utf8_lossy(&buf[..len]).trim().to_string();
+                    if let Some(port_str) = reply.strip_prefix("FOUND:") {
+                        if let Ok(port) = port_str.trim().parse::<u16>() {
+                            return Ok((peer.ip(), port));
+                        }
+                    }
+                }
+                _ => break,
+            }
+        }
+    }
+
+    Err(AppError::InvalidInput(format!(
+        "Room '{room_code}' tidak ditemukan di jaringan lokal (pastikan satu Wi-Fi/LAN dengan Host)."
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[tokio::test]
+    async fn tcp_newline_json_handshake_matches_vscode_and_flutter_protocol() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let code = encode_room_code(Ipv4Addr::LOCALHOST, port);
+        let (decoded_ip, decoded_port) = decode_room_code(&code).unwrap();
+        assert_eq!(decoded_ip, Ipv4Addr::LOCALHOST);
+        assert_eq!(decoded_port, port);
+
+        let server_task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut reader = BufReader::new(r);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let pkt: ClassroomPacket = serde_json::from_str(line.trim()).unwrap();
+            assert_eq!(pkt.event_type, "join");
+            assert_eq!(pkt.name, "Siswa 1");
+
+            let reply = ClassroomPacket {
+                uuid: String::new(),
+                name: String::new(),
+                avatar: String::new(),
+                text: String::new(),
+                file_name: None,
+                file_base64: None,
+                is_mine: false,
+                event_type: "students_list".into(),
+                selection_start: None,
+                selection_end: None,
+                selection_start_line: None,
+                selection_start_column: None,
+                selection_end_line: None,
+                selection_end_column: None,
+                timestamp: None,
+                students: Some(vec![ConnectedStudent {
+                    uuid: pkt.uuid,
+                    name: pkt.name,
+                    avatar: pkt.avatar,
+                }]),
+            };
+            let wire = format!("{}\n", serde_json::to_string(&reply).unwrap());
+            w.write_all(wire.as_bytes()).await.unwrap();
+        });
+
+        let client = TcpStream::connect((decoded_ip, decoded_port))
+            .await
+            .unwrap();
+        let (r, mut w) = client.into_split();
+        let join = ClassroomPacket {
+            uuid: "stu-1".into(),
+            name: "Siswa 1".into(),
+            avatar: "Siswa 1".into(),
+            text: String::new(),
+            file_name: None,
+            file_base64: None,
+            is_mine: true,
+            event_type: "join".into(),
+            selection_start: None,
+            selection_end: None,
+            selection_start_line: None,
+            selection_start_column: None,
+            selection_end_line: None,
+            selection_end_column: None,
+            timestamp: Some(1234),
+            students: None,
+        };
+        w.write_all(format!("{}\n", serde_json::to_string(&join).unwrap()).as_bytes())
+            .await
+            .unwrap();
+
+        let mut reader = BufReader::new(r);
+        let mut resp = String::new();
+        reader.read_line(&mut resp).await.unwrap();
+        let list_pkt: ClassroomPacket = serde_json::from_str(resp.trim()).unwrap();
+        assert_eq!(list_pkt.event_type, "students_list");
+        assert_eq!(list_pkt.students.unwrap().len(), 1);
+
+        server_task.await.unwrap();
+    }
+}

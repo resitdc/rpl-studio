@@ -170,10 +170,24 @@
 }
 
 .mainArea {
+  display: flex;
+  flex-direction: row;
   flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--color-bg-base);
+
+  @include mobile {
+    flex-direction: column;
+  }
+}
+
+.primaryMainPane {
+  flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
-  background-color: var(--color-bg-base);
   @include custom-scrollbar();
 }
 

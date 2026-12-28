@@ -17,6 +17,18 @@ export interface IdentityProfileSnapshot {
   avatar: string;
 }
 
+export interface EditorLiveSnapshot {
+  path: string;
+  fileName: string;
+  content: string;
+  selectionStart: number;
+  selectionEnd: number;
+  selectionStartLine: number;
+  selectionStartColumn: number;
+  selectionEndLine: number;
+  selectionEndColumn: number;
+}
+
 /**
  * Global Event Map — The ONLY contract for cross-feature pub/sub communication.
  *
@@ -44,6 +56,8 @@ export interface StudioEventMap {
     fileName: string | null;
     language: string | null;
   };
+  'editor:contentChanged': EditorLiveSnapshot;
+  'editor:requestSnapshot': undefined;
   'browser:openUrl': { url: string };
   'rakoda:executed': { output: string; durationMs: number };
   'notification:show': { level: 'info' | 'success' | 'warning' | 'error'; message: string };
@@ -63,6 +77,11 @@ class TypedEventBus {
     return () => {
       set.delete(handler as EventHandler<EventKey>);
     };
+  }
+
+  hasListeners(event: EventKey): boolean {
+    const set = this.listeners.get(event);
+    return Boolean(set && set.size > 0);
   }
 
   emit<K extends EventKey>(

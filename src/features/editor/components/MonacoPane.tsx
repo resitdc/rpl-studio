@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import MonacoEditor, { type OnMount } from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
+import { eventBus } from '@/core/events';
 import {
   getMonacoThemeId,
   HTML_VOID_ELEMENTS,
@@ -110,6 +111,40 @@ export default function MonacoPane({
       }
     });
 
+    const emitLiveSnapshot = () => {
+      if (!eventBus.hasListeners('editor:contentChanged')) return;
+      const state = useEditorStore.getState();
+      const currentPath = state.activePath;
+      const model = editor.getModel();
+      if (!currentPath || !model) return;
+      const tab = state.tabs.find((t) => t.path === currentPath);
+      if (!tab || tab.viewerId || tab.isLargeFile) return;
+
+      const sel = editor.getSelection();
+      const startLine = sel?.startLineNumber ?? 1;
+      const startCol = sel?.startColumn ?? 1;
+      const endLine = sel?.endLineNumber ?? startLine;
+      const endCol = sel?.endColumn ?? startCol;
+      const selectionStart = model.getOffsetAt({ lineNumber: startLine, column: startCol });
+      const selectionEnd = model.getOffsetAt({ lineNumber: endLine, column: endCol });
+
+      eventBus.emit('editor:contentChanged', {
+        path: tab.path,
+        fileName: tab.fileName,
+        content: model.getValue(),
+        selectionStart,
+        selectionEnd,
+        selectionStartLine: startLine,
+        selectionStartColumn: startCol,
+        selectionEndLine: endLine,
+        selectionEndColumn: endCol,
+      });
+    };
+
+    editor.onDidChangeCursorSelection(() => {
+      emitLiveSnapshot();
+    });
+
     // O(1) dirty check via Monaco alternativeVersionId (zero getValue() on keystroke!)
     editor.onDidChangeModelContent((ev) => {
       const state = useEditorStore.getState();
@@ -120,6 +155,7 @@ export default function MonacoPane({
       const dirty = isModelDirty(currentPath, model);
       markTabModified(currentPath, dirty);
       scheduleAutoSave(currentPath);
+      emitLiveSnapshot();
 
       if (isApplyingAutoCloseRef.current) return;
       const tab = state.tabs.find((t) => t.path === currentPath);

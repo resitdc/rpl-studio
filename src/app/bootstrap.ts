@@ -1,5 +1,6 @@
 import { useFeatureRegistry } from '@/core/registry';
 import { browserFeature } from '@/features/browser';
+import { classroomFeature } from '@/features/classroom';
 import { editorFeature } from '@/features/editor';
 import { explorerFeature } from '@/features/explorer';
 import { httpFeature } from '@/features/http';
@@ -35,6 +36,7 @@ export function bootstrapFeatures(): void {
     viewersFeature,
     browserFeature,
     httpFeature,
+    classroomFeature,
     terminalFeature,
     runtimeFeature,
     welcomeFeature,
