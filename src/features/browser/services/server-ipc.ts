@@ -50,6 +50,7 @@ export interface EmbeddedBrowserSyncPayload {
   y: number;
   width: number;
   height: number;
+  viewportHeight?: number;
   forceNavigate?: boolean;
 }
 
