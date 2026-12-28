@@ -55,6 +55,10 @@ interface MockModel {
   getAlternativeVersionId: () => number;
   getValueInRange: () => string;
   getLineMaxColumn: () => number;
+  getLineCount: () => number;
+  getValueLength: () => number;
+  getOffsetAt: (pos: { lineNumber: number; column: number }) => number;
+  getPositionAt: (offset: number) => { lineNumber: number; column: number };
   isDisposed: () => boolean;
   dispose: () => void;
 }
@@ -88,6 +92,25 @@ function getOrCreateMockModel(path: string, initialValue: string): MockModel {
     getAlternativeVersionId: () => model.versionId,
     getValueInRange: () => '',
     getLineMaxColumn: () => 1,
+    getLineCount: () => Math.max(1, model.value.split('\n').length),
+    getValueLength: () => model.value.length,
+    getOffsetAt: (pos) => {
+      const lines = model.value.split('\n');
+      let off = 0;
+      for (let i = 0; i < Math.min(pos.lineNumber - 1, lines.length); i += 1) {
+        off += (lines[i]?.length ?? 0) + 1;
+      }
+      return off + Math.max(0, pos.column - 1);
+    },
+    getPositionAt: (offset) => {
+      const clamped = Math.max(0, Math.min(offset, model.value.length));
+      const before = model.value.slice(0, clamped);
+      const parts = before.split('\n');
+      return {
+        lineNumber: parts.length,
+        column: (parts[parts.length - 1]?.length ?? 0) + 1,
+      };
+    },
     isDisposed: () => model.disposed,
     dispose: () => {
       model.disposed = true;
@@ -120,6 +143,9 @@ const fakeMonaco = {
     }
   },
   editor: {
+    TrackedRangeStickiness: {
+      NeverGrowsWhenTypingAtEdges: 1,
+    },
     getModel: (uri: { path: string }) => mockModels.get(uri.path) ?? null,
     getModels: () => Array.from(mockModels.values()),
   },
@@ -155,10 +181,21 @@ function MockMonacoEditor({
         return { dispose: () => {} };
       },
       onDidChangeCursorPosition: () => ({ dispose: () => {} }),
+      onDidChangeCursorSelection: () => ({ dispose: () => {} }),
       onDidChangeModelContent: (cb: (ev: MockContentChangeEvent) => void) => {
         mockContentListeners.push(cb);
         return { dispose: () => {} };
       },
+      getSelection: () => ({
+        startLineNumber: 1,
+        startColumn: 1,
+        endLineNumber: 1,
+        endColumn: 1,
+      }),
+      deltaDecorations: vi.fn((_oldIds: string[], next: unknown[]) =>
+        next.map((_, i) => `dec-${i}`),
+      ),
+      revealRangeInCenterIfOutsideViewport: vi.fn(),
       revealLineInCenter: vi.fn(),
       setPosition: vi.fn(),
       focus: vi.fn(),
