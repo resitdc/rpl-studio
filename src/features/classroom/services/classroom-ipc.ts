@@ -108,3 +108,31 @@ export function saveAttachmentIpc(
     { projectPath: string; fileName: string; fileBase64: string }
   >('classroom_save_attachment', { projectPath, fileName, fileBase64 });
 }
+
+export function broadcastProjectZipIpc(): Promise<ClassroomPacket> {
+  return invokeCommand<ClassroomPacket>('classroom_broadcast_project_zip');
+}
+
+export function extractProjectZipIpc(
+  projectPath: string,
+  fileBase64: string,
+): Promise<number> {
+  return invokeCommand<number, { projectPath: string; fileBase64: string }>(
+    'classroom_extract_project_zip',
+    { projectPath, fileBase64 },
+  );
+}
+
+export function setCollaborativeModeIpc(enabled: boolean): Promise<void> {
+  return invokeCommand<void, { enabled: boolean }>(
+    'classroom_set_collaborative_mode',
+    { enabled },
+  );
+}
+
+export function sendPeerCursorIpc(payload: LiveCodeIpcPayload): Promise<void> {
+  return invokeCommand<void, { payload: LiveCodeIpcPayload }>(
+    'classroom_send_peer_cursor',
+    { payload },
+  );
+}

@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 import { useClassroomStore } from '../store/classroom-store';
 import styles from './LiveCodeSplitPane.module.scss';
@@ -7,8 +7,14 @@ const LiveCodeMonacoPane = lazy(() => import('./LiveCodeMonacoPane'));
 
 export function LiveCodeSplitPane() {
   const liveCode = useClassroomStore((s) => s.liveCode);
+  const peerCursorsMap = useClassroomStore((s) => s.peerCursors);
   const setLiveCodeMinimized = useClassroomStore((s) => s.setLiveCodeMinimized);
   const closeLiveCodePane = useClassroomStore((s) => s.closeLiveCodePane);
+
+  const peerCursors = useMemo(
+    () => Object.values(peerCursorsMap),
+    [peerCursorsMap],
+  );
 
   if (!liveCode.isVisible) {
     return null;
@@ -74,7 +80,7 @@ export function LiveCodeSplitPane() {
         <Suspense
           fallback={<div className={styles.loading}>Memuat Live Code...</div>}
         >
-          <LiveCodeMonacoPane liveCode={liveCode} />
+          <LiveCodeMonacoPane liveCode={liveCode} peerCursors={peerCursors} />
         </Suspense>
       </div>
     </section>

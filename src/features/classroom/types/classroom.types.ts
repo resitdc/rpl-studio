@@ -61,6 +61,22 @@ export interface PendingAttachment {
   sizeBytes: number;
 }
 
+export interface PeerCursorInfo {
+  uuid: string;
+  name: string;
+  colorIndex: number;
+  selectionStartLine: number;
+  selectionStartColumn: number;
+  selectionEndLine: number;
+  selectionEndColumn: number;
+}
+
+export interface IncomingProjectBundle {
+  senderName: string;
+  fileName: string;
+  fileBase64: string;
+}
+
 export interface ClassroomState {
   status: ClassroomStatus;
   lobbyMode: LobbyMode;
@@ -80,9 +96,14 @@ export interface ClassroomState {
   unreadChatCount: number;
 
   isLiveCodeSharingEnabled: boolean;
+  isCollaborativeMode: boolean;
   isBroadcastingToHost: boolean;
   watchingStudentUuid: string | null;
   liveCode: LiveCodeViewState;
+  peerCursors: Record<string, PeerCursorInfo>;
+  reconnectingAttempt: number | null;
+  pendingProjectBundle: IncomingProjectBundle | null;
+  isSyncingProject: boolean;
 
   chatInput: string;
   pendingAttachment: PendingAttachment | null;
@@ -105,6 +126,10 @@ export interface ClassroomState {
   sendChat: () => Promise<void>;
   downloadAttachment: (fileName: string, fileBase64: string) => Promise<void>;
   toggleLiveCodeSharing: (enabled: boolean) => Promise<void>;
+  toggleCollaborativeMode: (enabled: boolean) => Promise<void>;
+  broadcastStarterProject: () => Promise<void>;
+  applyStarterProject: () => Promise<void>;
+  dismissStarterProject: () => void;
   watchStudent: (student: ConnectedStudent) => Promise<void>;
   stopWatchingStudent: () => Promise<void>;
 
@@ -114,6 +139,8 @@ export interface ClassroomState {
 
   handleIncomingPacket: (packet: ClassroomPacket) => void;
   handleStudentsUpdated: (students: ConnectedStudent[]) => void;
+  handleReconnectingEvent: (attempt: number) => void;
+  handleReconnectedEvent: () => void;
   handleDisconnectedEvent: () => void;
   handleLocalEditorSnapshot: (snapshot: {
     fileName: string;

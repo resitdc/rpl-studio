@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import { eventBus } from '@/core/events';
 import {
+  broadcastProjectZipIpc,
   broadcastTerminalIpc,
   disconnectRoomIpc,
+  extractProjectZipIpc,
   hostRoomIpc,
   joinRoomIpc,
   loadChatHistoryIpc,
@@ -10,6 +12,8 @@ import {
   saveAttachmentIpc,
   sendChatIpc,
   sendLiveCodeIpc,
+  sendPeerCursorIpc,
+  setCollaborativeModeIpc,
   setLiveCodeSharingIpc,
 } from '../services/classroom-ipc';
 import type {
@@ -95,9 +99,14 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
   unreadChatCount: 0,
 
   isLiveCodeSharingEnabled: true,
+  isCollaborativeMode: false,
   isBroadcastingToHost: false,
   watchingStudentUuid: null,
   liveCode: INITIAL_LIVE_CODE,
+  peerCursors: {},
+  reconnectingAttempt: null,
+  pendingProjectBundle: null,
+  isSyncingProject: false,
 
   chatInput: '',
   pendingAttachment: null,
@@ -226,9 +235,14 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
       messages: [],
       unreadChatCount: 0,
       isLiveCodeSharingEnabled: true,
+      isCollaborativeMode: false,
       isBroadcastingToHost: false,
       watchingStudentUuid: null,
       liveCode: INITIAL_LIVE_CODE,
+      peerCursors: {},
+      reconnectingAttempt: null,
+      pendingProjectBundle: null,
+      isSyncingProject: false,
       pendingAttachment: null,
       errorMessage: null,
     });
@@ -273,7 +287,7 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
     if (!state.isHost || state.status !== 'connected') return;
 
     set({ isLiveCodeSharingEnabled: enabled });
-    syncEditorStreamSubscription(enabled, get);
+    syncEditorStreamSubscription(enabled || state.isCollaborativeMode, get);
     try {
       await setLiveCodeSharingIpc(enabled);
       if (enabled) {
@@ -283,6 +297,71 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
       set({ errorMessage: err instanceof Error ? err.message : String(err) });
     }
   },
+
+  toggleCollaborativeMode: async (enabled) => {
+    const state = get();
+    if (!state.isHost || state.status !== 'connected') return;
+    set({
+      isCollaborativeMode: enabled,
+      peerCursors: enabled ? state.peerCursors : {},
+    });
+    syncEditorStreamSubscription(
+      state.isLiveCodeSharingEnabled || enabled,
+      get,
+    );
+    try {
+      await setCollaborativeModeIpc(enabled);
+      showTransientToast(
+        set,
+        enabled ? 'Mode Kolaborasi Multi-Kursor aktif' : 'Mode Kolaborasi dimatikan',
+      );
+    } catch (err) {
+      set({ errorMessage: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  broadcastStarterProject: async () => {
+    const state = get();
+    if (!state.isHost || state.status !== 'connected' || state.isSyncingProject) {
+      return;
+    }
+    set({ isSyncingProject: true, errorMessage: null });
+    try {
+      const pkt = await broadcastProjectZipIpc();
+      set((s) => ({
+        isSyncingProject: false,
+        messages: [...s.messages, { ...pkt, isMine: true }],
+      }));
+      showTransientToast(set, 'Starter project berhasil dikirim ke semua siswa');
+    } catch (err) {
+      set({
+        isSyncingProject: false,
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  applyStarterProject: async () => {
+    const state = get();
+    const bundle = state.pendingProjectBundle;
+    if (!bundle || state.isSyncingProject) return;
+    set({ isSyncingProject: true, errorMessage: null });
+    try {
+      const count = await extractProjectZipIpc(state.projectPath, bundle.fileBase64);
+      set({ isSyncingProject: false, pendingProjectBundle: null });
+      showTransientToast(set, `${count} file starter project berhasil diterapkan`);
+      if (state.projectPath) {
+        eventBus.emit('workspace:opened', { path: state.projectPath });
+      }
+    } catch (err) {
+      set({
+        isSyncingProject: false,
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  dismissStarterProject: () => set({ pendingProjectBundle: null }),
 
   watchStudent: async (student) => {
     const state = get();
@@ -436,12 +515,72 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
         });
         break;
       }
+      case 'project_bundle': {
+        if (state.isHost || !packet.fileBase64) return;
+        set((s) => ({
+          pendingProjectBundle: {
+            senderName: packet.name || 'Guru',
+            fileName: packet.fileName || 'starter_project.zip',
+            fileBase64: packet.fileBase64!,
+          },
+          messages: [...s.messages, { ...packet, isMine: false }],
+          unreadChatCount: s.activeTab === 'chat' ? 0 : s.unreadChatCount + 1,
+        }));
+        showTransientToast(set, `Starter project diterima dari ${packet.name || 'Guru'}`);
+        break;
+      }
+      case 'collaborative_mode': {
+        const enabled = packet.text === 'true';
+        set((s) => ({
+          isCollaborativeMode: enabled,
+          peerCursors: enabled ? s.peerCursors : {},
+        }));
+        if (!state.isHost) {
+          syncEditorStreamSubscription(state.isBroadcastingToHost || enabled, get);
+        }
+        break;
+      }
+      case 'peer_cursor': {
+        if (!packet.uuid || packet.uuid === state.identity.uuid) return;
+        const sLine = packet.selectionStartLine ?? 1;
+        const sCol = packet.selectionStartColumn ?? 1;
+        const eLine = packet.selectionEndLine ?? sLine;
+        const eCol = packet.selectionEndColumn ?? sCol;
+        set((s) => {
+          const existing = s.peerCursors[packet.uuid];
+          const colorIndex =
+            existing?.colorIndex ?? Object.keys(s.peerCursors).length % 6;
+          return {
+            peerCursors: {
+              ...s.peerCursors,
+              [packet.uuid]: {
+                uuid: packet.uuid,
+                name: packet.name || 'Peserta',
+                colorIndex,
+                selectionStartLine: sLine,
+                selectionStartColumn: sCol,
+                selectionEndLine: eLine,
+                selectionEndColumn: eCol,
+              },
+            },
+          };
+        });
+        break;
+      }
       default:
         break;
     }
   },
 
   handleStudentsUpdated: (students) => set({ students }),
+
+  handleReconnectingEvent: (attempt) =>
+    set({ reconnectingAttempt: attempt }),
+
+  handleReconnectedEvent: () => {
+    set({ reconnectingAttempt: null, errorMessage: null });
+    showTransientToast(set, 'Tersambung kembali ke room');
+  },
 
   handleDisconnectedEvent: () => {
     syncEditorStreamSubscription(false, get);
@@ -451,8 +590,12 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
       roomCode: '',
       students: [],
       isBroadcastingToHost: false,
+      isCollaborativeMode: false,
       watchingStudentUuid: null,
       liveCode: INITIAL_LIVE_CODE,
+      peerCursors: {},
+      reconnectingAttempt: null,
+      pendingProjectBundle: null,
       errorMessage: 'Koneksi ke room terputus.',
     });
   },
@@ -460,12 +603,15 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
   handleLocalEditorSnapshot: (snap) => {
     const state = get();
     if (state.status !== 'connected') return;
-    if (state.isHost && !state.isLiveCodeSharingEnabled) return;
-    if (!state.isHost && !state.isBroadcastingToHost) return;
+    const shouldSendLive =
+      (state.isHost && state.isLiveCodeSharingEnabled) ||
+      (!state.isHost && state.isBroadcastingToHost);
+    const shouldSendCursor = state.isCollaborativeMode;
+    if (!shouldSendLive && !shouldSendCursor) return;
 
     if (liveCodeThrottleTimer) clearTimeout(liveCodeThrottleTimer);
     liveCodeThrottleTimer = setTimeout(() => {
-      void sendLiveCodeIpc({
+      const payload = {
         code: snap.content,
         fileName: snap.fileName,
         selectionStart: snap.selectionStart,
@@ -474,7 +620,13 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
         selectionStartColumn: snap.selectionStartColumn,
         selectionEndLine: snap.selectionEndLine,
         selectionEndColumn: snap.selectionEndColumn,
-      });
+      };
+      if (shouldSendLive) {
+        void sendLiveCodeIpc(payload);
+      }
+      if (shouldSendCursor) {
+        void sendPeerCursorIpc(payload);
+      }
     }, 60);
   },
 

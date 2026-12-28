@@ -71,6 +71,18 @@ export const classroomFeature: FeatureModule = {
       }).then((unlisten) => {
         disposers.push(unlisten);
       });
+
+      void listen<number>('classroom:reconnecting', (ev) => {
+        useClassroomStore.getState().handleReconnectingEvent(ev.payload);
+      }).then((unlisten) => {
+        disposers.push(unlisten);
+      });
+
+      void listen<void>('classroom:reconnected', () => {
+        useClassroomStore.getState().handleReconnectedEvent();
+      }).then((unlisten) => {
+        disposers.push(unlisten);
+      });
     }
   },
   onDispose: () => {

@@ -249,6 +249,85 @@
   cursor: pointer;
 }
 
+.syncProjectBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  border: 1px solid rgba(78, 201, 176, 0.4);
+  border-radius: $radius-xs;
+  background-color: rgba(78, 201, 176, 0.12);
+  color: #4ec9b0;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background-color: rgba(78, 201, 176, 0.22);
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+}
+
+.reconnectBanner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: $radius-xs;
+  background-color: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+  font-size: 11px;
+}
+
+.bundleBanner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background-color: rgba(37, 104, 231, 0.14);
+  border-bottom: 1px solid rgba(37, 104, 231, 0.4);
+}
+
+.bundleText {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-text-primary);
+}
+
+.bundleActions {
+  display: flex;
+  gap: 6px;
+}
+
+.bundleApplyBtn {
+  flex: 1;
+  height: 24px;
+  border: none;
+  border-radius: $radius-xs;
+  background-color: var(--color-accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bundleDismissBtn {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: $radius-xs;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
 /* Room Tabs */
 .roomTabs {
   display: grid;
