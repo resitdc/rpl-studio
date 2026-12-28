@@ -203,7 +203,7 @@
 }
 
 .terminalDockExpanded {
-  height: $terminal-default-height;
+  height: var(--terminal-height, #{$terminal-default-height});
 }
 
 .terminalHeader {

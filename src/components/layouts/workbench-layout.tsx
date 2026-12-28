@@ -34,6 +34,7 @@ export function WorkbenchLayout() {
   const titleBarActions = useFeatureRegistry((s) => s.titleBarActions);
   const bottomPanels = useFeatureRegistry((s) => s.bottomPanels);
   const statusBarItems = useFeatureRegistry((s) => s.statusBarItems);
+  const overlays = useFeatureRegistry((s) => s.overlays);
 
   const activeScreen = useLayoutStore((s) => s.activeScreen);
   const projectName = useLayoutStore((s) => s.projectName);
@@ -54,7 +55,12 @@ export function WorkbenchLayout() {
   const exitToWelcome = useLayoutStore((s) => s.exitToWelcome);
 
   if (activeScreen === 'welcome' && welcomeScreen) {
-    return createElement(welcomeScreen);
+    return (
+      <>
+        {createElement(welcomeScreen)}
+        {overlays.map((overlay) => createElement(overlay.component, { key: overlay.id }))}
+      </>
+    );
   }
 
   // Exact 6+1 Activity Bar order matching Flutter RPL Studio (docs/FLUTTER_PARITY_SPEC.md)
@@ -337,6 +343,8 @@ export function WorkbenchLayout() {
           Jika kamu terhubung di Room, kamu akan otomatis terputus.
         </p>
       </Modal>
+
+      {overlays.map((overlay) => createElement(overlay.component, { key: overlay.id }))}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import type {
   BottomPanelContribution,
   FeatureModule,
   MainViewContribution,
+  OverlayContribution,
   SidebarViewContribution,
   StatusBarContribution,
   TitleBarActionContribution,
@@ -20,6 +21,7 @@ interface FeatureRegistryState {
   titleBarActions: TitleBarActionContribution[];
   bottomPanels: BottomPanelContribution[];
   statusBarItems: StatusBarContribution[];
+  overlays: OverlayContribution[];
   registerFeature: (feature: FeatureModule) => void;
   unregisterFeature: (featureId: string) => void;
 }
@@ -40,6 +42,7 @@ function buildRegistryCollections(features: FeatureModule[]) {
     titleBarActions: features.flatMap((f) => f.titleBarActions ?? []).sort(byOrder),
     bottomPanels: features.flatMap((f) => f.bottomPanels ?? []).sort(byOrder),
     statusBarItems: features.flatMap((f) => f.statusBarItems ?? []).sort(byOrder),
+    overlays: features.flatMap((f) => f.overlays ?? []).sort(byOrder),
   };
 }
 
@@ -52,6 +55,7 @@ export const useFeatureRegistry = create<FeatureRegistryState>((set, get) => ({
   titleBarActions: [],
   bottomPanels: [],
   statusBarItems: [],
+  overlays: [],
 
   registerFeature: (feature) => {
     if (get().features.some((f) => f.id === feature.id)) {
