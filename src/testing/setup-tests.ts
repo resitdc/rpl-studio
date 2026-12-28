@@ -3,6 +3,14 @@ import { createElement, type ChangeEvent } from 'react';
 import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 
+// Seed a default user identity so existing feature tests are not blocked by
+// the non-cancellable first-launch onboarding dialog. Identity tests clear
+// localStorage explicitly when testing onboarding.
+if (typeof window !== 'undefined' && window.localStorage) {
+  window.localStorage.setItem('identity_name', 'Test User');
+  window.localStorage.setItem('identity_avatar', 'Test User');
+}
+
 vi.mock('@/lib/monaco/setup-monaco', () => ({
   ensureMonacoSetup: vi.fn(),
 }));
