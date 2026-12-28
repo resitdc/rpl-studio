@@ -1,0 +1,801 @@
+@use '@/styles/variables' as *;
+@use '@/styles/mixins' as *;
+
+.workspace {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  background-color: var(--color-bg-base);
+  color: var(--color-text-primary);
+  overflow: hidden;
+}
+
+.mobileScrim {
+  display: none;
+
+  @include mobile {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: $z-panel;
+    background-color: rgba(0, 0, 0, 0.48);
+  }
+}
+
+/* Sidebar (240px desktop, 280px overlay mobile) */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  height: 100%;
+  background-color: var(--color-bg-surface);
+  border-right: 1px solid var(--color-border);
+  flex-shrink: 0;
+
+  @include mobile {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 280px;
+    z-index: $z-overlay;
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.55);
+  }
+}
+
+.sidebarHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.sidebarTitle {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: var(--color-text-muted);
+}
+
+.sidebarActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: $radius-xs;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-primary);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+
+.iconBtnDanger:hover:not(:disabled) {
+  color: #ff6b6b;
+}
+
+.treeScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 0;
+  @include custom-scrollbar();
+}
+
+.emptySidebar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--color-text-subtle);
+}
+
+.treeRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 27px;
+  padding-right: 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  user-select: none;
+
+  &:hover {
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-primary);
+  }
+
+  &:hover .rowHoverActions {
+    opacity: 1;
+  }
+}
+
+.depth0 {
+  padding-left: 8px;
+}
+
+.depth1 {
+  padding-left: 22px;
+}
+
+.depth2 {
+  padding-left: 36px;
+}
+
+.depth3 {
+  padding-left: 50px;
+}
+
+.chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  color: var(--color-text-subtle);
+  flex-shrink: 0;
+}
+
+.engineIconSqlite {
+  color: #4ec9b0;
+  flex-shrink: 0;
+}
+
+.engineIconMysql {
+  color: #dcdcaa;
+  flex-shrink: 0;
+}
+
+.engineIconPostgres {
+  color: #9cdcfe;
+  flex-shrink: 0;
+}
+
+.nodeLabel {
+  flex: 1;
+  min-width: 0;
+  @include truncate;
+}
+
+.rowHoverActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+
+.emptySubText {
+  padding: 4px 10px 4px 36px;
+  font-size: 11px;
+  color: var(--color-text-subtle);
+}
+
+/* Main Content Area */
+.main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tabBar {
+  display: flex;
+  align-items: center;
+  height: 35px;
+  background-color: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border);
+  overflow-x: auto;
+  flex-shrink: 0;
+  @include custom-scrollbar();
+}
+
+.sidebarToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-right: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:hover {
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-primary);
+  }
+}
+
+.tabItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 35px;
+  max-width: 200px;
+  padding: 0 10px;
+  border: none;
+  border-top: 2px solid transparent;
+  border-right: 1px solid var(--color-border);
+  background-color: #2d2d2d;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:hover {
+    color: var(--color-text-primary);
+  }
+}
+
+.tabItemActive {
+  background-color: var(--color-bg-base);
+  border-top-color: var(--color-accent);
+  color: var(--color-text-primary);
+}
+
+.tabTitle {
+  @include truncate;
+}
+
+.tabCloseBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+
+  &:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+  }
+}
+
+.tabBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.emptyWorkspace {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+  color: var(--color-text-subtle);
+  font-size: 13px;
+}
+
+/* Toolbars (40px) & Sub-tabs */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  background-color: #2d2d30;
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.toolbarGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.subTabBtn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: $radius-xs;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--color-text-primary);
+  }
+}
+
+.subTabBtnActive {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #ffffff;
+}
+
+.toolActionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--color-border);
+  border-radius: $radius-xs;
+  background-color: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    background-color: var(--color-bg-hover);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+
+.toolActionTeal {
+  color: #4ec9b0;
+  border-color: rgba(78, 201, 176, 0.4);
+}
+
+.toolActionYellow {
+  color: #dcdcaa;
+  border-color: rgba(220, 220, 170, 0.35);
+}
+
+.toolActionSky {
+  color: #9cdcfe;
+  border-color: rgba(156, 220, 254, 0.35);
+}
+
+.toolActionRed {
+  color: #ff6b6b;
+  border-color: rgba(255, 107, 107, 0.35);
+}
+
+/* Data Grid & Structure Grid */
+.gridWrap {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  @include custom-scrollbar();
+}
+
+.dataTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: $font-mono;
+  font-size: 12px;
+}
+
+.dataTable th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 7px 10px;
+  text-align: left;
+  background-color: #252526;
+  border-bottom: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-border-subtle);
+  color: #9cdcfe;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dataTable td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  border-right: 1px solid var(--color-border-subtle);
+  color: var(--color-text-primary);
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dataRow {
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--color-bg-hover);
+  }
+}
+
+.dataRowSelected {
+  background-color: #094771;
+
+  &:hover {
+    background-color: #094771;
+  }
+}
+
+.nullBadge {
+  font-style: italic;
+  color: var(--color-text-subtle);
+}
+
+.badgeChip {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-right: 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.badgePk {
+  background-color: rgba(220, 220, 170, 0.2);
+  color: #dcdcaa;
+}
+
+.badgeNn {
+  background-color: rgba(156, 220, 254, 0.16);
+  color: #9cdcfe;
+}
+
+.badgeAi {
+  background-color: rgba(78, 201, 176, 0.2);
+  color: #4ec9b0;
+}
+
+.badgeUq {
+  background-color: rgba(197, 134, 192, 0.2);
+  color: #c586c0;
+}
+
+/* Pagination Bar (28px) */
+.paginationBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 12px;
+  background-color: #252526;
+  border-top: 1px solid var(--color-border);
+  font-size: 11px;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.pageBtns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pageBtn {
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background-color: var(--color-bg-base);
+  color: var(--color-text-primary);
+  font-size: 11px;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+
+/* SQL Editor (180px + Autocomplete) */
+.sqlEditorTop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.sqlTextarea {
+  width: 100%;
+  height: 180px;
+  padding: 10px 12px;
+  border: none;
+  background-color: var(--color-bg-base);
+  color: var(--color-text-primary);
+  font-family: $font-mono;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.autocompleteBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background-color: #252526;
+  border-top: 1px solid var(--color-border-subtle);
+  overflow-x: auto;
+}
+
+.autocompleteLabel {
+  font-size: 10px;
+  color: var(--color-text-subtle);
+  flex-shrink: 0;
+}
+
+.suggestionPill {
+  padding: 2px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background-color: var(--color-bg-base);
+  color: #9cdcfe;
+  font-family: $font-mono;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:hover {
+    border-color: var(--color-accent);
+    color: #ffffff;
+  }
+}
+
+.resultStatus {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #4ec9b0;
+  background-color: rgba(78, 201, 176, 0.08);
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* Database Info Cards */
+.infoPage {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  @include custom-scrollbar();
+}
+
+.infoGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.tableCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: $radius-sm;
+  background-color: #2d2d30;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--color-accent);
+    background-color: var(--color-bg-hover);
+  }
+}
+
+/* Query History */
+.historyList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  @include custom-scrollbar();
+}
+
+.historyCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: $radius-sm;
+  background-color: #252526;
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    border-color: var(--color-accent);
+  }
+}
+
+.historyMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.historySql {
+  margin: 0;
+  font-family: $font-mono;
+  font-size: 12px;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.historyErr {
+  font-size: 11px;
+  color: #f48771;
+}
+
+/* Banners & Toast */
+.errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background-color: #5a1d1d;
+  color: #f48771;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.dismissBtn {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.toast {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: $z-toast;
+  padding: 7px 12px;
+  border-radius: $radius-xs;
+  background-color: #333333;
+  border: 1px solid var(--color-border);
+  color: #ffffff;
+  font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+}
+
+/* Modal Forms */
+.modalForm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.formRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.formGrid2 {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 8px;
+}
+
+.fieldLabel {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.textInput,
+.selectInput {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: $radius-xs;
+  background-color: var(--color-bg-base);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  outline: none;
+
+  &:focus {
+    border-color: var(--color-accent);
+  }
+}
+
+.inputWithBtn {
+  display: flex;
+  gap: 6px;
+
+  .textInput {
+    flex: 1;
+  }
+}
+
+.testStatusOk {
+  font-size: 11px;
+  color: #4ec9b0;
+}
+
+.testStatusErr {
+  font-size: 11px;
+  color: #f48771;
+}
+
+.createColRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: $radius-xs;
+  background-color: var(--color-bg-base);
+}
+
+.createColTop {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.constraintChip {
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.constraintChipActive {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #ffffff;
+}

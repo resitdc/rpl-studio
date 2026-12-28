@@ -59,6 +59,7 @@ export interface StudioEventMap {
   'editor:contentChanged': EditorLiveSnapshot;
   'editor:requestSnapshot': undefined;
   'browser:openUrl': { url: string };
+  'database:openSqliteFile': { path: string };
   'rakoda:executed': { output: string; durationMs: number };
   'notification:show': { level: 'info' | 'success' | 'warning' | 'error'; message: string };
 }

@@ -1,5 +1,6 @@
 pub mod app_info;
 pub mod classroom;
+pub mod database;
 pub mod fs_editor;
 pub mod fs_explorer;
 pub mod fs_search;

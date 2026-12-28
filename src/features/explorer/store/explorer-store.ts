@@ -197,6 +197,11 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
     selectEntry: (entry) => {
       set({ selectedPath: entry.path });
       if (!entry.isDir) {
+        const ext = (entry.extension ?? '').toLowerCase();
+        if (ext === 'db' || ext === 'sqlite' || ext === 'sqlite3') {
+          eventBus.emit('database:openSqliteFile', { path: entry.path });
+          return;
+        }
         eventBus.emit('file:openRequested', { path: entry.path });
       }
     },
