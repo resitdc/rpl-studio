@@ -39,6 +39,13 @@ pub struct DeleteEntryRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PasteEntryRequest {
+    pub source_path: String,
+    pub target_dir: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImportFilesRequest {
     pub target_dir: String,
     pub source_paths: Vec<String>,

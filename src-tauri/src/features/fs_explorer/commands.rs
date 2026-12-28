@@ -3,7 +3,7 @@ use tauri::{AppHandle, State};
 use crate::core::error::AppResult;
 use crate::features::fs_explorer::models::{
     CreateEntryRequest, DeleteEntryRequest, FsEntry, ImportFilesRequest, ImportFilesResponse,
-    ReadDirRequest, RenameEntryRequest, WatchDirRequest,
+    PasteEntryRequest, ReadDirRequest, RenameEntryRequest, WatchDirRequest,
 };
 use crate::features::fs_explorer::service;
 use crate::features::fs_explorer::watcher::FsWatcherState;
@@ -31,6 +31,16 @@ pub fn fs_rename_entry(request: RenameEntryRequest) -> AppResult<FsEntry> {
 #[tauri::command]
 pub fn fs_delete_entry(request: DeleteEntryRequest) -> AppResult<()> {
     service::delete_entry(request)
+}
+
+#[tauri::command]
+pub fn fs_copy_entry(request: PasteEntryRequest) -> AppResult<FsEntry> {
+    service::copy_entry(request)
+}
+
+#[tauri::command]
+pub fn fs_move_entry(request: PasteEntryRequest) -> AppResult<FsEntry> {
+    service::move_entry(request)
 }
 
 #[tauri::command]

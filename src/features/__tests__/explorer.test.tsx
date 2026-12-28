@@ -1,8 +1,10 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/app';
 import { useLayoutStore } from '@/components/layouts';
 import { eventBus } from '@/core/events';
+import * as agyIpc from '@/features/antigravity/services/antigravity-ipc';
+import { useAntigravityStore } from '@/features/antigravity/store/antigravity-store';
 import * as editorIpc from '@/features/editor/services/editor-ipc';
 import * as explorerIpc from '@/features/explorer/services/explorer-ipc';
 import { useExplorerStore } from '@/features/explorer/store/explorer-store';
@@ -25,17 +27,27 @@ describe('Explorer Feature & Project Workbench', () => {
       entriesByDir: {},
       expandedPaths: {},
       selectedPath: null,
+      clipboard: null,
+      renamingPath: null,
+      contextMenu: null,
       isLoading: false,
       errorMessage: null,
       dialog: null,
     });
+    useAntigravityStore.setState({
+      composerAttachments: [],
+    });
   });
 
   it('transitions from Welcome to Project Workbench on workspace:opened and emits file:openRequested', async () => {
-    vi.spyOn(explorerIpc, 'readDirectory').mockResolvedValue([
-      { name: 'src', path: '/demo/src', isDir: true, extension: null },
-      { name: 'main.rpl', path: '/demo/main.rpl', isDir: false, extension: 'rpl' },
-    ]);
+    vi.spyOn(explorerIpc, 'readDirectory').mockImplementation(async (dir) =>
+      dir === '/demo'
+        ? [
+            { name: 'src', path: '/demo/src', isDir: true, extension: null },
+            { name: 'main.rpl', path: '/demo/main.rpl', isDir: false, extension: 'rpl' },
+          ]
+        : [],
+    );
     vi.spyOn(editorIpc, 'findWorkspaceEntryFile').mockResolvedValue(null);
     vi.spyOn(editorIpc, 'readFileContent').mockResolvedValue({
       path: '/demo/main.rpl',
@@ -84,5 +96,133 @@ describe('Explorer Feature & Project Workbench', () => {
 
     expect(importSpy).toHaveBeenCalledWith('/demo', ['/tmp/a.rpl', '/tmp/b.rpl']);
     expect(screen.getByText('Berhasil mengimpor 2 file')).toBeInTheDocument();
+  });
+
+  it('suppresses native contextmenu globally, shows full Explorer context menu, renames inline on desktop, and attaches to Antigravity Chat', async () => {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 1280,
+    });
+
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextSpy },
+    });
+
+    vi.spyOn(explorerIpc, 'readDirectory').mockImplementation(async (dir) =>
+      dir === '/demo'
+        ? [
+            { name: 'src', path: '/demo/src', isDir: true, extension: null },
+            { name: 'main.rpl', path: '/demo/main.rpl', isDir: false, extension: 'rpl' },
+          ]
+        : [],
+    );
+    vi.spyOn(editorIpc, 'findWorkspaceEntryFile').mockResolvedValue(null);
+    vi.spyOn(agyIpc, 'agyGetStatusIpc').mockResolvedValue({
+      installed: true,
+      path: '/usr/local/bin/agy',
+      version: '1.6.4',
+      platform: 'darwin_arm64',
+      isAndroid: false,
+    });
+    vi.spyOn(agyIpc, 'agyGetAccountIpc').mockResolvedValue({
+      signedIn: true,
+      email: 'guru@rpl.id',
+      rawStatus: 'Signed in as guru@rpl.id',
+    });
+    vi.spyOn(agyIpc, 'agyListModelsIpc').mockResolvedValue([]);
+    vi.spyOn(agyIpc, 'agyLoadProjectChatIpc').mockResolvedValue({
+      projectPath: '/demo',
+      conversationId: '',
+      updatedAt: '',
+      messages: [],
+    });
+
+    const copySpy = vi.spyOn(explorerIpc, 'copyEntryIpc').mockResolvedValue({
+      name: 'main copy.rpl',
+      path: '/demo/src/main copy.rpl',
+      isDir: false,
+      extension: 'rpl',
+    });
+    const renameSpy = vi.spyOn(explorerIpc, 'renameEntry').mockResolvedValue({
+      name: 'app.rpl',
+      path: '/demo/app.rpl',
+      isDir: false,
+      extension: 'rpl',
+    });
+
+    await act(async () => {
+      await useExplorerStore.getState().setRootPath('/demo');
+    });
+    render(<App />);
+
+    // Global native contextmenu (Inspect / Refresh) MUST be prevented everywhere
+    const globalCtx = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(globalCtx);
+    expect(globalCtx.defaultPrevented).toBe(true);
+
+    // Right-click file in Explorer shows all 8 menu items
+    const mainRow = await screen.findByText('main.rpl');
+    fireEvent.contextMenu(mainRow);
+
+    expect(screen.getByRole('menuitem', { name: 'Cut' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Copy' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Paste' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Copy Path' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Copy Relative Path' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('menuitem', { name: 'Add to Antigravity Chat' }),
+    ).toBeInTheDocument();
+
+    // Copy Relative Path
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy Relative Path' }));
+    });
+    expect(writeTextSpy).toHaveBeenCalledWith('main.rpl');
+
+    // Copy + Paste into `src` folder
+    fireEvent.contextMenu(mainRow);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy' }));
+
+    const srcRow = screen.getByText('src');
+    fireEvent.contextMenu(srcRow);
+    expect(screen.getByRole('menuitem', { name: 'Paste' })).not.toBeDisabled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Paste' }));
+    });
+    expect(copySpy).toHaveBeenCalledWith('/demo/main.rpl', '/demo/src');
+
+    // Desktop Inline Rename (NO popup modal!)
+    fireEvent.contextMenu(mainRow);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const inlineInput = screen.getByLabelText('Rename main.rpl inline');
+    expect(inlineInput).toBeInTheDocument();
+    fireEvent.change(inlineInput, { target: { value: 'app.rpl' } });
+    await act(async () => {
+      fireEvent.keyDown(inlineInput, { key: 'Enter' });
+    });
+    expect(renameSpy).toHaveBeenCalledWith('/demo/main.rpl', 'app.rpl');
+
+    // Add to Antigravity Chat opens right panel and attaches the file chip
+    fireEvent.contextMenu(screen.getByText('main.rpl'));
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: 'Add to Antigravity Chat' }),
+    );
+    await waitFor(() => {
+      expect(useLayoutStore.getState().isRightPanelOpen).toBe(true);
+      expect(
+        useAntigravityStore
+          .getState()
+          .composerAttachments.some((a) => a.path === '/demo/main.rpl'),
+      ).toBe(true);
+    });
   });
 });

@@ -17,12 +17,26 @@ export type ExplorerDialogState =
   | { kind: 'delete'; entry: FsEntry }
   | null;
 
+export interface ExplorerClipboard {
+  mode: 'cut' | 'copy';
+  entry: FsEntry;
+}
+
+export interface ExplorerContextMenuState {
+  x: number;
+  y: number;
+  entry: FsEntry;
+}
+
 export interface ExplorerState {
   rootPath: string | null;
   rootName: string | null;
   entriesByDir: Record<string, FsEntry[]>;
   expandedPaths: Record<string, boolean>;
   selectedPath: string | null;
+  clipboard: ExplorerClipboard | null;
+  renamingPath: string | null;
+  contextMenu: ExplorerContextMenuState | null;
   isLoading: boolean;
   isDragOver: boolean;
   errorMessage: string | null;
@@ -37,6 +51,16 @@ export interface ExplorerState {
   toggleDir: (entry: FsEntry) => Promise<void>;
   selectEntry: (entry: FsEntry) => void;
   getTargetParentPath: () => string | null;
+
+  openContextMenu: (entry: FsEntry, x: number, y: number) => void;
+  closeContextMenu: () => void;
+  cutEntry: (entry: FsEntry) => void;
+  copyEntry: (entry: FsEntry) => void;
+  pasteIntoEntry: (targetEntry: FsEntry | null) => Promise<void>;
+  copyPath: (entry: FsEntry, relative: boolean) => Promise<void>;
+  startRename: (entry: FsEntry) => void;
+  cancelInlineRename: () => void;
+  addToAntigravityChat: (entry: FsEntry) => void;
 
   importFilesViaDialog: () => Promise<void>;
   importDroppedPaths: (sourcePaths: string[]) => Promise<void>;

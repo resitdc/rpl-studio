@@ -47,6 +47,10 @@
   }
 }
 
+.cutPending {
+  opacity: 0.52;
+}
+
 .chevron {
   display: inline-flex;
   align-items: center;
@@ -83,6 +87,20 @@
   min-width: 0;
   font-size: 12px;
   @include truncate;
+}
+
+.inlineRenameInput {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid #2568e7;
+  border-radius: 3px;
+  background-color: var(--color-bg-base);
+  color: var(--color-text-primary);
+  font-family: $font-sans;
+  font-size: 12px;
+  outline: none;
 }
 
 .actions {

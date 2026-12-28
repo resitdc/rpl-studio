@@ -62,6 +62,7 @@ export interface StudioEventMap {
   'database:openSqliteFile': { path: string };
   'rightPanel:toggle': { id?: string } | undefined;
   'rightPanel:setOpen': { open: boolean; id?: string };
+  'antigravity:attachFile': { path: string; name: string };
   'ui:modalVisibilityChanged': { open: boolean };
   'rakoda:executed': { output: string; durationMs: number };
   'notification:show': { level: 'info' | 'success' | 'warning' | 'error'; message: string };

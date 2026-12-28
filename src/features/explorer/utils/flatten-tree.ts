@@ -26,8 +26,11 @@ export function flattenExplorerTree(
   expandedPaths: Record<string, boolean>,
 ): FlattenedTreeNode[] {
   const result: FlattenedTreeNode[] = [];
+  const visited = new Set<string>();
 
   const visit = (dirPath: string, depth: number) => {
+    if (visited.has(dirPath)) return;
+    visited.add(dirPath);
     const entries = entriesByDir[dirPath];
     if (!entries) return;
 

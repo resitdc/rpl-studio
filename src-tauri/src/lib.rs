@@ -94,6 +94,8 @@ pub fn run() {
             features::fs_explorer::commands::fs_create_dir,
             features::fs_explorer::commands::fs_rename_entry,
             features::fs_explorer::commands::fs_delete_entry,
+            features::fs_explorer::commands::fs_copy_entry,
+            features::fs_explorer::commands::fs_move_entry,
             features::fs_explorer::commands::fs_import_files,
             features::fs_explorer::commands::fs_watch_dir,
             features::fs_explorer::commands::fs_unwatch_dir,
