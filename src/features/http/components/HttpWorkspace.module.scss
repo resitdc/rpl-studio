@@ -1,0 +1,432 @@
+@use '@/styles/variables' as *;
+@use '@/styles/mixins' as *;
+
+.workspace {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background-color: var(--color-bg-base);
+  overflow: hidden;
+}
+
+.addressBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background-color: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.methodSelect {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-base);
+  font-family: $font-mono;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+  flex-shrink: 0;
+}
+
+.methodGet {
+  color: #4ade80;
+}
+.methodPost {
+  color: #fb923c;
+}
+.methodPut {
+  color: #60a5fa;
+}
+.methodPatch {
+  color: #c084fc;
+}
+.methodDelete {
+  color: #f87171;
+}
+
+.urlInput {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-base);
+  color: #ffffff;
+  font-family: $font-mono;
+  font-size: 12.5px;
+  outline: none;
+
+  &:focus {
+    border-color: var(--color-accent);
+  }
+}
+
+.sendBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 6px;
+  background-color: #2568e7;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:hover:not(:disabled) {
+    background-color: #1d57c8;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+}
+
+.splitContainer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.halfPane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.responsePane {
+  border-top: 1px solid var(--color-border);
+}
+
+.responseHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 10px;
+  background-color: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.tabBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  background-color: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
+  flex-shrink: 0;
+}
+
+.responseHeader .tabBar {
+  border-bottom: none;
+}
+
+.tabBtn {
+  height: 34px;
+  padding: 0 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    color: #ffffff;
+  }
+}
+
+.tabBtnActive {
+  color: #ffffff;
+  border-bottom-color: #4ec9b0;
+  font-weight: 600;
+}
+
+.paneBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  @include custom-scrollbar();
+}
+
+.paramsWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sectionBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.kvTable {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kvRow,
+.pathVarRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kvCheckbox {
+  accent-color: #4ec9b0;
+  cursor: pointer;
+}
+
+.kvInput {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-surface);
+  color: #ffffff;
+  font-family: $font-mono;
+  font-size: 12px;
+  outline: none;
+
+  &:focus {
+    border-color: var(--color-accent);
+  }
+}
+
+.pathVarKey {
+  min-width: 110px;
+  font-family: $font-mono;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4ec9b0;
+}
+
+.kvDeleteBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+
+  &:hover {
+    background-color: rgba(239, 68, 68, 0.14);
+    color: #ff6b6b;
+  }
+}
+
+.addRowBtn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  border: 1px dashed var(--color-border);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 11.5px;
+  cursor: pointer;
+
+  &:hover {
+    border-color: #4ec9b0;
+    color: #ffffff;
+  }
+}
+
+.bodyPane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+}
+
+.radioRow {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.radioLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.8);
+  cursor: pointer;
+}
+
+.jsonTextarea {
+  flex: 1;
+  min-height: 120px;
+  width: 100%;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-surface);
+  color: #d4d4d4;
+  font-family: $font-mono;
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+
+  &:focus {
+    border-color: var(--color-accent);
+  }
+}
+
+.emptyBodyHint {
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 12.5px;
+  padding: 12px 0;
+}
+
+.metricsBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.metricBadge {
+  font-family: $font-mono;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.metricOk {
+  color: #4ade80;
+}
+.metricErr {
+  color: #f87171;
+}
+.metricTime {
+  color: #fb923c;
+}
+.metricSize {
+  color: #60a5fa;
+}
+
+.copyBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.78);
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+  }
+}
+
+.responsePre {
+  margin: 0;
+  font-family: $font-mono;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #d4d4d4;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tokKey {
+  color: #9cdcfe;
+}
+.tokString {
+  color: #ce9178;
+}
+.tokNumber {
+  color: #b5cea8;
+}
+.tokKeyword {
+  color: #569cd6;
+}
+
+.headersList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.headerItem {
+  display: flex;
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  font-family: $font-mono;
+  font-size: 12px;
+}
+
+.headerKey {
+  min-width: 160px;
+  color: #9cdcfe;
+  font-weight: 600;
+}
+
+.headerVal {
+  flex: 1;
+  color: #d4d4d4;
+  word-break: break-all;
+}
+
+.errorBanner {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger);
+  font-size: 12.5px;
+}
+
+.toast {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  background-color: #2568e7;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 500;
+}
