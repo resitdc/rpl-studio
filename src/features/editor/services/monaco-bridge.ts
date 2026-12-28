@@ -80,6 +80,12 @@ export function triggerMonacoRedo(): void {
   activeEditor?.trigger('rpl-toolbar', 'redo', null);
 }
 
+export function insertTextAtMonacoCursor(text: string): void {
+  if (!activeEditor) return;
+  activeEditor.focus();
+  activeEditor.trigger('rpl-symbol-bar', 'type', { text });
+}
+
 export function setDocumentBuffer(path: string, content: string): void {
   contentBuffers.set(path, content);
   const model = findMonacoModel(path);

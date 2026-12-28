@@ -35,6 +35,7 @@ export interface BottomPanelContribution {
   title: string;
   order?: number;
   component: ComponentType;
+  headerActions?: ComponentType;
 }
 
 export interface StatusBarContribution {
@@ -63,6 +64,7 @@ export interface FeatureModule {
   mainViews?: MainViewContribution[];
   titleBarActions?: TitleBarActionContribution[];
   bottomPanels?: BottomPanelContribution[];
+  bottomAccessories?: OverlayContribution[];
   statusBarItems?: StatusBarContribution[];
   overlays?: OverlayContribution[];
   commands?: CommandDefinition[];

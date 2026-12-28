@@ -34,6 +34,12 @@ export interface StudioEventMap {
   'files:replaced': { paths: string[] };
   'settings:changed': StudioSettingsSnapshot;
   'identity:updated': IdentityProfileSnapshot;
+  'terminal:write': { text: string; openPanel?: boolean };
+  'terminal:clear': undefined;
+  'terminal:open': undefined;
+  'terminal:toggle': undefined;
+  'editor:insertText': { text: string };
+  'browser:openUrl': { url: string };
   'rakoda:executed': { output: string; durationMs: number };
   'notification:show': { level: 'info' | 'success' | 'warning' | 'error'; message: string };
 }
