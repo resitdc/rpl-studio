@@ -64,6 +64,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
       activeWorkspaceId: null,
       isExitConfirmOpen: false,
     });
+    eventBus.emit('ui:modalVisibilityChanged', { open: false });
     eventBus.emit('workspace:closed');
   },
 
@@ -103,7 +104,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
 
   togglePanel: () => set((s) => ({ isPanelOpen: !s.isPanelOpen })),
 
-  setExitConfirmOpen: (open) => set({ isExitConfirmOpen: open }),
+  setExitConfirmOpen: (open) => {
+    set({ isExitConfirmOpen: open });
+    eventBus.emit('ui:modalVisibilityChanged', { open });
+  },
 }));
 
 // Keep layout screen synchronized with workspace events (zero cross-feature imports).

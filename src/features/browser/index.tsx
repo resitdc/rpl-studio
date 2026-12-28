@@ -1,8 +1,11 @@
+import { listen } from '@tauri-apps/api/event';
 import { Globe } from 'lucide-react';
 import { eventBus } from '@/core/events';
+import { isTauriRuntime } from '@/core/ipc';
 import type { FeatureModule } from '@/core/registry';
 import { BrowserWorkspace } from './components/BrowserWorkspace';
 import { ServerTitleBarActions } from './components/ServerTitleBarActions';
+import { hideEmbeddedBrowser } from './services/server-ipc';
 import { useBrowserStore } from './store/browser-store';
 
 let disposers: Array<() => void> = [];
@@ -49,6 +52,9 @@ export const browserFeature: FeatureModule = {
         void useBrowserStore.getState().setWorkspaceRoot(path);
       }),
       eventBus.on('workspace:closed', () => {
+        if (isTauriRuntime()) {
+          void hideEmbeddedBrowser().catch(() => {});
+        }
         void useBrowserStore.getState().setWorkspaceRoot(null);
       }),
       eventBus.on('editor:activeFileChanged', ({ fileName }) => {
@@ -58,10 +64,27 @@ export const browserFeature: FeatureModule = {
         useBrowserStore.getState().handleFileSaved();
       }),
     ];
+
+    if (isTauriRuntime()) {
+      void listen<string>('browser:native:url', (ev) => {
+        useBrowserStore.getState().syncNativeUrl(ev.payload);
+      }).then((unlisten) => {
+        disposers.push(unlisten);
+      });
+
+      void listen<boolean>('browser:native:loading', (ev) => {
+        useBrowserStore.getState().setLoading(ev.payload);
+      }).then((unlisten) => {
+        disposers.push(unlisten);
+      });
+    }
   },
   onDispose: () => {
     for (const dispose of disposers) dispose();
     disposers = [];
+    if (isTauriRuntime()) {
+      void hideEmbeddedBrowser().catch(() => {});
+    }
     void useBrowserStore.getState().stopLocalServer();
   },
 };

@@ -73,6 +73,24 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
     });
   },
 
+  syncNativeUrl: (url) => {
+    set((state) => {
+      if (state.currentUrl === url && state.addressInput === url) {
+        return state;
+      }
+      const nextHistory = state.history.slice(0, state.historyIndex + 1);
+      if (nextHistory[nextHistory.length - 1] !== url) {
+        nextHistory.push(url);
+      }
+      return {
+        currentUrl: url,
+        addressInput: url,
+        history: nextHistory,
+        historyIndex: nextHistory.length - 1,
+      };
+    });
+  },
+
   setAddressInput: (val) => set({ addressInput: val }),
 
   goBack: () => {
