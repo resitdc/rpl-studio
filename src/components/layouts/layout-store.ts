@@ -110,3 +110,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
 eventBus.on('workspace:opened', ({ path }) => {
   useLayoutStore.getState().enterProject(path);
 });
+
+eventBus.on('settings:changed', ({ terminalHeight }) => {
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.setProperty('--terminal-height', `${terminalHeight}px`);
+  }
+});

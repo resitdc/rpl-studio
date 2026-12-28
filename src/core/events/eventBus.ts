@@ -1,3 +1,22 @@
+import type { StudioEditorTheme } from '@/lib/monaco';
+
+export interface StudioSettingsSnapshot {
+  isLowEndMode: boolean;
+  isAutoSave: boolean;
+  isAutoCloseHtmlTags: boolean;
+  isWordWrap: boolean;
+  editorFontSize: number;
+  editorTheme: StudioEditorTheme;
+  terminalFontSize: number;
+  terminalHeight: number;
+}
+
+export interface IdentityProfileSnapshot {
+  uuid: string;
+  name: string;
+  avatar: string;
+}
+
 /**
  * Global Event Map — The ONLY contract for cross-feature pub/sub communication.
  *
@@ -13,6 +32,8 @@ export interface StudioEventMap {
   'file:renamed': { oldPath: string; newPath: string; newName: string };
   'file:deleted': { path: string };
   'files:replaced': { paths: string[] };
+  'settings:changed': StudioSettingsSnapshot;
+  'identity:updated': IdentityProfileSnapshot;
   'rakoda:executed': { output: string; durationMs: number };
   'notification:show': { level: 'info' | 'success' | 'warning' | 'error'; message: string };
 }

@@ -3,6 +3,7 @@ export type {
   BottomPanelContribution,
   FeatureModule,
   MainViewContribution,
+  OverlayContribution,
   SidebarViewContribution,
   StatusBarContribution,
   TitleBarActionContribution,

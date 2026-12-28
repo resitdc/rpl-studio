@@ -1,2 +1,6 @@
 export { eventBus } from './eventBus';
-export type { StudioEventMap } from './eventBus';
+export type {
+  IdentityProfileSnapshot,
+  StudioEventMap,
+  StudioSettingsSnapshot,
+} from './eventBus';

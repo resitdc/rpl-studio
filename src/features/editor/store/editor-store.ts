@@ -13,6 +13,7 @@ const MIN_FONT_SIZE = 8;
 const MAX_FONT_SIZE = 48;
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 function formatError(err: unknown): string {
   if (err instanceof TauriIpcError) {
@@ -47,6 +48,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   theme: 'VS2015',
   wordWrap: false,
   autoCloseHtmlTags: true,
+  isAutoSave: false,
+  isLowEndMode: false,
   pendingClosePath: null,
   toastMessage: null,
   errorMessage: null,
@@ -87,8 +90,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         if (state.tabs.some((t) => t.path === newTab.path)) {
           return { activePath: newTab.path, errorMessage: null };
         }
+        let nextTabs = [...state.tabs];
+        // Low-End Mode: cap open editor tabs at 2 by closing oldest unmodified tab (Flutter parity)
+        if (state.isLowEndMode && nextTabs.length >= 2) {
+          const oldestCleanIdx = nextTabs.findIndex((t) => !t.isModified);
+          if (oldestCleanIdx !== -1) {
+            nextTabs = nextTabs.filter((_, idx) => idx !== oldestCleanIdx);
+          }
+        }
         return {
-          tabs: [...state.tabs, newTab],
+          tabs: [...nextTabs, newTab],
           activePath: newTab.path,
           errorMessage: null,
         };
@@ -117,7 +128,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setActiveTab: (path) => set({ activePath: path, errorMessage: null }),
 
-  updateContent: (path, content) =>
+  updateContent: (path, content) => {
     set((state) => ({
       tabs: state.tabs.map((tab) =>
         tab.path === path
@@ -128,7 +139,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             }
           : tab,
       ),
-    })),
+    }));
+
+    if (get().isAutoSave) {
+      if (autoSaveTimer) clearTimeout(autoSaveTimer);
+      autoSaveTimer = setTimeout(() => {
+        const latest = get().tabs.find((t) => t.path === path);
+        if (latest?.isModified) {
+          void get().saveTab(path);
+        }
+      }, 500);
+    }
+  },
 
   updateCursor: (path, line, column) =>
     set((state) => ({
@@ -295,6 +317,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((state) => ({
       fontSize: Math.max(MIN_FONT_SIZE, state.fontSize - 1),
     })),
+
+  applySettings: (settings) =>
+    set({
+      fontSize: settings.fontSize,
+      theme: settings.theme,
+      wordWrap: settings.wordWrap,
+      autoCloseHtmlTags: settings.autoCloseHtmlTags,
+      isAutoSave: settings.isAutoSave,
+      isLowEndMode: settings.isLowEndMode,
+    }),
 
   clearError: () => set({ errorMessage: null }),
 

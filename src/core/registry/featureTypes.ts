@@ -44,6 +44,12 @@ export interface StatusBarContribution {
   component: ComponentType;
 }
 
+export interface OverlayContribution {
+  id: string;
+  order?: number;
+  component: ComponentType;
+}
+
 /**
  * Every feature under `src/features/<name>/index.tsx` exports a single `FeatureModule`.
  * Adding or removing a feature only requires registering/unregistering it in `src/app/bootstrap.ts`.
@@ -58,6 +64,7 @@ export interface FeatureModule {
   titleBarActions?: TitleBarActionContribution[];
   bottomPanels?: BottomPanelContribution[];
   statusBarItems?: StatusBarContribution[];
+  overlays?: OverlayContribution[];
   commands?: CommandDefinition[];
   onInit?: () => void | Promise<void>;
   onDispose?: () => void;
