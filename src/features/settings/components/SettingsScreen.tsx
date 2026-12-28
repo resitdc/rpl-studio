@@ -7,7 +7,7 @@ import {
   Terminal,
   UserCircle2,
 } from 'lucide-react';
-import { ToggleSwitch } from '@/components/ui';
+import { Select, ToggleSwitch } from '@/components/ui';
 import { commandRegistry } from '@/core/commands';
 import type { StudioEditorTheme } from '@/lib/monaco';
 import {
@@ -213,9 +213,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     Pilih tema pewarnaan sintaks (Syntax Highlighting) favorit Anda.
                   </p>
                 </div>
-                <select
+                <Select
                   aria-label="Tema Editor"
-                  className={styles.select}
+                  wrapperClassName={styles.selectWrap}
                   value={editorTheme}
                   onChange={(e) =>
                     setEditorTheme(e.target.value as StudioEditorTheme)
@@ -226,7 +226,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                       {t}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             </div>
           </section>
