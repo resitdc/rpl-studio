@@ -4,6 +4,7 @@ pub mod features;
 use tauri::{Manager, WindowEvent};
 
 use crate::core::state::AppState;
+use crate::features::antigravity::service::AntigravityState;
 use crate::features::classroom::service::ClassroomState;
 use crate::features::fs_explorer::watcher::FsWatcherState;
 use crate::features::http_client::ws_service::WsClientState;
@@ -22,6 +23,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
+        .manage(AntigravityState::new())
         .manage(ClassroomState::new())
         .manage(WsClientState::new())
         .manage(EmbeddedBrowserState::new())
@@ -31,6 +33,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             // Ensure no zombie php.exe or PTY shells linger after closing the main window (especially on Windows).
             if matches!(event, WindowEvent::Destroyed) && window.label() == "main" {
+                window.state::<AntigravityState>().stop_all_sync();
                 window.state::<ClassroomState>().disconnect();
                 window.state::<WsClientState>().disconnect();
                 window.state::<EmbeddedBrowserState>().close(window.app_handle());
@@ -39,6 +42,18 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            features::antigravity::commands::agy_get_status,
+            features::antigravity::commands::agy_install_binary,
+            features::antigravity::commands::agy_get_account,
+            features::antigravity::commands::agy_start_login,
+            features::antigravity::commands::agy_submit_login_code,
+            features::antigravity::commands::agy_logout,
+            features::antigravity::commands::agy_list_models,
+            features::antigravity::commands::agy_load_project_chat,
+            features::antigravity::commands::agy_reset_project_chat,
+            features::antigravity::commands::agy_send_message,
+            features::antigravity::commands::agy_stop_run,
+            features::antigravity::commands::agy_respond_permission,
             features::app_info::commands::app_get_info,
             features::classroom::commands::classroom_host_room,
             features::classroom::commands::classroom_join_room,
