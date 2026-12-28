@@ -1,4 +1,5 @@
 import { useFeatureRegistry } from '@/core/registry';
+import { antigravityFeature } from '@/features/antigravity';
 import { browserFeature } from '@/features/browser';
 import { classroomFeature } from '@/features/classroom';
 import { databaseFeature } from '@/features/database';
@@ -45,6 +46,7 @@ export function bootstrapFeatures(): void {
     projectTemplatesFeature,
     identityFeature,
     settingsFeature,
+    antigravityFeature,
   ];
 
   for (const feature of enabledFeatures) {
