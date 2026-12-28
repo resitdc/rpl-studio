@@ -24,6 +24,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 notify = "7"
+portable-pty = "0.9"
 
 # Rakoda core runtime pulled directly from the language repository.
 # Run `cargo update -p runtime` inside `src-tauri/` to pull newer commits from `main`.

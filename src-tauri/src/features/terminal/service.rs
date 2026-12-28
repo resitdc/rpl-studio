@@ -1,0 +1,527 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::core::error::{AppError, AppResult};
+use crate::features::terminal::models::{
+    ConsoleCommandRequest, ConsoleCommandResponse, SpawnTerminalRequest, SpawnTerminalResponse,
+};
+
+#[cfg(desktop)]
+use std::io::{Read, Write};
+#[cfg(desktop)]
+use std::sync::Mutex;
+#[cfg(desktop)]
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+#[cfg(desktop)]
+use tauri::{AppHandle, Emitter};
+#[cfg(desktop)]
+use crate::features::terminal::models::{TerminalExitEvent, TerminalOutputEvent};
+
+static SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn next_session_id() -> String {
+    let n = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("term-{n}")
+}
+
+/// Collects installed runtime binary directories under `<app_data_dir>/runtimes`
+/// so desktop shells can invoke `node`, `php`, `python`, `java`, etc. seamlessly.
+pub fn collect_runtime_bin_dirs(app_data_dir: &Path) -> Vec<PathBuf> {
+    let runtimes_dir = app_data_dir.join("runtimes");
+    if !runtimes_dir.is_dir() {
+        return Vec::new();
+    }
+
+    let mut dirs = Vec::new();
+    let Ok(entries) = fs::read_dir(&runtimes_dir) else {
+        return dirs;
+    };
+
+    let mut sorted_entries: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    sorted_entries.sort();
+
+    for entry in sorted_entries {
+        let dir_name = entry
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let lang = dir_name.split('-').next().unwrap_or("");
+
+        let candidates = [
+            entry.join("bin"),
+            entry.join(lang).join("bin"),
+            entry.clone(),
+        ];
+        for candidate in candidates {
+            if candidate.is_dir() && !dirs.contains(&candidate) {
+                dirs.push(candidate);
+            }
+        }
+    }
+
+    dirs
+}
+
+/// Safe in-process console command runner used on Mobile / Play Store builds
+/// (zero `execve`, runs built-in file commands & native Rakoda scripts).
+pub fn run_console_command(req: &ConsoleCommandRequest) -> AppResult<ConsoleCommandResponse> {
+    let cwd = PathBuf::from(&req.cwd);
+    let trimmed = req.command.trim();
+    if trimmed.is_empty() {
+        return Ok(ConsoleCommandResponse {
+            output: String::new(),
+            cwd: req.cwd.clone(),
+            clear: false,
+        });
+    }
+
+    let mut parts = trimmed.split_whitespace();
+    let cmd = parts.next().unwrap_or("");
+    let rest: Vec<&str> = parts.collect();
+
+    match cmd {
+        "help" => Ok(ConsoleCommandResponse {
+            output: [
+                "Perintah tersedia di Konsol RPL Studio:",
+                "  help              Tampilkan bantuan ini",
+                "  pwd               Tampilkan direktori aktif",
+                "  ls                Daftar isi folder aktif",
+                "  cd <folder>       Pindah direktori",
+                "  cat <file>        Tampilkan isi file teks",
+                "  rpl <file.rpl>    Jalankan program Rakoda secara native",
+                "  clear             Bersihkan layar terminal",
+            ]
+            .join("\r\n")
+                + "\r\n",
+            cwd: req.cwd.clone(),
+            clear: false,
+        }),
+        "clear" | "cls" => Ok(ConsoleCommandResponse {
+            output: String::new(),
+            cwd: req.cwd.clone(),
+            clear: true,
+        }),
+        "pwd" => Ok(ConsoleCommandResponse {
+            output: format!("{}\r\n", cwd.to_string_lossy()),
+            cwd: req.cwd.clone(),
+            clear: false,
+        }),
+        "ls" | "dir" => {
+            let target = rest.first().map(|p| cwd.join(p)).unwrap_or_else(|| cwd.clone());
+            let mut names: Vec<String> = fs::read_dir(&target)?
+                .filter_map(|e| e.ok())
+                .map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if e.path().is_dir() {
+                        format!("\x1b[36m{name}/\x1b[0m")
+                    } else {
+                        name
+                    }
+                })
+                .collect();
+            names.sort();
+            Ok(ConsoleCommandResponse {
+                output: if names.is_empty() {
+                    "(folder kosong)\r\n".to_string()
+                } else {
+                    format!("{}\r\n", names.join("  "))
+                },
+                cwd: req.cwd.clone(),
+                clear: false,
+            })
+        }
+        "cd" => {
+            let Some(arg) = rest.first() else {
+                return Ok(ConsoleCommandResponse {
+                    output: format!("{}\r\n", cwd.to_string_lossy()),
+                    cwd: req.cwd.clone(),
+                    clear: false,
+                });
+            };
+            let next_dir = cwd.join(arg);
+            let canonical = fs::canonicalize(&next_dir).map_err(|_| {
+                AppError::InvalidInput(format!("Folder tidak ditemukan: {arg}"))
+            })?;
+            if !canonical.is_dir() {
+                return Err(AppError::InvalidInput(format!(
+                    "Bukan direktori: {arg}"
+                )));
+            }
+            let next_str = canonical.to_string_lossy().to_string();
+            Ok(ConsoleCommandResponse {
+                output: String::new(),
+                cwd: next_str,
+                clear: false,
+            })
+        }
+        "cat" => {
+            let Some(arg) = rest.first() else {
+                return Err(AppError::InvalidInput("Gunakan: cat <nama_file>".into()));
+            };
+            let target = cwd.join(arg);
+            let content = fs::read_to_string(&target).map_err(|_| {
+                AppError::InvalidInput(format!("File tidak dapat dibaca: {arg}"))
+            })?;
+            Ok(ConsoleCommandResponse {
+                output: content.replace('\n', "\r\n") + "\r\n",
+                cwd: req.cwd.clone(),
+                clear: false,
+            })
+        }
+        "rpl" | "rakoda" => {
+            let Some(arg) = rest.first() else {
+                return Err(AppError::InvalidInput(
+                    "Gunakan: rpl <file.rpl>".into(),
+                ));
+            };
+            let target = cwd.join(arg);
+            let source = fs::read_to_string(&target).map_err(|_| {
+                AppError::InvalidInput(format!("File Rakoda tidak ditemukan: {arg}"))
+            })?;
+            match runtime::execute_string(&source) {
+                Ok(out) => Ok(ConsoleCommandResponse {
+                    output: out.replace('\n', "\r\n")
+                        + if out.ends_with('\n') || out.is_empty() {
+                            ""
+                        } else {
+                            "\r\n"
+                        },
+                    cwd: req.cwd.clone(),
+                    clear: false,
+                }),
+                Err(err) => Ok(ConsoleCommandResponse {
+                    output: format!("\x1b[31mError: {err}\x1b[0m\r\n"),
+                    cwd: req.cwd.clone(),
+                    clear: false,
+                }),
+            }
+        }
+        other => Ok(ConsoleCommandResponse {
+            output: format!(
+                "\x1b[33mPerintah '{other}' tidak tersedia di mode konsol. Ketik 'help' untuk daftar perintah.\x1b[0m\r\n"
+            ),
+            cwd: req.cwd.clone(),
+            clear: false,
+        }),
+    }
+}
+
+#[cfg(desktop)]
+struct ActivePtySession {
+    session_id: String,
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    child: Box<dyn Child + Send + Sync>,
+}
+
+#[cfg(desktop)]
+pub struct TerminalState {
+    session: Mutex<Option<ActivePtySession>>,
+}
+
+#[cfg(desktop)]
+impl Default for TerminalState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(desktop)]
+impl TerminalState {
+    pub fn new() -> Self {
+        Self {
+            session: Mutex::new(None),
+        }
+    }
+
+    pub fn spawn(
+        &self,
+        app: AppHandle,
+        app_data_dir: &Path,
+        req: &SpawnTerminalRequest,
+    ) -> AppResult<SpawnTerminalResponse> {
+        self.kill(None)?;
+
+        let cwd = PathBuf::from(&req.cwd);
+        if !cwd.is_dir() {
+            return Err(AppError::InvalidInput(format!(
+                "Folder kerja terminal tidak ditemukan: {}",
+                req.cwd
+            )));
+        }
+
+        let shell = resolve_default_shell();
+        let pty_system = native_pty_system();
+        let pair = pty_system
+            .openpty(PtySize {
+                rows: req.rows.max(4),
+                cols: req.cols.max(20),
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| AppError::ExecutionFailed(format!("Gagal membuka PTY: {e}")))?;
+
+        let mut cmd = CommandBuilder::new(&shell);
+        cmd.cwd(&cwd);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+
+        // Prepend installed RPL Studio runtimes to PATH
+        let runtime_dirs = collect_runtime_bin_dirs(app_data_dir);
+        if !runtime_dirs.is_empty() {
+            let mut paths = runtime_dirs;
+            if let Some(existing) = std::env::var_os("PATH") {
+                paths.extend(std::env::split_paths(&existing));
+            }
+            if let Ok(joined) = std::env::join_paths(paths) {
+                cmd.env("PATH", joined);
+            }
+        }
+
+        let child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| AppError::ExecutionFailed(format!("Gagal menjalankan shell '{shell}': {e}")))?;
+        drop(pair.slave);
+
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| AppError::ExecutionFailed(format!("Gagal membaca output PTY: {e}")))?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| AppError::ExecutionFailed(format!("Gagal membuka input PTY: {e}")))?;
+
+        let session_id = next_session_id();
+        let emit_session_id = session_id.clone();
+
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+                        let _ = app.emit(
+                            "terminal:output",
+                            TerminalOutputEvent {
+                                session_id: emit_session_id.clone(),
+                                data: text,
+                            },
+                        );
+                    }
+                    Err(_) => break,
+                }
+            }
+            let _ = app.emit(
+                "terminal:exit",
+                TerminalExitEvent {
+                    session_id: emit_session_id,
+                },
+            );
+        });
+
+        let mut guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::Internal("Terminal state lock poisoned".into()))?;
+        *guard = Some(ActivePtySession {
+            session_id: session_id.clone(),
+            master: pair.master,
+            writer,
+            child,
+        });
+
+        Ok(SpawnTerminalResponse {
+            session_id,
+            mode: "pty".to_string(),
+            shell,
+        })
+    }
+
+    pub fn write(&self, session_id: &str, data: &str) -> AppResult<()> {
+        let mut guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::Internal("Terminal state lock poisoned".into()))?;
+        let Some(active) = guard.as_mut() else {
+            return Err(AppError::InvalidInput("Sesi terminal tidak aktif.".into()));
+        };
+        if active.session_id != session_id {
+            return Ok(());
+        }
+        active.writer.write_all(data.as_bytes())?;
+        active.writer.flush()?;
+        Ok(())
+    }
+
+    pub fn resize(&self, session_id: &str, cols: u16, rows: u16) -> AppResult<()> {
+        let mut guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::Internal("Terminal state lock poisoned".into()))?;
+        let Some(active) = guard.as_mut() else {
+            return Ok(());
+        };
+        if active.session_id != session_id {
+            return Ok(());
+        }
+        active
+            .master
+            .resize(PtySize {
+                rows: rows.max(4),
+                cols: cols.max(20),
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| AppError::ExecutionFailed(format!("Gagal mengubah ukuran PTY: {e}")))?;
+        Ok(())
+    }
+
+    pub fn kill(&self, session_id: Option<&str>) -> AppResult<()> {
+        let mut guard = self
+            .session
+            .lock()
+            .map_err(|_| AppError::Internal("Terminal state lock poisoned".into()))?;
+        let should_kill = match (guard.as_ref(), session_id) {
+            (Some(active), Some(target)) => active.session_id == target,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if should_kill {
+            if let Some(mut active) = guard.take() {
+                let _ = active.child.kill();
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(desktop)]
+fn resolve_default_shell() -> String {
+    if cfg!(windows) {
+        "powershell.exe".to_string()
+    } else {
+        std::env::var("SHELL")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "/bin/sh".to_string())
+    }
+}
+
+#[cfg(mobile)]
+pub struct TerminalState;
+
+#[cfg(mobile)]
+impl Default for TerminalState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(mobile)]
+impl TerminalState {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn spawn(
+        &self,
+        _app: tauri::AppHandle,
+        _app_data_dir: &Path,
+        _req: &SpawnTerminalRequest,
+    ) -> AppResult<SpawnTerminalResponse> {
+        Ok(SpawnTerminalResponse {
+            session_id: next_session_id(),
+            mode: "console".to_string(),
+            shell: "rpl-console".to_string(),
+        })
+    }
+
+    pub fn write(&self, _session_id: &str, _data: &str) -> AppResult<()> {
+        Ok(())
+    }
+
+    pub fn resize(&self, _session_id: &str, _cols: u16, _rows: u16) -> AppResult<()> {
+        Ok(())
+    }
+
+    pub fn kill(&self, _session_id: Option<&str>) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("rpl_term_test_{label}_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn collect_runtime_bin_dirs_finds_installed_runtime_bins() {
+        let root = make_temp_dir("runtime_bins");
+        let node_bin = root.join("runtimes/node-22.0.0/bin");
+        let php_root = root.join("runtimes/php-8.3.0");
+        fs::create_dir_all(&node_bin).unwrap();
+        fs::create_dir_all(&php_root).unwrap();
+
+        let dirs = collect_runtime_bin_dirs(&root);
+        assert!(dirs.contains(&node_bin));
+        assert!(dirs.contains(&php_root));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn console_runner_executes_builtin_and_native_rakoda_script() {
+        let root = make_temp_dir("console_cmd");
+        fs::write(root.join("halo.rpl"), "tampilkan \"Halo dari Konsol\"").unwrap();
+
+        let cwd = root.to_string_lossy().to_string();
+
+        let help = run_console_command(&ConsoleCommandRequest {
+            cwd: cwd.clone(),
+            command: "help".into(),
+        })
+        .unwrap();
+        assert!(help.output.contains("rpl <file.rpl>"));
+
+        let ls = run_console_command(&ConsoleCommandRequest {
+            cwd: cwd.clone(),
+            command: "ls".into(),
+        })
+        .unwrap();
+        assert!(ls.output.contains("halo.rpl"));
+
+        let rpl = run_console_command(&ConsoleCommandRequest {
+            cwd: cwd.clone(),
+            command: "rpl halo.rpl".into(),
+        })
+        .unwrap();
+        assert!(rpl.output.contains("Halo dari Konsol"));
+
+        let clear = run_console_command(&ConsoleCommandRequest {
+            cwd,
+            command: "clear".into(),
+        })
+        .unwrap();
+        assert!(clear.clear);
+
+        let _ = fs::remove_dir_all(root);
+    }
+}
