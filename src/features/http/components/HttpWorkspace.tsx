@@ -1,5 +1,6 @@
 import { useMemo, type FormEvent } from 'react';
 import { Copy, Plus, Send, Trash2 } from 'lucide-react';
+import { Select } from '@/components/ui';
 import { cn } from '@/utils/cn';
 import { useHttpStore } from '../store/http-store';
 import type {
@@ -134,8 +135,9 @@ export function HttpWorkspace() {
     <div className={styles.workspace}>
       {/* Top Address Bar */}
       <form className={styles.addressBar} onSubmit={handleSubmit}>
-        <select
+        <Select
           aria-label="HTTP Method"
+          wrapperClassName={styles.methodSelectWrap}
           className={cn(styles.methodSelect, styles[METHOD_CLASS[method]])}
           value={method}
           onChange={(e) => setMethod(e.target.value as HttpMethod)}
@@ -145,7 +147,7 @@ export function HttpWorkspace() {
               {m}
             </option>
           ))}
-        </select>
+        </Select>
 
         <input
           type="text"

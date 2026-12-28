@@ -20,33 +20,30 @@
   flex-shrink: 0;
 }
 
-.methodSelect {
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid var(--color-border);
-  background-color: var(--color-bg-base);
-  font-family: $font-mono;
-  font-size: 12.5px;
-  font-weight: 700;
-  cursor: pointer;
-  outline: none;
+.methodSelectWrap {
+  width: 108px;
   flex-shrink: 0;
 }
 
-.methodGet {
+.methodSelect {
+  font-family: $font-mono;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.methodSelect.methodGet {
   color: #4ade80;
 }
-.methodPost {
+.methodSelect.methodPost {
   color: #fb923c;
 }
-.methodPut {
+.methodSelect.methodPut {
   color: #60a5fa;
 }
-.methodPatch {
+.methodSelect.methodPatch {
   color: #c084fc;
 }
-.methodDelete {
+.methodSelect.methodDelete {
   color: #f87171;
 }
 

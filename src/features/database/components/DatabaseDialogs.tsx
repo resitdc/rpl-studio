@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { FolderOpen, Plus, Trash2 } from 'lucide-react';
-import { Button, Modal } from '@/components/ui';
+import { Button, Modal, Select } from '@/components/ui';
 import { isTauriRuntime } from '@/core/ipc';
 import { cn } from '@/utils/cn';
 import { useDatabaseStore } from '../store/database-store';
@@ -160,16 +160,17 @@ function ConnectionModalInner({
           <label className={styles.fieldLabel} htmlFor="db-engine-select">
             Engine Database
           </label>
-          <select
+          <Select
             id="db-engine-select"
-            className={styles.selectInput}
+            size="sm"
+            fullWidth
             value={engine}
             onChange={(e) => handleEngineChange(e.target.value as DbEngine)}
           >
             <option value="sqlite">SQLite</option>
             <option value="mysql">MySQL / MariaDB</option>
             <option value="postgres">PostgreSQL</option>
-          </select>
+          </Select>
         </div>
 
         <div className={styles.formRow}>
@@ -396,8 +397,9 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
                 value={col.name}
                 onChange={(e) => updateCol(idx, { name: e.target.value })}
               />
-              <select
-                className={styles.selectInput}
+              <Select
+                size="sm"
+                fullWidth
                 aria-label={`Tipe data kolom ${idx + 1}`}
                 value={col.dataType}
                 onChange={(e) => updateCol(idx, { dataType: e.target.value })}
@@ -407,7 +409,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
                     {t}
                   </option>
                 ))}
-              </select>
+              </Select>
               <button
                 type="button"
                 className={cn(styles.iconBtn, styles.iconBtnDanger)}
