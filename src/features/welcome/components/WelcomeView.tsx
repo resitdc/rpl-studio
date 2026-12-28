@@ -116,7 +116,7 @@ export function WelcomeView() {
           <button
             type="button"
             className={cn(styles.actionCard, styles.cardSky)}
-            onClick={() => showComingSoon('Pengaturan')}
+            onClick={() => void commandRegistry.execute('settings.open')}
           >
             <span className={styles.cardIcon}>
               <Settings size={24} />

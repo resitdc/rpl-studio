@@ -183,7 +183,10 @@ export function WorkbenchLayout() {
               type="button"
               title="Settings"
               aria-label="Settings"
-              className={styles.activityBtn}
+              className={cn(
+                styles.activityBtn,
+                activeWorkspaceId === 'settings.workspace' && styles.activityBtnActive,
+              )}
               onClick={() => setActiveWorkspace('settings.workspace')}
             >
               <Settings size={20} />
