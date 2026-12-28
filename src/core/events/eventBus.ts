@@ -10,6 +10,8 @@ export interface StudioEventMap {
   'workspace:closed': undefined;
   'file:openRequested': { path: string; line?: number; column?: number };
   'file:saved': { path: string };
+  'file:renamed': { oldPath: string; newPath: string; newName: string };
+  'file:deleted': { path: string };
   'rakoda:executed': { output: string; durationMs: number };
   'notification:show': { level: 'info' | 'success' | 'warning' | 'error'; message: string };
 }

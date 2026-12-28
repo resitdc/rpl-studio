@@ -229,6 +229,11 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
     try {
       const renamed = await renameEntry(oldPath, newName);
       set({ selectedPath: renamed.path, dialog: null, errorMessage: null });
+      eventBus.emit('file:renamed', {
+        oldPath,
+        newPath: renamed.path,
+        newName: renamed.name,
+      });
       await get().refreshAll();
       return true;
     } catch (err) {
@@ -245,6 +250,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
         dialog: null,
         errorMessage: null,
       }));
+      eventBus.emit('file:deleted', { path });
       await get().refreshAll();
       return true;
     } catch (err) {
