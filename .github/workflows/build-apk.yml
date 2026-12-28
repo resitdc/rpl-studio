@@ -43,6 +43,7 @@ jobs:
       - name: 🐦 Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.44.6'
           channel: 'stable'
           cache: true
 
@@ -63,7 +64,7 @@ jobs:
           fi
 
       - name: 🏗️ Build APK
-        run: flutter build apk --release --android-skip-build-dependency-validation
+        run: flutter build apk --release
 
       - name: 🏷️ Get App Version and Rename
         run: |
