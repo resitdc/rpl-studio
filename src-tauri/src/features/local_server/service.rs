@@ -1,0 +1,682 @@
+use std::fs;
+use std::net::{TcpListener as StdTcpListener, UdpSocket};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+
+use crate::core::error::{AppError, AppResult};
+use crate::features::local_server::models::{
+    DetectProjectTypeResponse, LocalServerStatus, StartPhpServerRequest, StartStaticServerRequest,
+};
+
+#[cfg(desktop)]
+use crate::features::runtime::service as runtime_service;
+
+const WORDPRESS_COMPAT_MU_PLUGIN: &str = r#"<?php
+/**
+ * Plugin Name: RPL Studio Compatibility Fix
+ * Description: Disables CSS View Transitions and polyfills to prevent Android WebView crashes on navigation.
+ * Author: RPL Studio
+ */
+add_action('init', function() {
+    remove_action('wp_head', 'wp_view_transition_meta');
+    remove_action('admin_head', 'wp_view_transition_meta');
+});
+add_action('admin_head', function() {
+    echo "<style>@view-transition { navigation: none !important; }</style>";
+    echo "<script>if (typeof document !== 'undefined') document.startViewTransition = undefined;</script>";
+}, 1);
+add_action('wp_head', function() {
+    echo "<style>@view-transition { navigation: none !important; }</style>";
+    echo "<script>if (typeof document !== 'undefined') document.startViewTransition = undefined;</script>";
+}, 1);
+"#;
+
+/// Lightweight postMessage bridge injected into locally served HTML files so
+/// RPL Studio's 4-tab DevTools (Elements, Console, Network, Application) work
+/// live across origins on Desktop and Android.
+const DEVTOOLS_BRIDGE_SCRIPT: &str = r#"<script data-rpl-devtools="1">(function(){
+if(window.__RPL_DEVTOOLS_INSTALLED__)return;window.__RPL_DEVTOOLS_INSTALLED__=true;
+function post(kind,payload){try{window.parent.postMessage({source:'rpl-devtools',kind:kind,payload:payload},'*');}catch(_){}}
+function fmt(a){try{if(typeof a==='string')return a;return JSON.stringify(a);}catch(_){return String(a);}}
+['log','warn','error','info'].forEach(function(lvl){
+  var orig=console[lvl];
+  console[lvl]=function(){
+    var text=Array.prototype.slice.call(arguments).map(fmt).join(' ');
+    post('console',{level:lvl,text:'['+lvl.toUpperCase()+'] '+text});
+    if(orig)return orig.apply(console,arguments);
+  };
+});
+window.addEventListener('error',function(e){post('console',{level:'error',text:'[ERROR] '+(e.message||'Script error')});});
+var reqCounter=0;
+var origFetch=window.fetch;
+if(origFetch){
+  window.fetch=async function(input,init){
+    var id='net-'+(++reqCounter);
+    var url=typeof input==='string'?input:(input&&input.url?input.url:String(input));
+    var method=(init&&init.method)?String(init.method).toUpperCase():'GET';
+    var payload=(init&&init.body)?String(init.body):'';
+    var reqHeaders={};
+    if(init&&init.headers){try{new Headers(init.headers).forEach(function(v,k){reqHeaders[k]=v;});}catch(_){}}
+    var t0=performance.now();
+    post('network',{id:id,url:url,method:method,status:'Pending',statusCode:0,contentType:'fetch',payload:payload,response:'',requestHeaders:reqHeaders,responseHeaders:{},durationMs:0,resourceType:'fetch'});
+    try{
+      var res=await origFetch.apply(window,arguments);
+      var clone=res.clone();
+      var body='';try{body=await clone.text();}catch(_){}
+      var resHeaders={};res.headers.forEach(function(v,k){resHeaders[k]=v;});
+      post('network',{id:id,url:url,method:method,status:res.status+' '+(res.statusText||''),statusCode:res.status,contentType:res.headers.get('content-type')||'text/plain',payload:payload,response:body.slice(0,50000),requestHeaders:reqHeaders,responseHeaders:resHeaders,durationMs:Math.round(performance.now()-t0),resourceType:'fetch'});
+      return res;
+    }catch(err){
+      post('network',{id:id,url:url,method:method,status:'Error',statusCode:0,contentType:'text/plain',payload:payload,response:String(err),requestHeaders:reqHeaders,responseHeaders:{},durationMs:Math.round(performance.now()-t0),resourceType:'fetch'});
+      throw err;
+    }
+  };
+}
+function snapshotCookies(){
+  var out={};
+  if(!document.cookie)return out;
+  document.cookie.split(';').forEach(function(p){
+    var idx=p.indexOf('=');
+    if(idx>0){var k=p.slice(0,idx).trim();var v=p.slice(idx+1).trim();if(k)out[k]=decodeURIComponent(v);}
+  });
+  return out;
+}
+function snapshotStorage(){
+  var out={};
+  try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k!==null)out[k]=localStorage.getItem(k)||'';}}catch(_){}
+  return out;
+}
+function sendSnapshot(){
+  try{
+    post('snapshot',{
+      html:document.documentElement?document.documentElement.outerHTML:'',
+      cookies:snapshotCookies(),
+      localStorage:snapshotStorage(),
+      title:document.title||''
+    });
+  }catch(_){}
+}
+window.addEventListener('message',function(ev){
+  var msg=ev.data;
+  if(!msg||msg.source!=='rpl-studio-devtools')return;
+  if(msg.kind==='requestSnapshot'){sendSnapshot();}
+  else if(msg.kind==='eval'){
+    try{var r=(0,eval)(msg.code);post('evalResult',{ok:true,result:fmt(r)});}
+    catch(e){post('evalResult',{ok:false,result:String(e)});}
+    sendSnapshot();
+  }else if(msg.kind==='setCookie'){
+    document.cookie=encodeURIComponent(msg.key)+'='+encodeURIComponent(msg.value)+'; path=/';
+    sendSnapshot();
+  }else if(msg.kind==='deleteCookie'){
+    document.cookie=encodeURIComponent(msg.key)+'=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+    sendSnapshot();
+  }else if(msg.kind==='setStorage'){
+    try{localStorage.setItem(msg.key,msg.value);}catch(_){}
+    sendSnapshot();
+  }else if(msg.kind==='deleteStorage'){
+    try{localStorage.removeItem(msg.key);}catch(_){}
+    sendSnapshot();
+  }
+});
+if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',sendSnapshot);}else{sendSnapshot();}
+})();</script>"#;
+
+enum RunningBackend {
+    Static {
+        shutdown_tx: Option<oneshot::Sender<()>>,
+    },
+    #[cfg(desktop)]
+    Php {
+        child: std::process::Child,
+    },
+}
+
+struct ActiveServer {
+    kind: String,
+    port: u16,
+    root_path: String,
+    local_url: String,
+    network_url: String,
+    backend: RunningBackend,
+}
+
+pub struct LocalServerState {
+    active: Mutex<Option<ActiveServer>>,
+}
+
+impl Default for LocalServerState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LocalServerState {
+    pub fn new() -> Self {
+        Self {
+            active: Mutex::new(None),
+        }
+    }
+
+    pub fn status(&self) -> AppResult<LocalServerStatus> {
+        let guard = self
+            .active
+            .lock()
+            .map_err(|_| AppError::Internal("Server state lock poisoned".into()))?;
+        match guard.as_ref() {
+            Some(s) => Ok(LocalServerStatus {
+                is_running: true,
+                kind: Some(s.kind.clone()),
+                port: Some(s.port),
+                local_url: Some(s.local_url.clone()),
+                network_url: Some(s.network_url.clone()),
+                root_path: Some(s.root_path.clone()),
+            }),
+            None => Ok(LocalServerStatus {
+                is_running: false,
+                kind: None,
+                port: None,
+                local_url: None,
+                network_url: None,
+                root_path: None,
+            }),
+        }
+    }
+
+    pub fn stop(&self) -> AppResult<LocalServerStatus> {
+        let mut guard = self
+            .active
+            .lock()
+            .map_err(|_| AppError::Internal("Server state lock poisoned".into()))?;
+        if let Some(active) = guard.take() {
+            match active.backend {
+                RunningBackend::Static { mut shutdown_tx } => {
+                    if let Some(tx) = shutdown_tx.take() {
+                        let _ = tx.send(());
+                    }
+                }
+                #[cfg(desktop)]
+                RunningBackend::Php { mut child } => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        Ok(LocalServerStatus {
+            is_running: false,
+            kind: None,
+            port: None,
+            local_url: None,
+            network_url: None,
+            root_path: None,
+        })
+    }
+
+    pub async fn start_static(
+        &self,
+        req: &StartStaticServerRequest,
+    ) -> AppResult<LocalServerStatus> {
+        self.stop()?;
+
+        let root = PathBuf::from(&req.root_path);
+        if !root.is_dir() {
+            return Err(AppError::InvalidInput(format!(
+                "Folder proyek tidak ditemukan: {}",
+                req.root_path
+            )));
+        }
+
+        let listener = match TcpListener::bind(("0.0.0.0", req.port)).await {
+            Ok(l) => l,
+            Err(_) => TcpListener::bind(("0.0.0.0", 0))
+                .await
+                .map_err(|e| AppError::ExecutionFailed(format!("Gagal membuka port server: {e}")))?,
+        };
+        let port = listener.local_addr()?.port();
+        let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+        let root_clone = root.clone();
+
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = &mut shutdown_rx => break,
+                    accept_res = listener.accept() => {
+                        match accept_res {
+                            Ok((stream, _)) => {
+                                let dir = root_clone.clone();
+                                tokio::spawn(async move {
+                                    let _ = handle_http_connection(stream, &dir).await;
+                                });
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
+        });
+
+        let lan_ip = detect_local_ip();
+        let local_url = format!("http://localhost:{port}");
+        let network_url = format!("http://{lan_ip}:{port}");
+
+        let mut guard = self
+            .active
+            .lock()
+            .map_err(|_| AppError::Internal("Server state lock poisoned".into()))?;
+        *guard = Some(ActiveServer {
+            kind: "static".to_string(),
+            port,
+            root_path: req.root_path.clone(),
+            local_url: local_url.clone(),
+            network_url: network_url.clone(),
+            backend: RunningBackend::Static {
+                shutdown_tx: Some(shutdown_tx),
+            },
+        });
+
+        Ok(LocalServerStatus {
+            is_running: true,
+            kind: Some("static".to_string()),
+            port: Some(port),
+            local_url: Some(local_url),
+            network_url: Some(network_url),
+            root_path: Some(req.root_path.clone()),
+        })
+    }
+
+    pub fn start_php(
+        &self,
+        app_data_dir: &Path,
+        req: &StartPhpServerRequest,
+    ) -> AppResult<LocalServerStatus> {
+        #[cfg(not(desktop))]
+        {
+            let _ = (app_data_dir, req);
+            return Err(AppError::NotSupported(
+                "PHP built-in server tersedia pada versi Desktop.".into(),
+            ));
+        }
+
+        #[cfg(desktop)]
+        {
+            self.stop()?;
+
+            let root = PathBuf::from(&req.root_path);
+            if !root.is_dir() {
+                return Err(AppError::InvalidInput(format!(
+                    "Folder proyek tidak ditemukan: {}",
+                    req.root_path
+                )));
+            }
+
+            ensure_wordpress_compat_plugin(&root);
+
+            let php_exe = match &req.php_path {
+                Some(p) if !p.trim().is_empty() => p.clone(),
+                _ => {
+                    let installed = runtime_service::list_installed_for_language(app_data_dir, "php")?;
+                    installed
+                        .options
+                        .first()
+                        .map(|o| o.exe_path.clone())
+                        .ok_or_else(|| {
+                            AppError::InvalidInput(
+                                "Runtime PHP belum terpasang. Silakan unduh melalui Pengelola Runtime."
+                                    .to_string(),
+                            )
+                        })?
+                }
+            };
+
+            let port = find_available_port(req.port)?;
+            let bind_addr = format!("0.0.0.0:{port}");
+            let child = std::process::Command::new(&php_exe)
+                .args([
+                    "-d",
+                    "opcache.enable=0",
+                    "-d",
+                    "opcache.enable_cli=0",
+                    "-d",
+                    "error_reporting=22527",
+                    "-S",
+                    &bind_addr,
+                    "-t",
+                    &req.root_path,
+                ])
+                .env("TMPDIR", std::env::temp_dir())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(|e| AppError::ExecutionFailed(format!("Gagal menjalankan PHP server: {e}")))?;
+
+            let lan_ip = detect_local_ip();
+            let local_url = format!("http://localhost:{port}");
+            let network_url = format!("http://{lan_ip}:{port}");
+
+            let mut guard = self
+                .active
+                .lock()
+                .map_err(|_| AppError::Internal("Server state lock poisoned".into()))?;
+            *guard = Some(ActiveServer {
+                kind: "php".to_string(),
+                port,
+                root_path: req.root_path.clone(),
+                local_url: local_url.clone(),
+                network_url: network_url.clone(),
+                backend: RunningBackend::Php { child },
+            });
+
+            Ok(LocalServerStatus {
+                is_running: true,
+                kind: Some("php".to_string()),
+                port: Some(port),
+                local_url: Some(local_url),
+                network_url: Some(network_url),
+                root_path: Some(req.root_path.clone()),
+            })
+        }
+    }
+}
+
+pub fn ensure_wordpress_compat_plugin(root: &Path) -> bool {
+    if !root.join("wp-config.php").is_file() && !root.join("wp-config-sample.php").is_file() {
+        return false;
+    }
+    let mu_dir = root.join("wp-content").join("mu-plugins");
+    if fs::create_dir_all(&mu_dir).is_err() {
+        return false;
+    }
+    fs::write(mu_dir.join("rpl_studio_compat.php"), WORDPRESS_COMPAT_MU_PLUGIN).is_ok()
+}
+
+pub fn detect_project_type(root_path: &str) -> DetectProjectTypeResponse {
+    let root = Path::new(root_path);
+    if !root.is_dir() {
+        return DetectProjectTypeResponse {
+            project_type: "none".to_string(),
+        };
+    }
+
+    let is_php_web = [
+        "wp-config.php",
+        "wp-config-sample.php",
+        "artisan",
+        "spark",
+        "index.php",
+    ]
+    .iter()
+    .any(|name| root.join(name).is_file());
+
+    if is_php_web {
+        return DetectProjectTypeResponse {
+            project_type: "php-web".to_string(),
+        };
+    }
+
+    if root.join("index.html").is_file() || root.join("index.htm").is_file() {
+        return DetectProjectTypeResponse {
+            project_type: "static-html".to_string(),
+        };
+    }
+
+    DetectProjectTypeResponse {
+        project_type: "none".to_string(),
+    }
+}
+
+#[cfg(desktop)]
+fn find_available_port(preferred: u16) -> AppResult<u16> {
+    if let Ok(listener) = StdTcpListener::bind(("0.0.0.0", preferred)) {
+        return Ok(listener.local_addr()?.port());
+    }
+    let listener = StdTcpListener::bind(("0.0.0.0", 0))?;
+    Ok(listener.local_addr()?.port())
+}
+
+fn detect_local_ip() -> String {
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                return addr.ip().to_string();
+            }
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
+async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::Result<()> {
+    let mut buf = [0u8; 8192];
+    let n = stream.read(&mut buf).await?;
+    if n == 0 {
+        return Ok(());
+    }
+
+    let req_text = String::from_utf8_lossy(&buf[..n]);
+    let first_line = req_text.lines().next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let raw_target = parts.next().unwrap_or("/");
+
+    if method != "GET" && method != "HEAD" {
+        return write_http_response(&mut stream, 405, "Method Not Allowed", "text/plain", b"405 Method Not Allowed", false).await;
+    }
+
+    let path_only = raw_target.split('?').next().unwrap_or("/");
+    let decoded = percent_decode(path_only);
+
+    if decoded.contains("..") {
+        return write_http_response(&mut stream, 403, "Forbidden", "text/plain", b"403 Forbidden", false).await;
+    }
+
+    let rel_str = decoded.trim_start_matches('/');
+    let rel_path = if rel_str.is_empty() {
+        PathBuf::from("index.html")
+    } else {
+        PathBuf::from(rel_str)
+    };
+
+    if rel_path
+        .components()
+        .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+    {
+        return write_http_response(&mut stream, 403, "Forbidden", "text/plain", b"403 Forbidden", false).await;
+    }
+
+    let mut target_file = root.join(&rel_path);
+    if target_file.is_dir() {
+        target_file = target_file.join("index.html");
+    }
+
+    if !target_file.is_file() {
+        return write_http_response(&mut stream, 404, "Not Found", "text/plain; charset=utf-8", b"404 Not Found", false).await;
+    }
+
+    let ext = target_file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    let content_type = mime_for_ext(&ext);
+
+    let mut body = match fs::read(&target_file) {
+        Ok(b) => b,
+        Err(_) => {
+            return write_http_response(&mut stream, 500, "Internal Server Error", "text/plain", b"500 Internal Server Error", false).await;
+        }
+    };
+
+    // Inject DevTools bridge into served HTML pages so live Elements/Console/Network/Application work
+    if ext == "html" || ext == "htm" {
+        if let Ok(html) = String::from_utf8(body.clone()) {
+            let injected = inject_devtools_bridge(&html);
+            body = injected.into_bytes();
+        }
+    }
+
+    write_http_response(&mut stream, 200, "OK", content_type, &body, method == "HEAD").await
+}
+
+fn inject_devtools_bridge(html: &str) -> String {
+    if let Some(pos) = html.to_lowercase().rfind("</body>") {
+        let mut out = String::with_capacity(html.len() + DEVTOOLS_BRIDGE_SCRIPT.len());
+        out.push_str(&html[..pos]);
+        out.push_str(DEVTOOLS_BRIDGE_SCRIPT);
+        out.push_str(&html[pos..]);
+        out
+    } else {
+        format!("{html}{DEVTOOLS_BRIDGE_SCRIPT}")
+    }
+}
+
+async fn write_http_response(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    body: &[u8],
+    head_only: bool,
+) -> std::io::Result<()> {
+    let header = format!(
+        "HTTP/1.1 {status} {reason}\r\n\
+         Content-Type: {content_type}\r\n\
+         Content-Length: {}\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Cache-Control: no-cache, no-store, must-revalidate\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes()).await?;
+    if !head_only {
+        stream.write_all(body).await?;
+    }
+    stream.flush().await
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn mime_for_ext(ext: &str) -> &'static str {
+    match ext {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "wasm" => "application/wasm",
+        "pdf" => "application/pdf",
+        "xml" => "application/xml; charset=utf-8",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("rpl_srv_test_{label}_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn static_server_serves_html_with_devtools_bridge_and_blocks_traversal() {
+        let root = make_temp_dir("static");
+        fs::write(root.join("index.html"), "<html><body><h1>Halo</h1></body></html>").unwrap();
+
+        let state = LocalServerState::new();
+        tauri::async_runtime::block_on(async {
+            let status = state
+                .start_static(&StartStaticServerRequest {
+                    root_path: root.to_string_lossy().to_string(),
+                    port: 0,
+                })
+                .await
+                .unwrap();
+            assert!(status.is_running);
+            let port = status.port.unwrap();
+
+            // Fetch /index.html via raw TCP to test exact HTTP response
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).await.unwrap();
+            assert!(resp.starts_with("HTTP/1.1 200 OK"));
+            assert!(resp.contains("Access-Control-Allow-Origin: *"));
+            assert!(resp.contains("<h1>Halo</h1>"));
+            assert!(resp.contains("data-rpl-devtools=\"1\""));
+
+            // Traversal attempt must return 403
+            let mut stream2 = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            stream2
+                .write_all(b"GET /../secret.txt HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let mut resp2 = String::new();
+            stream2.read_to_string(&mut resp2).await.unwrap();
+            assert!(resp2.starts_with("HTTP/1.1 403 Forbidden"));
+
+            let stopped = state.stop().unwrap();
+            assert!(!stopped.is_running);
+        });
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn wordpress_compat_plugin_and_project_type_detection() {
+        let root = make_temp_dir("wp");
+        fs::write(root.join("wp-config.php"), "<?php").unwrap();
+
+        assert_eq!(detect_project_type(&root.to_string_lossy()).project_type, "php-web");
+        assert!(ensure_wordpress_compat_plugin(&root));
+        assert!(root.join("wp-content/mu-plugins/rpl_studio_compat.php").is_file());
+
+        let html_root = make_temp_dir("html");
+        fs::write(html_root.join("index.html"), "<h1>Hi</h1>").unwrap();
+        assert_eq!(
+            detect_project_type(&html_root.to_string_lossy()).project_type,
+            "static-html"
+        );
+
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(html_root);
+    }
+}

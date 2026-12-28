@@ -3,6 +3,7 @@ pub mod features;
 
 use crate::core::state::AppState;
 use crate::features::fs_explorer::watcher::FsWatcherState;
+use crate::features::local_server::service::LocalServerState;
 use crate::features::terminal::service::TerminalState;
 
 /// Composition root for RPL Studio (shared by Desktop and Android/iOS).
@@ -17,6 +18,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
         .manage(FsWatcherState::new())
+        .manage(LocalServerState::new())
         .manage(TerminalState::new())
         .invoke_handler(tauri::generate_handler![
             features::app_info::commands::app_get_info,
@@ -33,6 +35,11 @@ pub fn run() {
             features::fs_explorer::commands::fs_unwatch_dir,
             features::fs_search::commands::search_workspace,
             features::fs_search::commands::search_replace_all,
+            features::local_server::commands::server_start_static,
+            features::local_server::commands::server_start_php,
+            features::local_server::commands::server_stop,
+            features::local_server::commands::server_status,
+            features::local_server::commands::server_detect_project_type,
             features::project_archive::commands::project_export_zip,
             features::project_templates::commands::project_get_default_dir,
             features::project_templates::commands::project_detect_installed_runtimes,
