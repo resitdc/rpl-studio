@@ -3,6 +3,7 @@ import { editorFeature } from '@/features/editor';
 import { explorerFeature } from '@/features/explorer';
 import { identityFeature } from '@/features/identity';
 import { projectTemplatesFeature } from '@/features/project_templates';
+import { runtimeFeature } from '@/features/runtime';
 import { searchFeature } from '@/features/search';
 import { settingsFeature } from '@/features/settings';
 import { terminalFeature } from '@/features/terminal';
@@ -29,6 +30,7 @@ export function bootstrapFeatures(): void {
     searchFeature,
     editorFeature,
     terminalFeature,
+    runtimeFeature,
     welcomeFeature,
     projectTemplatesFeature,
     identityFeature,
