@@ -1,0 +1,27 @@
+@use '@/styles/mixins' as *;
+
+.viewport {
+  overflow-y: auto;
+  overflow-x: hidden;
+  contain: strict;
+  @include custom-scrollbar();
+}
+
+.spacer {
+  position: relative;
+  width: 100%;
+  height: var(--virtual-total-height, 0px);
+}
+
+.window {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  transform: translateY(var(--virtual-offset-y, 0px));
+  will-change: transform;
+}
+
+.rowSlot {
+  width: 100%;
+}

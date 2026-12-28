@@ -1,20 +1,25 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { FilePlus, FolderInput, FolderPlus, RefreshCw, Upload } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Button, VirtualList } from '@/components/ui';
 import { isTauriRuntime } from '@/core/ipc';
 import { cn } from '@/utils/cn';
 import { useExplorerStore } from '../store/explorer-store';
+import {
+  flattenExplorerTree,
+  type FlattenedTreeNode,
+} from '../utils/flatten-tree';
 import { ExplorerDialog } from './ExplorerDialog';
-import { FileTreeItem } from './FileTreeItem';
+import { EmptyFolderRow, FileTreeItem } from './FileTreeItem';
 import styles from './ExplorerSidebar.module.scss';
+
+const EXPLORER_ROW_HEIGHT = 26;
 
 export function ExplorerSidebar() {
   const rootPath = useExplorerStore((s) => s.rootPath);
   const rootName = useExplorerStore((s) => s.rootName);
-  const rootEntries = useExplorerStore((s) =>
-    s.rootPath ? s.entriesByDir[s.rootPath] : undefined,
-  );
+  const entriesByDir = useExplorerStore((s) => s.entriesByDir);
+  const expandedPaths = useExplorerStore((s) => s.expandedPaths);
   const isLoading = useExplorerStore((s) => s.isLoading);
   const isDragOver = useExplorerStore((s) => s.isDragOver);
   const errorMessage = useExplorerStore((s) => s.errorMessage);
@@ -29,6 +34,29 @@ export function ExplorerSidebar() {
   const setDragOver = useExplorerStore((s) => s.setDragOver);
   const openDialog = useExplorerStore((s) => s.openDialog);
   const clearError = useExplorerStore((s) => s.clearError);
+
+  const flatNodes = useMemo(
+    () =>
+      rootPath
+        ? flattenExplorerTree(rootPath, entriesByDir, expandedPaths)
+        : [],
+    [rootPath, entriesByDir, expandedPaths],
+  );
+
+  const renderTreeRow = useCallback((node: FlattenedTreeNode) => {
+    if (node.kind === 'empty') {
+      return <EmptyFolderRow depth={node.depth} />;
+    }
+    return (
+      <FileTreeItem
+        entry={node.entry}
+        depth={node.depth}
+        isExpanded={node.isExpanded}
+      />
+    );
+  }, []);
+
+  const getNodeKey = useCallback((node: FlattenedTreeNode) => node.key, []);
 
   // Native Tauri v2 Drag-and-Drop file import (matching Flutter desktop_drop)
   useEffect(() => {
@@ -173,15 +201,26 @@ export function ExplorerSidebar() {
         </div>
       ) : null}
 
-      <div className={styles.tree} role="tree" aria-label="File Explorer">
-        {isLoading && (!rootEntries || rootEntries.length === 0) ? (
+      {isLoading && flatNodes.length === 0 ? (
+        <div className={styles.tree}>
           <div className={styles.statusText}>Memuat folder...</div>
-        ) : rootEntries && rootEntries.length > 0 ? (
-          rootEntries.map((entry) => <FileTreeItem key={entry.path} entry={entry} />)
-        ) : (
+        </div>
+      ) : flatNodes.length > 0 ? (
+        <VirtualList
+          items={flatNodes}
+          rowHeight={EXPLORER_ROW_HEIGHT}
+          overscan={10}
+          getKey={getNodeKey}
+          renderRow={renderTreeRow}
+          className={styles.tree}
+          role="tree"
+          ariaLabel="File Explorer"
+        />
+      ) : (
+        <div className={styles.tree} role="tree" aria-label="File Explorer">
           <div className={styles.statusText}>Folder kosong</div>
-        )}
-      </div>
+        </div>
+      )}
 
       {isDragOver ? (
         <div className={styles.dropHint}>Lepas file untuk mengimpor ke proyek</div>

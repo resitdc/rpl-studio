@@ -7,6 +7,10 @@ export function EditorLanguageStatus() {
     if (!s.activePath) return null;
     return s.tabs.find((t) => t.path === s.activePath)?.languageLabel ?? null;
   });
+  const isLargeFile = useEditorStore((s) => {
+    if (!s.activePath) return false;
+    return s.tabs.find((t) => t.path === s.activePath)?.isLargeFile ?? false;
+  });
 
   return (
     <span className={styles.leftGroup}>
@@ -15,25 +19,34 @@ export function EditorLanguageStatus() {
         <span>{languageLabel ?? 'RPL'}</span>
       </span>
       <span className={styles.encoding}>UTF-8</span>
+      {isLargeFile ? (
+        <span className={styles.largeBadge} title="Mode File Besar aktif (performa dioptimalkan)">
+          Large File
+        </span>
+      ) : null}
     </span>
   );
 }
 
 export function EditorCursorStatus() {
-  const activeTab = useEditorStore((s) =>
-    s.activePath ? s.tabs.find((t) => t.path === s.activePath) ?? null : null,
-  );
+  const hasActiveTab = useEditorStore((s) => Boolean(s.activePath));
+  const isModified = useEditorStore((s) => {
+    if (!s.activePath) return false;
+    return s.tabs.find((t) => t.path === s.activePath)?.isModified ?? false;
+  });
+  const cursorLine = useEditorStore((s) => s.activeCursorLine);
+  const cursorColumn = useEditorStore((s) => s.activeCursorColumn);
 
-  if (!activeTab) {
+  if (!hasActiveTab) {
     return <span>Ln 1, Col 1</span>;
   }
 
   return (
     <span className={styles.rightGroup}>
       <span>
-        Ln {activeTab.cursorLine}, Col {activeTab.cursorColumn}
+        Ln {cursorLine}, Col {cursorColumn}
       </span>
-      {activeTab.isModified ? <span className={styles.dirtyDot} /> : null}
+      {isModified ? <span className={styles.dirtyDot} /> : null}
     </span>
   );
 }

@@ -8,6 +8,7 @@ import styles from './EditorTabBar.module.scss';
 export function EditorTabBar() {
   const tabs = useEditorStore((s) => s.tabs);
   const activePath = useEditorStore((s) => s.activePath);
+  const isLowEndMode = useEditorStore((s) => s.isLowEndMode);
   const setActiveTab = useEditorStore((s) => s.setActiveTab);
   const requestCloseTab = useEditorStore((s) => s.requestCloseTab);
 
@@ -16,12 +17,12 @@ export function EditorTabBar() {
   useEffect(() => {
     if (activeTabRef.current && typeof activeTabRef.current.scrollIntoView === 'function') {
       activeTabRef.current.scrollIntoView({
-        behavior: 'smooth',
+        behavior: isLowEndMode ? 'auto' : 'smooth',
         inline: 'center',
         block: 'nearest',
       });
     }
-  }, [activePath]);
+  }, [activePath, isLowEndMode]);
 
   if (tabs.length === 0) return null;
 
@@ -41,11 +42,11 @@ export function EditorTabBar() {
             tabIndex={0}
             className={cn(styles.tab, isActive && styles.tabActive)}
             title={tab.path}
-            onClick={() => setActiveTab(tab.path)}
+            onClick={() => void setActiveTab(tab.path)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                setActiveTab(tab.path);
+                void setActiveTab(tab.path);
               }
             }}
           >

@@ -32,6 +32,12 @@
   }
 }
 
+@for $d from 0 through 12 {
+  .depth#{$d} {
+    padding-left: #{8 + $d * 14}px;
+  }
+}
+
 .selected {
   background-color: var(--color-bg-selected);
   color: var(--color-text-primary);
@@ -121,7 +127,10 @@
 }
 
 .emptyFolder {
-  padding: 3px $space-2;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding-right: $space-2;
   font-size: 11px;
   font-style: italic;
   color: var(--color-text-muted);

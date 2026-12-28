@@ -1,5 +1,10 @@
 import '@testing-library/jest-dom/vitest';
-import { createElement, type ChangeEvent } from 'react';
+import {
+  createElement,
+  useEffect,
+  useState,
+  type ChangeEvent,
+} from 'react';
 import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 
@@ -13,24 +18,171 @@ if (typeof window !== 'undefined' && window.localStorage) {
 
 vi.mock('@/lib/monaco/setup-monaco', () => ({
   ensureMonacoSetup: vi.fn(),
+  configureMonacoPerformanceMode: vi.fn(),
 }));
 
+interface MockModel {
+  uri: { path: string; toString: () => string };
+  value: string;
+  versionId: number;
+  disposed: boolean;
+  getValue: () => string;
+  setValue: (v: string) => void;
+  getAlternativeVersionId: () => number;
+  getValueInRange: () => string;
+  getLineMaxColumn: () => number;
+  isDisposed: () => boolean;
+  dispose: () => void;
+}
+
+type MockContentChangeEvent = {
+  changes: Array<{
+    text: string;
+    range: { startLineNumber: number; startColumn: number };
+  }>;
+};
+
+const mockModels = new Map<string, MockModel>();
+let currentMockPath = '/untitled';
+let mockContentListeners: Array<(ev: MockContentChangeEvent) => void> = [];
+let mockModelListeners: Array<() => void> = [];
+
+function getOrCreateMockModel(path: string, initialValue: string): MockModel {
+  const existing = mockModels.get(path);
+  if (existing && !existing.disposed) return existing;
+
+  const model: MockModel = {
+    uri: { path, toString: () => path },
+    value: initialValue,
+    versionId: 1,
+    disposed: false,
+    getValue: () => model.value,
+    setValue: (v: string) => {
+      model.value = v;
+      model.versionId += 1;
+    },
+    getAlternativeVersionId: () => model.versionId,
+    getValueInRange: () => '',
+    getLineMaxColumn: () => 1,
+    isDisposed: () => model.disposed,
+    dispose: () => {
+      model.disposed = true;
+      mockModels.delete(path);
+    },
+  };
+  mockModels.set(path, model);
+  return model;
+}
+
+const fakeMonaco = {
+  Uri: {
+    parse: (p: string) => ({ path: p, toString: () => p }),
+  },
+  Range: class {
+    startLineNumber: number;
+    startColumn: number;
+    endLineNumber: number;
+    endColumn: number;
+    constructor(
+      startLineNumber: number,
+      startColumn: number,
+      endLineNumber: number,
+      endColumn: number,
+    ) {
+      this.startLineNumber = startLineNumber;
+      this.startColumn = startColumn;
+      this.endLineNumber = endLineNumber;
+      this.endColumn = endColumn;
+    }
+  },
+  editor: {
+    getModel: (uri: { path: string }) => mockModels.get(uri.path) ?? null,
+    getModels: () => Array.from(mockModels.values()),
+  },
+};
+
+function MockMonacoEditor({
+  path = '/untitled',
+  value,
+  defaultValue,
+  onMount,
+}: {
+  path?: string;
+  value?: string;
+  defaultValue?: string;
+  onMount?: (editor: unknown, monaco: unknown) => void;
+}) {
+  const [, setTick] = useState(0);
+  const initial = value ?? defaultValue ?? '';
+  const model = getOrCreateMockModel(path, initial);
+
+  useEffect(() => {
+    currentMockPath = path;
+    getOrCreateMockModel(path, initial);
+    for (const cb of mockModelListeners) cb();
+  }, [path, initial]);
+
+  useEffect(() => {
+    currentMockPath = path;
+    const fakeEditor = {
+      getModel: () => mockModels.get(currentMockPath) ?? null,
+      onDidChangeModel: (cb: () => void) => {
+        mockModelListeners.push(cb);
+        return { dispose: () => {} };
+      },
+      onDidChangeCursorPosition: () => ({ dispose: () => {} }),
+      onDidChangeModelContent: (cb: (ev: MockContentChangeEvent) => void) => {
+        mockContentListeners.push(cb);
+        return { dispose: () => {} };
+      },
+      revealLineInCenter: vi.fn(),
+      setPosition: vi.fn(),
+      focus: vi.fn(),
+      trigger: vi.fn(),
+      executeEdits: vi.fn(),
+      saveViewState: () => null,
+      restoreViewState: vi.fn(),
+    };
+    onMount?.(fakeEditor, fakeMonaco);
+    return () => {
+      mockContentListeners = [];
+      mockModelListeners = [];
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
+    const nextVal = e.target.value;
+    const targetModel = getOrCreateMockModel(currentMockPath, '');
+    targetModel.setValue(nextVal);
+    setTick((t) => t + 1);
+    for (const cb of mockContentListeners) {
+      cb({
+        changes: [
+          {
+            text: nextVal.slice(-1),
+            range: { startLineNumber: 1, startColumn: nextVal.length },
+          },
+        ],
+      });
+    }
+  };
+
+  return createElement('textarea', {
+    'data-testid': 'monaco-editor-mock',
+    value: model.getValue(),
+    onChange: handleChange,
+  });
+}
+
 vi.mock('@monaco-editor/react', () => ({
-  default: ({
-    value,
-    onChange,
-  }: {
-    value?: string;
-    onChange?: (val: string | undefined) => void;
-  }) =>
-    createElement('textarea', {
-      'data-testid': 'monaco-editor-mock',
-      value: value ?? '',
-      onChange: (e: ChangeEvent<HTMLTextAreaElement>) => onChange?.(e.target.value),
-    }),
+  default: MockMonacoEditor,
 }));
 
 afterEach(() => {
+  mockModels.clear();
+  mockContentListeners = [];
+  mockModelListeners = [];
   cleanup();
 });
 

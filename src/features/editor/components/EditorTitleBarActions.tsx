@@ -5,12 +5,14 @@ import { useEditorStore } from '../store/editor-store';
 import styles from './EditorTitleBarActions.module.scss';
 
 export function EditorTitleBarActions() {
-  const activeTab = useEditorStore((s) =>
-    s.activePath ? s.tabs.find((t) => t.path === s.activePath) ?? null : null,
-  );
+  const hasActiveTab = useEditorStore((s) => Boolean(s.activePath));
+  const isModified = useEditorStore((s) => {
+    if (!s.activePath) return false;
+    return s.tabs.find((t) => t.path === s.activePath)?.isModified ?? false;
+  });
   const saveActiveTab = useEditorStore((s) => s.saveActiveTab);
 
-  if (!activeTab) return null;
+  if (!hasActiveTab) return null;
 
   return (
     <div className={styles.actions}>
@@ -34,10 +36,10 @@ export function EditorTitleBarActions() {
       </button>
       <button
         type="button"
-        className={cn(styles.actionBtn, activeTab.isModified && styles.saveActive)}
+        className={cn(styles.actionBtn, isModified && styles.saveActive)}
         title="Simpan (Ctrl/Cmd+S)"
         aria-label="Simpan"
-        disabled={!activeTab.isModified}
+        disabled={!isModified}
         onClick={() => void saveActiveTab()}
       >
         <Save size={14} />

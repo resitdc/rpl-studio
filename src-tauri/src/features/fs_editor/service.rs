@@ -6,7 +6,10 @@ use crate::features::fs_editor::models::{
     FindEntryFileRequest, ReadFileRequest, ReadFileResponse, WriteFileRequest, WriteFileResponse,
 };
 
-const MAX_TEXT_FILE_BYTES: u64 = 20 * 1024 * 1024; // 20 MB safety guard for low-RAM PCs
+const MAX_TEXT_FILE_BYTES: u64 = 50 * 1024 * 1024; // 50 MB safety guard
+const LARGE_FILE_BYTES: usize = 512 * 1024; // 512 KB
+const LARGE_FILE_LINES: usize = 10_000;
+const LARGE_LINE_LENGTH: usize = 4_000; // catches minified files like bootstrap.min.js/css
 
 const ENTRY_FILE_PRIORITY: &[&str] = &[
     "main.rpl",
@@ -35,6 +38,32 @@ fn looks_binary(bytes: &[u8]) -> bool {
     bytes[..sample_len].contains(&0)
 }
 
+fn scan_text_metrics(bytes: &[u8]) -> (usize, usize) {
+    if bytes.is_empty() {
+        return (1, 0);
+    }
+    let mut line_count: usize = 1;
+    let mut current_line_len: usize = 0;
+    let mut max_line_len: usize = 0;
+
+    for &b in bytes {
+        if b == b'\n' {
+            if current_line_len > max_line_len {
+                max_line_len = current_line_len;
+            }
+            line_count += 1;
+            current_line_len = 0;
+        } else if b != b'\r' {
+            current_line_len += 1;
+        }
+    }
+    if current_line_len > max_line_len {
+        max_line_len = current_line_len;
+    }
+
+    (line_count, max_line_len)
+}
+
 pub fn read_file(req: ReadFileRequest) -> AppResult<ReadFileResponse> {
     let path = PathBuf::from(&req.path);
     if !path.exists() {
@@ -53,7 +82,7 @@ pub fn read_file(req: ReadFileRequest) -> AppResult<ReadFileResponse> {
     let metadata = fs::metadata(&path)?;
     if metadata.len() > MAX_TEXT_FILE_BYTES {
         return Err(AppError::InvalidInput(
-            "Ukuran file melebihi batas maksimum editor (20 MB).".into(),
+            "Ukuran file melebihi batas maksimum editor (50 MB).".into(),
         ));
     }
 
@@ -64,9 +93,13 @@ pub fn read_file(req: ReadFileRequest) -> AppResult<ReadFileResponse> {
         ));
     }
 
+    let (line_count, max_line_length) = scan_text_metrics(&bytes);
     let content = String::from_utf8(bytes)
         .map_err(|_| AppError::InvalidInput("File bukan teks UTF-8 yang valid.".into()))?;
     let size_bytes = content.len();
+    let is_large_file = size_bytes >= LARGE_FILE_BYTES
+        || line_count > LARGE_FILE_LINES
+        || max_line_length > LARGE_LINE_LENGTH;
     let file_name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -77,6 +110,9 @@ pub fn read_file(req: ReadFileRequest) -> AppResult<ReadFileResponse> {
         file_name,
         content,
         size_bytes,
+        line_count,
+        max_line_length,
+        is_large_file,
     })
 }
 
@@ -204,6 +240,35 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(chosen.ends_with("main.rpl"));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn read_file_flags_minified_and_multi_thousand_line_files_as_large() {
+        let root = make_temp_dir("large_metrics");
+
+        // Minified JS (like bootstrap.min.js): single 6,000-byte line
+        let minified = root.join("bootstrap.min.js");
+        fs::write(&minified, "a".repeat(6_000)).unwrap();
+        let min_res = read_file(ReadFileRequest {
+            path: minified.to_string_lossy().into_owned(),
+        })
+        .unwrap();
+        assert_eq!(min_res.line_count, 1);
+        assert_eq!(min_res.max_line_length, 6_000);
+        assert!(min_res.is_large_file);
+
+        // Multi-thousand line file (11,000 lines)
+        let many_lines = root.join("big.log");
+        let body = "line\n".repeat(11_000);
+        fs::write(&many_lines, body).unwrap();
+        let lines_res = read_file(ReadFileRequest {
+            path: many_lines.to_string_lossy().into_owned(),
+        })
+        .unwrap();
+        assert!(lines_res.line_count > 10_000);
+        assert!(lines_res.is_large_file);
 
         fs::remove_dir_all(&root).unwrap();
     }

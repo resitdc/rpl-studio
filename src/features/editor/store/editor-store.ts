@@ -7,19 +7,117 @@ import {
   readFileContent,
   writeFileContent,
 } from '../services/editor-ipc';
-import type { EditorState, EditorTab } from '../types/editor.types';
+import {
+  applyMonacoPerformanceMode,
+  disposeAllDocuments,
+  disposeDocument,
+  getLiveDocumentContent,
+  getTabCursor,
+  hibernateDocument,
+  markDocumentSaved,
+  renameDocument,
+  saveActiveViewState,
+  saveTabCursor,
+  setDocumentBuffer,
+} from '../services/monaco-bridge';
+import type { EditorState, EditorTab, ReadFileResponse } from '../types/editor.types';
 
 const MIN_FONT_SIZE = 8;
 const MAX_FONT_SIZE = 48;
 
+const MAX_RESIDENT_CLEAN_TABS_NORMAL = 6;
+const MAX_RESIDENT_CLEAN_TABS_LOW_END = 2;
+const LARGE_FILE_BYTES_FALLBACK = 512 * 1024;
+const LARGE_FILE_LINES_FALLBACK = 10_000;
+const LARGE_LINE_LENGTH_FALLBACK = 4_000;
+
+let accessSeq = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function nextAccessSeq(): number {
+  accessSeq += 1;
+  return accessSeq;
+}
 
 function formatError(err: unknown): string {
   if (err instanceof TauriIpcError) {
     return err.message;
   }
   return err instanceof Error ? err.message : String(err);
+}
+
+function detectLargeFileMetadata(response: ReadFileResponse): {
+  lineCount: number;
+  isLargeFile: boolean;
+} {
+  if (
+    typeof response.lineCount === 'number' &&
+    typeof response.isLargeFile === 'boolean'
+  ) {
+    return {
+      lineCount: response.lineCount,
+      isLargeFile: response.isLargeFile,
+    };
+  }
+
+  let lineCount = 1;
+  let currentLineLen = 0;
+  let maxLineLen = 0;
+  const text = response.content;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charCodeAt(i);
+    if (ch === 10) {
+      if (currentLineLen > maxLineLen) maxLineLen = currentLineLen;
+      lineCount += 1;
+      currentLineLen = 0;
+    } else if (ch !== 13) {
+      currentLineLen += 1;
+    }
+  }
+  if (currentLineLen > maxLineLen) maxLineLen = currentLineLen;
+
+  const isLargeFile =
+    response.sizeBytes >= LARGE_FILE_BYTES_FALLBACK ||
+    lineCount > LARGE_FILE_LINES_FALLBACK ||
+    maxLineLen > LARGE_LINE_LENGTH_FALLBACK;
+
+  return { lineCount, isLargeFile };
+}
+
+/**
+ * Enforces an LRU memory budget on loaded clean tabs WITHOUT closing user tabs.
+ * Dirty (modified) tabs and the active tab are never hibernated.
+ */
+function hibernateExcessCleanTabs(
+  tabs: EditorTab[],
+  activePath: string | null,
+  isLowEndMode: boolean,
+): EditorTab[] {
+  const maxResidentClean = isLowEndMode
+    ? MAX_RESIDENT_CLEAN_TABS_LOW_END
+    : MAX_RESIDENT_CLEAN_TABS_NORMAL;
+
+  const loadedClean = tabs.filter((t) => t.isLoaded && !t.isModified);
+  if (loadedClean.length <= maxResidentClean) return tabs;
+
+  const candidates = loadedClean
+    .filter((t) => t.path !== activePath)
+    .sort((a, b) => a.lastAccessedSeq - b.lastAccessedSeq);
+
+  const excessCount = loadedClean.length - maxResidentClean;
+  const toHibernate = new Set(
+    candidates.slice(0, excessCount).map((t) => t.path),
+  );
+  if (toHibernate.size === 0) return tabs;
+
+  for (const path of toHibernate) {
+    hibernateDocument(path);
+  }
+
+  return tabs.map((t) =>
+    toHibernate.has(t.path) ? { ...t, isLoaded: false } : t,
+  );
 }
 
 function closeTabImmediately(
@@ -29,6 +127,8 @@ function closeTabImmediately(
 ): { tabs: EditorTab[]; activePath: string | null } {
   const index = tabs.findIndex((t) => t.path === targetPath);
   if (index === -1) return { tabs, activePath };
+
+  disposeDocument(targetPath);
 
   const nextTabs = tabs.filter((t) => t.path !== targetPath);
   if (activePath !== targetPath) {
@@ -44,6 +144,9 @@ function closeTabImmediately(
 export const useEditorStore = create<EditorState>((set, get) => ({
   tabs: [],
   activePath: null,
+  activeCursorLine: 1,
+  activeCursorColumn: 1,
+  isLoadingActiveTab: false,
   fontSize: 13,
   theme: 'VS2015',
   wordWrap: false,
@@ -55,64 +158,88 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   errorMessage: null,
 
   openFile: async (path, lineNumber) => {
+    const prevActive = get().activePath;
+    if (prevActive && prevActive !== path) {
+      saveActiveViewState(prevActive);
+    }
+
     const existing = get().tabs.find((t) => t.path === path);
     if (existing) {
-      set((state) => ({
-        activePath: path,
-        errorMessage: null,
-        tabs:
-          lineNumber !== undefined
-            ? state.tabs.map((t) =>
-                t.path === path ? { ...t, pendingLineJump: lineNumber } : t,
-              )
-            : state.tabs,
-      }));
+      await get().setActiveTab(path);
+      if (lineNumber !== undefined) {
+        set((state) => ({
+          activeCursorLine: lineNumber,
+          activeCursorColumn: 1,
+          tabs: state.tabs.map((t) =>
+            t.path === path ? { ...t, pendingLineJump: lineNumber } : t,
+          ),
+        }));
+      }
       return;
     }
 
     try {
       const response = await readFileContent(path);
       const lang = detectLanguageFromPath(response.path);
+      const { lineCount, isLargeFile } = detectLargeFileMetadata(response);
+
+      setDocumentBuffer(response.path, response.content);
+      const initialLine = lineNumber ?? 1;
+      saveTabCursor(response.path, initialLine, 1);
+
       const newTab: EditorTab = {
         path: response.path,
         fileName: response.fileName,
-        content: response.content,
-        savedContent: response.content,
         isModified: false,
+        isLoaded: true,
+        sizeBytes: response.sizeBytes,
+        lineCount,
+        isLargeFile,
         language: lang.monacoLanguage,
         languageLabel: lang.displayLabel,
-        cursorLine: lineNumber ?? 1,
-        cursorColumn: 1,
+        lastAccessedSeq: nextAccessSeq(),
         pendingLineJump: lineNumber ?? null,
+        revision: 1,
       };
 
       set((state) => {
         if (state.tabs.some((t) => t.path === newTab.path)) {
-          return { activePath: newTab.path, errorMessage: null };
+          return {
+            activePath: newTab.path,
+            activeCursorLine: initialLine,
+            activeCursorColumn: 1,
+            isLoadingActiveTab: false,
+            errorMessage: null,
+          };
         }
-        let nextTabs = [...state.tabs];
-        // Low-End Mode: cap open editor tabs at 2 by closing oldest unmodified tab (Flutter parity)
-        if (state.isLowEndMode && nextTabs.length >= 2) {
-          const oldestCleanIdx = nextTabs.findIndex((t) => !t.isModified);
-          if (oldestCleanIdx !== -1) {
-            nextTabs = nextTabs.filter((_, idx) => idx !== oldestCleanIdx);
-          }
-        }
+        const combined = [...state.tabs, newTab];
+        const nextTabs = hibernateExcessCleanTabs(
+          combined,
+          newTab.path,
+          state.isLowEndMode,
+        );
         return {
-          tabs: [...nextTabs, newTab],
+          tabs: nextTabs,
           activePath: newTab.path,
+          activeCursorLine: initialLine,
+          activeCursorColumn: 1,
+          isLoadingActiveTab: false,
           errorMessage: null,
         };
       });
     } catch (err) {
-      set({ errorMessage: formatError(err) });
+      set({ errorMessage: formatError(err), isLoadingActiveTab: false });
     }
   },
 
   openEntryFileForWorkspace: async (rootPath) => {
+    disposeAllDocuments();
     set({
       tabs: [],
       activePath: null,
+      activeCursorLine: 1,
+      activeCursorColumn: 1,
+      isLoadingActiveTab: false,
       pendingClosePath: null,
       errorMessage: null,
     });
@@ -126,40 +253,110 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  setActiveTab: (path) => set({ activePath: path, errorMessage: null }),
+  setActiveTab: async (path) => {
+    const state = get();
+    if (state.activePath && state.activePath !== path) {
+      saveActiveViewState(state.activePath);
+    }
 
-  updateContent: (path, content) => {
-    set((state) => ({
-      tabs: state.tabs.map((tab) =>
-        tab.path === path
-          ? {
-              ...tab,
-              content,
-              isModified: content !== tab.savedContent,
-            }
-          : tab,
+    const target = state.tabs.find((t) => t.path === path);
+    if (!target) return;
+
+    const seq = nextAccessSeq();
+    const cursor = getTabCursor(path);
+
+    if (target.isLoaded) {
+      set((s) => ({
+        activePath: path,
+        activeCursorLine: cursor.line,
+        activeCursorColumn: cursor.column,
+        isLoadingActiveTab: false,
+        errorMessage: null,
+        tabs: hibernateExcessCleanTabs(
+          s.tabs.map((t) =>
+            t.path === path ? { ...t, lastAccessedSeq: seq } : t,
+          ),
+          path,
+          s.isLowEndMode,
+        ),
+      }));
+      return;
+    }
+
+    // Rehydrate hibernated tab seamlessly from disk
+    set((s) => ({
+      activePath: path,
+      activeCursorLine: cursor.line,
+      activeCursorColumn: cursor.column,
+      isLoadingActiveTab: true,
+      errorMessage: null,
+      tabs: s.tabs.map((t) =>
+        t.path === path ? { ...t, lastAccessedSeq: seq } : t,
       ),
     }));
 
-    if (get().isAutoSave) {
-      if (autoSaveTimer) clearTimeout(autoSaveTimer);
-      autoSaveTimer = setTimeout(() => {
-        const latest = get().tabs.find((t) => t.path === path);
-        if (latest?.isModified) {
-          void get().saveTab(path);
-        }
-      }, 500);
+    try {
+      const response = await readFileContent(path);
+      const { lineCount, isLargeFile } = detectLargeFileMetadata(response);
+      setDocumentBuffer(path, response.content);
+
+      set((s) => {
+        const updated = s.tabs.map((t) =>
+          t.path === path
+            ? {
+                ...t,
+                isLoaded: true,
+                sizeBytes: response.sizeBytes,
+                lineCount,
+                isLargeFile,
+                lastAccessedSeq: nextAccessSeq(),
+                revision: t.revision + 1,
+              }
+            : t,
+        );
+        return {
+          tabs: hibernateExcessCleanTabs(updated, s.activePath, s.isLowEndMode),
+          isLoadingActiveTab: s.activePath === path ? false : s.isLoadingActiveTab,
+        };
+      });
+    } catch (err) {
+      set({
+        isLoadingActiveTab: false,
+        errorMessage: formatError(err),
+      });
     }
   },
 
-  updateCursor: (path, line, column) =>
+  markTabModified: (path, isModified) => {
+    const current = get().tabs.find((t) => t.path === path);
+    if (!current || current.isModified === isModified) return;
     set((state) => ({
       tabs: state.tabs.map((tab) =>
-        tab.path === path
-          ? { ...tab, cursorLine: line, cursorColumn: column }
-          : tab,
+        tab.path === path ? { ...tab, isModified } : tab,
       ),
-    })),
+    }));
+  },
+
+  scheduleAutoSave: (path) => {
+    if (!get().isAutoSave) return;
+    if (autoSaveTimer) clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => {
+      const latest = get().tabs.find((t) => t.path === path);
+      if (latest?.isModified) {
+        void get().saveTab(path);
+      }
+    }, 500);
+  },
+
+  updateActiveCursor: (path, line, column) => {
+    saveTabCursor(path, line, column);
+    const state = get();
+    if (state.activePath !== path) return;
+    if (state.activeCursorLine === line && state.activeCursorColumn === column) {
+      return;
+    }
+    set({ activeCursorLine: line, activeCursorColumn: column });
+  },
 
   clearPendingLineJump: (path) =>
     set((state) => ({
@@ -170,14 +367,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   saveTab: async (path) => {
     const tab = get().tabs.find((t) => t.path === path);
-    if (!tab) return false;
+    if (!tab || !tab.isLoaded) return false;
 
+    const liveContent = getLiveDocumentContent(path);
     try {
-      await writeFileContent(tab.path, tab.content);
+      const res = await writeFileContent(tab.path, liveContent);
+      markDocumentSaved(tab.path);
       set((state) => ({
         tabs: state.tabs.map((t) =>
           t.path === path
-            ? { ...t, savedContent: tab.content, isModified: false }
+            ? { ...t, isModified: false, sizeBytes: res.sizeBytes }
             : t,
         ),
         toastMessage: 'File berhasil disimpan',
@@ -208,7 +407,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ pendingClosePath: path });
       return;
     }
-    set((state) => closeTabImmediately(state.tabs, state.activePath, path));
+    const next = closeTabImmediately(get().tabs, get().activePath, path);
+    set(next);
+    if (next.activePath) {
+      void get().setActiveTab(next.activePath);
+    }
   },
 
   requestCloseActiveTab: () => {
@@ -221,10 +424,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   confirmCloseWithoutSave: () => {
     const target = get().pendingClosePath;
     if (!target) return;
-    set((state) => ({
-      ...closeTabImmediately(state.tabs, state.activePath, target),
-      pendingClosePath: null,
-    }));
+    const next = closeTabImmediately(get().tabs, get().activePath, target);
+    set({ ...next, pendingClosePath: null });
+    if (next.activePath) {
+      void get().setActiveTab(next.activePath);
+    }
   },
 
   confirmSaveAndClose: async () => {
@@ -232,16 +436,21 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!target) return;
     const saved = await get().saveTab(target);
     if (saved) {
-      set((state) => ({
-        ...closeTabImmediately(state.tabs, state.activePath, target),
-        pendingClosePath: null,
-      }));
+      const next = closeTabImmediately(get().tabs, get().activePath, target);
+      set({ ...next, pendingClosePath: null });
+      if (next.activePath) {
+        void get().setActiveTab(next.activePath);
+      }
     }
   },
 
   cancelClose: () => set({ pendingClosePath: null }),
 
   handleFileRenamed: (oldPath, newPath, newName) => {
+    const exists = get().tabs.some((t) => t.path === oldPath);
+    if (!exists) return;
+
+    renameDocument(oldPath, newPath);
     const lang = detectLanguageFromPath(newPath);
     set((state) => ({
       tabs: state.tabs.map((tab) =>
@@ -262,48 +471,70 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   handleFileDeleted: (path) => {
     set((state) => {
       const affected = state.tabs.filter(
-        (t) => t.path === path || t.path.startsWith(`${path}/`) || t.path.startsWith(`${path}\\`),
+        (t) =>
+          t.path === path ||
+          t.path.startsWith(`${path}/`) ||
+          t.path.startsWith(`${path}\\`),
       );
       if (affected.length === 0) return state;
 
+      for (const tab of affected) {
+        disposeDocument(tab.path);
+      }
+
       const remaining = state.tabs.filter((t) => !affected.includes(t));
       const activeStillExists = remaining.some((t) => t.path === state.activePath);
+      const nextActivePath = activeStillExists
+        ? state.activePath
+        : (remaining[remaining.length - 1]?.path ?? null);
+
       return {
         tabs: remaining,
-        activePath: activeStillExists
-          ? state.activePath
-          : (remaining[remaining.length - 1]?.path ?? null),
+        activePath: nextActivePath,
       };
     });
   },
 
   reloadCleanTabs: async (paths) => {
     const pathSet = new Set(paths);
-    const targets = get().tabs.filter((t) => pathSet.has(t.path) && !t.isModified);
+    // Only reload loaded clean tabs; hibernated tabs naturally reload on next click!
+    const targets = get().tabs.filter(
+      (t) => pathSet.has(t.path) && !t.isModified && t.isLoaded,
+    );
     if (targets.length === 0) return;
 
     const reloaded = await Promise.all(
       targets.map(async (tab) => {
         try {
           const res = await readFileContent(tab.path);
-          return [tab.path, res.content] as const;
+          return [tab.path, res] as const;
         } catch {
           return null;
         }
       }),
     );
 
-    const contentByPath = new Map<string, string>();
+    const byPath = new Map<string, ReadFileResponse>();
     for (const item of reloaded) {
-      if (item) contentByPath.set(item[0], item[1]);
+      if (item) {
+        byPath.set(item[0], item[1]);
+        setDocumentBuffer(item[0], item[1].content);
+      }
     }
-    if (contentByPath.size === 0) return;
+    if (byPath.size === 0) return;
 
     set((state) => ({
       tabs: state.tabs.map((tab) => {
-        const nextContent = contentByPath.get(tab.path);
-        if (nextContent === undefined || tab.isModified) return tab;
-        return { ...tab, content: nextContent, savedContent: nextContent };
+        const res = byPath.get(tab.path);
+        if (!res || tab.isModified) return tab;
+        const { lineCount, isLargeFile } = detectLargeFileMetadata(res);
+        return {
+          ...tab,
+          sizeBytes: res.sizeBytes,
+          lineCount,
+          isLargeFile,
+          revision: tab.revision + 1,
+        };
       }),
     }));
   },
@@ -318,24 +549,40 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       fontSize: Math.max(MIN_FONT_SIZE, state.fontSize - 1),
     })),
 
-  applySettings: (settings) =>
-    set({
+  applySettings: (settings) => {
+    applyMonacoPerformanceMode(settings.isLowEndMode);
+    set((state) => ({
       fontSize: settings.fontSize,
       theme: settings.theme,
       wordWrap: settings.wordWrap,
       autoCloseHtmlTags: settings.autoCloseHtmlTags,
       isAutoSave: settings.isAutoSave,
       isLowEndMode: settings.isLowEndMode,
-    }),
+      tabs: hibernateExcessCleanTabs(
+        state.tabs,
+        state.activePath,
+        settings.isLowEndMode,
+      ),
+    }));
+  },
 
   clearError: () => set({ errorMessage: null }),
 
-  resetAll: () =>
+  resetAll: () => {
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+    disposeAllDocuments();
     set({
       tabs: [],
       activePath: null,
+      activeCursorLine: 1,
+      activeCursorColumn: 1,
+      isLoadingActiveTab: false,
       pendingClosePath: null,
       toastMessage: null,
       errorMessage: null,
-    }),
+    });
+  },
 }));

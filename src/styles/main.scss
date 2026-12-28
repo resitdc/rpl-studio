@@ -74,3 +74,14 @@ select {
   font-family: inherit;
   color: inherit;
 }
+
+// Low-End Mode: disable CSS transitions, keyframe animations, and smooth
+// scrolling globally so 4GB RAM PCs and low-spec Android WebViews stay 60fps.
+html[data-low-end='true'] *,
+html[data-low-end='true'] *::before,
+html[data-low-end='true'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
