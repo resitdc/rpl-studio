@@ -60,6 +60,8 @@ export interface StudioEventMap {
   'editor:requestSnapshot': undefined;
   'browser:openUrl': { url: string };
   'database:openSqliteFile': { path: string };
+  'rightPanel:toggle': { id?: string } | undefined;
+  'rightPanel:setOpen': { open: boolean; id?: string };
   'ui:modalVisibilityChanged': { open: boolean };
   'rakoda:executed': { output: string; durationMs: number };
   'notification:show': { level: 'info' | 'success' | 'warning' | 'error'; message: string };

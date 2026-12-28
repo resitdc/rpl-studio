@@ -50,10 +50,46 @@
 .titleActions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
+}
+
+.rightPanelToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  margin-left: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: $radius-xs;
+  background-color: rgba(255, 255, 255, 0.04);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+
+  &:hover {
+    background-color: rgba(37, 104, 231, 0.16);
+    border-color: rgba(37, 104, 231, 0.45);
+    color: var(--color-text-primary);
+  }
+}
+
+.rightPanelToggleBtnActive {
+  background-color: rgba(37, 104, 231, 0.24);
+  border-color: #2568e7;
+  color: #ffffff;
+}
+
+.rightPanelToggleLabel {
+  @include mobile {
+    display: none;
+  }
 }
 
 .body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -159,6 +195,47 @@
   min-width: 0;
   min-height: 0;
   background-color: var(--color-bg-base);
+}
+
+.rightResizeHandle {
+  width: 4px;
+  cursor: col-resize;
+  background-color: transparent;
+  border-left: 1px solid var(--color-border);
+  flex-shrink: 0;
+  transition: background-color 0.12s ease;
+
+  &:hover {
+    background-color: rgba(37, 104, 231, 0.45);
+  }
+
+  @include mobile {
+    display: none;
+  }
+}
+
+.rightPanel {
+  display: flex;
+  flex-direction: column;
+  width: var(--right-panel-width, 360px);
+  min-width: 280px;
+  max-width: 680px;
+  min-height: 0;
+  background-color: var(--color-bg-surface);
+  flex-shrink: 0;
+
+  @include mobile {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(92vw, 380px);
+    min-width: 0;
+    max-width: 100%;
+    z-index: $z-overlay;
+    border-left: 1px solid var(--color-border);
+    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.55);
+  }
 }
 
 .workspaceColumn {

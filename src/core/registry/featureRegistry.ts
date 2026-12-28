@@ -7,6 +7,7 @@ import type {
   FeatureModule,
   MainViewContribution,
   OverlayContribution,
+  RightPanelContribution,
   SidebarViewContribution,
   StatusBarContribution,
   TitleBarActionContribution,
@@ -17,6 +18,7 @@ interface FeatureRegistryState {
   features: FeatureModule[];
   welcomeScreen: ComponentType | null;
   sidebarViews: SidebarViewContribution[];
+  rightPanels: RightPanelContribution[];
   workspaces: WorkspaceContribution[];
   mainViews: MainViewContribution[];
   mainSplitViews: OverlayContribution[];
@@ -41,6 +43,7 @@ function buildRegistryCollections(features: FeatureModule[]) {
     features,
     welcomeScreen: welcomeFeature?.welcomeScreen ?? null,
     sidebarViews: features.flatMap((f) => f.sidebarViews ?? []).sort(byOrder),
+    rightPanels: features.flatMap((f) => f.rightPanels ?? []).sort(byOrder),
     workspaces: features.flatMap((f) => f.workspaces ?? []).sort(byOrder),
     mainViews: features.flatMap((f) => f.mainViews ?? []).sort(byOrder),
     mainSplitViews: features.flatMap((f) => f.mainSplitViews ?? []).sort(byOrder),
@@ -57,6 +60,7 @@ export const useFeatureRegistry = create<FeatureRegistryState>((set, get) => ({
   features: [],
   welcomeScreen: null,
   sidebarViews: [],
+  rightPanels: [],
   workspaces: [],
   mainViews: [],
   mainSplitViews: [],
