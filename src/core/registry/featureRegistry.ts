@@ -19,6 +19,7 @@ interface FeatureRegistryState {
   sidebarViews: SidebarViewContribution[];
   workspaces: WorkspaceContribution[];
   mainViews: MainViewContribution[];
+  mainSplitViews: OverlayContribution[];
   titleBarActions: TitleBarActionContribution[];
   bottomPanels: BottomPanelContribution[];
   bottomAccessories: OverlayContribution[];
@@ -42,6 +43,7 @@ function buildRegistryCollections(features: FeatureModule[]) {
     sidebarViews: features.flatMap((f) => f.sidebarViews ?? []).sort(byOrder),
     workspaces: features.flatMap((f) => f.workspaces ?? []).sort(byOrder),
     mainViews: features.flatMap((f) => f.mainViews ?? []).sort(byOrder),
+    mainSplitViews: features.flatMap((f) => f.mainSplitViews ?? []).sort(byOrder),
     titleBarActions: features.flatMap((f) => f.titleBarActions ?? []).sort(byOrder),
     bottomPanels: features.flatMap((f) => f.bottomPanels ?? []).sort(byOrder),
     bottomAccessories: features.flatMap((f) => f.bottomAccessories ?? []).sort(byOrder),
@@ -57,6 +59,7 @@ export const useFeatureRegistry = create<FeatureRegistryState>((set, get) => ({
   sidebarViews: [],
   workspaces: [],
   mainViews: [],
+  mainSplitViews: [],
   titleBarActions: [],
   bottomPanels: [],
   bottomAccessories: [],

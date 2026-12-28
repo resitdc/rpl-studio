@@ -75,6 +75,7 @@ export interface FeatureModule {
   sidebarViews?: SidebarViewContribution[];
   workspaces?: WorkspaceContribution[];
   mainViews?: MainViewContribution[];
+  mainSplitViews?: OverlayContribution[];
   titleBarActions?: TitleBarActionContribution[];
   bottomPanels?: BottomPanelContribution[];
   bottomAccessories?: OverlayContribution[];

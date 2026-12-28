@@ -111,6 +111,49 @@ export function getLiveDocumentContent(path: string): string {
   return contentBuffers.get(path) ?? '';
 }
 
+export function getActiveSelectionSnapshot(path: string): {
+  content: string;
+  selectionStart: number;
+  selectionEnd: number;
+  selectionStartLine: number;
+  selectionStartColumn: number;
+  selectionEndLine: number;
+  selectionEndColumn: number;
+} {
+  const content = getLiveDocumentContent(path);
+  const model = findMonacoModel(path);
+  const sel = activeEditor?.getSelection();
+  if (model && sel) {
+    const startOffset = model.getOffsetAt({
+      lineNumber: sel.startLineNumber,
+      column: sel.startColumn,
+    });
+    const endOffset = model.getOffsetAt({
+      lineNumber: sel.endLineNumber,
+      column: sel.endColumn,
+    });
+    return {
+      content,
+      selectionStart: startOffset,
+      selectionEnd: endOffset,
+      selectionStartLine: sel.startLineNumber,
+      selectionStartColumn: sel.startColumn,
+      selectionEndLine: sel.endLineNumber,
+      selectionEndColumn: sel.endColumn,
+    };
+  }
+  const cursor = getTabCursor(path);
+  return {
+    content,
+    selectionStart: 0,
+    selectionEnd: 0,
+    selectionStartLine: cursor.line,
+    selectionStartColumn: cursor.column,
+    selectionEndLine: cursor.line,
+    selectionEndColumn: cursor.column,
+  };
+}
+
 export function syncBufferFromMockChange(path: string, content: string): void {
   contentBuffers.set(path, content);
 }

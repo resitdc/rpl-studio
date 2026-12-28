@@ -31,6 +31,7 @@ export function WorkbenchLayout() {
   const sidebarViews = useFeatureRegistry((s) => s.sidebarViews);
   const workspaces = useFeatureRegistry((s) => s.workspaces);
   const mainViews = useFeatureRegistry((s) => s.mainViews);
+  const mainSplitViews = useFeatureRegistry((s) => s.mainSplitViews);
   const titleBarActions = useFeatureRegistry((s) => s.titleBarActions);
   const bottomPanels = useFeatureRegistry((s) => s.bottomPanels);
   const bottomAccessories = useFeatureRegistry((s) => s.bottomAccessories);
@@ -241,13 +242,18 @@ export function WorkbenchLayout() {
 
             <div className={styles.workspaceColumn}>
               <main className={styles.mainArea}>
-                {MainComponent ? (
-                  <MainComponent />
-                ) : (
-                  <div className={styles.emptyState}>
-                    <Code2 size={48} className={styles.emptyIcon} />
-                    <span>Tidak ada file yang dibuka</span>
-                  </div>
+                <div className={styles.primaryMainPane}>
+                  {MainComponent ? (
+                    <MainComponent />
+                  ) : (
+                    <div className={styles.emptyState}>
+                      <Code2 size={48} className={styles.emptyIcon} />
+                      <span>Tidak ada file yang dibuka</span>
+                    </div>
+                  )}
+                </div>
+                {mainSplitViews.map((splitView) =>
+                  createElement(splitView.component, { key: splitView.id }),
                 )}
               </main>
 

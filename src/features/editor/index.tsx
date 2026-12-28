@@ -7,6 +7,7 @@ import {
 import { EditorTitleBarActions } from './components/EditorTitleBarActions';
 import { EditorWorkspace } from './components/EditorWorkspace';
 import {
+  getActiveSelectionSnapshot,
   getLiveDocumentContent,
   insertTextAtMonacoCursor,
 } from './services/monaco-bridge';
@@ -131,6 +132,18 @@ export const editorFeature: FeatureModule = {
       }),
       eventBus.on('editor:insertText', ({ text }) => {
         insertTextAtMonacoCursor(text);
+      }),
+      eventBus.on('editor:requestSnapshot', () => {
+        const state = useEditorStore.getState();
+        if (!state.activePath) return;
+        const tab = state.tabs.find((t) => t.path === state.activePath);
+        if (!tab || tab.viewerId || tab.isLargeFile) return;
+        const snap = getActiveSelectionSnapshot(tab.path);
+        eventBus.emit('editor:contentChanged', {
+          path: tab.path,
+          fileName: tab.fileName,
+          ...snap,
+        });
       }),
       eventBus.on('settings:changed', (s) => {
         useEditorStore.getState().applySettings({
