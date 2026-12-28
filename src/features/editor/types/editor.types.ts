@@ -5,6 +5,9 @@ export interface ReadFileResponse {
   fileName: string;
   content: string;
   sizeBytes: number;
+  lineCount?: number;
+  maxLineLength?: number;
+  isLargeFile?: boolean;
 }
 
 export interface WriteFileResponse {
@@ -15,19 +18,26 @@ export interface WriteFileResponse {
 export interface EditorTab {
   path: string;
   fileName: string;
-  content: string;
-  savedContent: string;
   isModified: boolean;
+  /** Whether the file's text/model is currently resident in memory (LRU-managed). */
+  isLoaded: boolean;
+  sizeBytes: number;
+  lineCount: number;
+  isLargeFile: boolean;
   language: string;
   languageLabel: string;
-  cursorLine: number;
-  cursorColumn: number;
+  lastAccessedSeq: number;
   pendingLineJump: number | null;
+  /** Incremented whenever disk content is reloaded into an already-open tab. */
+  revision: number;
 }
 
 export interface EditorState {
   tabs: EditorTab[];
   activePath: string | null;
+  activeCursorLine: number;
+  activeCursorColumn: number;
+  isLoadingActiveTab: boolean;
   fontSize: number;
   theme: StudioEditorTheme;
   wordWrap: boolean;
@@ -40,9 +50,10 @@ export interface EditorState {
 
   openFile: (path: string, lineNumber?: number) => Promise<void>;
   openEntryFileForWorkspace: (rootPath: string) => Promise<void>;
-  setActiveTab: (path: string) => void;
-  updateContent: (path: string, content: string) => void;
-  updateCursor: (path: string, line: number, column: number) => void;
+  setActiveTab: (path: string) => Promise<void>;
+  markTabModified: (path: string, isModified: boolean) => void;
+  scheduleAutoSave: (path: string) => void;
+  updateActiveCursor: (path: string, line: number, column: number) => void;
   clearPendingLineJump: (path: string) => void;
   saveTab: (path: string) => Promise<boolean>;
   saveActiveTab: () => Promise<boolean>;

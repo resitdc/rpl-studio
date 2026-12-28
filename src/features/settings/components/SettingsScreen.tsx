@@ -112,10 +112,11 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                     </span>
                   </div>
                   <p className={styles.settingDesc}>
-                    Mengoptimalkan RPL Studio untuk PC RAM 4GB / perangkat lawas:
-                    menonaktifkan animasi berlebih, membatasi maksimal 2 tab editor,
-                    menonaktifkan file watcher otomatis, serta membatasi log terminal
-                    (70 baris) dan query database (20 baris).
+                    Mengoptimalkan RPL Studio untuk PC RAM 4GB / Android lawas:
+                    menonaktifkan animasi CSS &amp; worker diagnostik berat,
+                    menghibernasi tab bersih otomatis (bisa buka banyak tab tanpa
+                    boros RAM), menonaktifkan file watcher otomatis, serta membatasi
+                    log terminal (70 baris) dan query database (20 baris).
                   </p>
                 </div>
                 <ToggleSwitch

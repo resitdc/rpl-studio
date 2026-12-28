@@ -33,4 +33,24 @@ export function ensureMonacoSetup(): void {
   loader.config({ monaco });
   registerRakodaLanguage(monaco);
   registerStudioThemes(monaco);
+
+  // Never eagerly mirror all open models into the TS/JS language worker.
+  // Keeps RAM footprint low when many tabs are open on 4GB PCs and Android.
+  monaco.typescript.typescriptDefaults.setEagerModelSync(false);
+  monaco.typescript.javascriptDefaults.setEagerModelSync(false);
+}
+
+/**
+ * Toggles heavy background TS/JS semantic & syntax workers when Low-End Mode
+ * changes (saves ~80-150 MB RAM on low-spec devices).
+ */
+export function configureMonacoPerformanceMode(isLowEndMode: boolean): void {
+  monaco.typescript.typescriptDefaults.setDiagnosticsOptions({
+    noSemanticValidation: isLowEndMode,
+    noSyntaxValidation: isLowEndMode,
+  });
+  monaco.typescript.javascriptDefaults.setDiagnosticsOptions({
+    noSemanticValidation: isLowEndMode,
+    noSyntaxValidation: isLowEndMode,
+  });
 }

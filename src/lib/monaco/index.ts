@@ -8,6 +8,5 @@ export {
   RAKODA_LITERALS,
   registerRakodaLanguage,
 } from './rakoda-language';
-export { ensureMonacoSetup } from './setup-monaco';
 export { getMonacoThemeId, registerStudioThemes } from './themes';
 export type { StudioEditorTheme } from './themes';

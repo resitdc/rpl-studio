@@ -14,6 +14,15 @@
   color: rgba(255, 255, 255, 0.7);
 }
 
+.largeBadge {
+  padding: 0 5px;
+  border-radius: 3px;
+  background-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .rightGroup {
   display: inline-flex;
   align-items: center;
