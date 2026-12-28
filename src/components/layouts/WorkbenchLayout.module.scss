@@ -9,6 +9,50 @@
   background-color: var(--color-bg-base);
 }
 
+.titleBar {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
+  height: $title-bar-height;
+  padding: 0 $space-2;
+  background-color: var(--color-bg-titlebar);
+  border-bottom: 1px solid var(--color-border-subtle);
+  flex-shrink: 0;
+}
+
+.backBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: $radius-xs;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-primary);
+  }
+}
+
+.projectTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+  @include truncate;
+}
+
+.titleActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .body {
   display: flex;
   flex: 1;
@@ -19,11 +63,8 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  align-items: center;
   width: $activity-bar-width;
-  padding: $space-2 0;
-  background-color: var(--color-bg-surface);
-  border-right: 1px solid var(--color-border);
+  background-color: var(--color-bg-activitybar);
   flex-shrink: 0;
 }
 
@@ -31,42 +72,93 @@
 .activityBottom {
   display: flex;
   flex-direction: column;
-  gap: $space-1;
+}
+
+.activityBottom {
+  padding-bottom: $space-2;
+}
+
+.activityBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: $activity-bar-width;
+  height: $activity-bar-width;
+  padding: 0;
+  border: none;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--color-icon-inactive);
+  cursor: pointer;
+  transition: color 0.12s ease;
+
+  &:hover {
+    color: var(--color-text-primary);
+  }
+
+  &:focus-visible {
+    @include focus-ring;
+  }
+}
+
+.activityBtnActive {
+  border-left-color: #ffffff;
+  color: #ffffff;
+}
+
+.editorShell {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mobileScrim {
+  display: none;
+
+  @include mobile {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: $z-panel;
+    background-color: rgba(0, 0, 0, 0.45);
+  }
 }
 
 .sidebar {
   display: flex;
   flex-direction: column;
-  width: 260px;
-  min-width: $sidebar-min-width;
+  width: $sidebar-width;
   background-color: var(--color-bg-surface);
   border-right: 1px solid var(--color-border);
   flex-shrink: 0;
 
   @include mobile {
-    position: fixed;
+    position: absolute;
     top: 0;
-    bottom: $status-bar-height;
-    left: $activity-bar-width;
+    bottom: 0;
+    left: 0;
     z-index: $z-overlay;
-    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.45);
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.5);
   }
 }
 
-.sidebarHeader {
-  padding: $space-3 $space-4;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--color-text-secondary);
-  border-bottom: 1px solid var(--color-border);
+.sidebarPlaceholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 12px;
+  color: var(--color-text-subtle);
 }
 
-.sidebarContent {
+.fullWorkspace {
   flex: 1;
-  overflow: auto;
-  @include custom-scrollbar();
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--color-bg-base);
 }
 
 .workspaceColumn {
@@ -81,48 +173,80 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  background-color: var(--color-bg-base);
   @include custom-scrollbar();
 }
 
 .emptyState {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: $space-3;
   height: 100%;
-  color: var(--color-text-muted);
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.25);
 }
 
-.bottomPanel {
+.emptyIcon {
+  color: rgba(255, 255, 255, 0.08);
+}
+
+.terminalDock {
   display: flex;
   flex-direction: column;
-  height: 220px;
-  background-color: var(--color-bg-surface);
+  height: calc($terminal-header-height + 1px);
+  background-color: var(--color-bg-base);
   border-top: 1px solid var(--color-border);
   flex-shrink: 0;
+  transition: height 0.2s ease-out;
+}
+
+.terminalDockExpanded {
+  height: $terminal-default-height;
+}
+
+.terminalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: $terminal-header-height;
+  padding: 0 $space-3;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+
+  &:hover {
+    color: var(--color-text-primary);
+  }
+}
+
+.terminalHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.terminalLabel {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
 }
 
 .panelTabs {
   display: flex;
   align-items: center;
-  gap: $space-1;
-  padding: 0 $space-3;
-  height: 32px;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.panelTab,
-.panelTabActive {
-  height: 100%;
-  padding: 0 $space-3;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  font-size: 12px;
-  cursor: pointer;
+  gap: $space-2;
+  margin-left: $space-3;
 }
 
 .panelTab {
-  color: var(--color-text-secondary);
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  cursor: pointer;
 
   &:hover {
     color: var(--color-text-primary);
@@ -131,14 +255,22 @@
 
 .panelTabActive {
   color: var(--color-text-primary);
-  border-bottom-color: var(--color-accent);
+  font-weight: 600;
 }
 
-.panelContent {
+.terminalBody {
   flex: 1;
+  min-height: 0;
   overflow: auto;
-  padding: $space-3;
+  background-color: #000000;
   @include custom-scrollbar();
+}
+
+.terminalPlaceholder {
+  padding: $space-3;
+  font-family: $font-mono;
+  font-size: 12px;
+  color: var(--color-text-muted);
 }
 
 .statusBar {
@@ -146,9 +278,10 @@
   align-items: center;
   justify-content: space-between;
   height: $status-bar-height;
-  padding: 0 $space-3;
+  padding: 0 10px;
   background-color: var(--color-accent);
   color: #ffffff;
+  font-family: $font-mono;
   font-size: 11px;
   flex-shrink: 0;
 }
@@ -156,9 +289,21 @@
 .statusGroup {
   display: flex;
   align-items: center;
-  gap: $space-3;
+  gap: 10px;
 }
 
-.statusBrand {
-  font-weight: 600;
+.statusItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.statusMuted {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.exitMessage {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
 }

@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react';
 import { create } from 'zustand';
 import { commandRegistry } from '@/core/commands';
 import type {
@@ -6,12 +7,17 @@ import type {
   MainViewContribution,
   SidebarViewContribution,
   StatusBarContribution,
+  TitleBarActionContribution,
+  WorkspaceContribution,
 } from './featureTypes';
 
 interface FeatureRegistryState {
   features: FeatureModule[];
+  welcomeScreen: ComponentType | null;
   sidebarViews: SidebarViewContribution[];
+  workspaces: WorkspaceContribution[];
   mainViews: MainViewContribution[];
+  titleBarActions: TitleBarActionContribution[];
   bottomPanels: BottomPanelContribution[];
   statusBarItems: StatusBarContribution[];
   registerFeature: (feature: FeatureModule) => void;
@@ -23,10 +29,27 @@ const byOrder = <T extends { order?: number }>(a: T, b: T) =>
 
 const commandDisposers = new Map<string, Array<() => void>>();
 
+function buildRegistryCollections(features: FeatureModule[]) {
+  const welcomeFeature = features.find((f) => f.welcomeScreen);
+  return {
+    features,
+    welcomeScreen: welcomeFeature?.welcomeScreen ?? null,
+    sidebarViews: features.flatMap((f) => f.sidebarViews ?? []).sort(byOrder),
+    workspaces: features.flatMap((f) => f.workspaces ?? []).sort(byOrder),
+    mainViews: features.flatMap((f) => f.mainViews ?? []).sort(byOrder),
+    titleBarActions: features.flatMap((f) => f.titleBarActions ?? []).sort(byOrder),
+    bottomPanels: features.flatMap((f) => f.bottomPanels ?? []).sort(byOrder),
+    statusBarItems: features.flatMap((f) => f.statusBarItems ?? []).sort(byOrder),
+  };
+}
+
 export const useFeatureRegistry = create<FeatureRegistryState>((set, get) => ({
   features: [],
+  welcomeScreen: null,
   sidebarViews: [],
+  workspaces: [],
   mainViews: [],
+  titleBarActions: [],
   bottomPanels: [],
   statusBarItems: [],
 
@@ -41,16 +64,7 @@ export const useFeatureRegistry = create<FeatureRegistryState>((set, get) => ({
     }
     commandDisposers.set(feature.id, disposers);
 
-    set((state) => {
-      const features = [...state.features, feature];
-      return {
-        features,
-        sidebarViews: features.flatMap((f) => f.sidebarViews ?? []).sort(byOrder),
-        mainViews: features.flatMap((f) => f.mainViews ?? []).sort(byOrder),
-        bottomPanels: features.flatMap((f) => f.bottomPanels ?? []).sort(byOrder),
-        statusBarItems: features.flatMap((f) => f.statusBarItems ?? []).sort(byOrder),
-      };
-    });
+    set((state) => buildRegistryCollections([...state.features, feature]));
 
     void feature.onInit?.();
   },
@@ -65,15 +79,8 @@ export const useFeatureRegistry = create<FeatureRegistryState>((set, get) => ({
     }
     commandDisposers.delete(featureId);
 
-    set((state) => {
-      const features = state.features.filter((f) => f.id !== featureId);
-      return {
-        features,
-        sidebarViews: features.flatMap((f) => f.sidebarViews ?? []).sort(byOrder),
-        mainViews: features.flatMap((f) => f.mainViews ?? []).sort(byOrder),
-        bottomPanels: features.flatMap((f) => f.bottomPanels ?? []).sort(byOrder),
-        statusBarItems: features.flatMap((f) => f.statusBarItems ?? []).sort(byOrder),
-      };
-    });
+    set((state) =>
+      buildRegistryCollections(state.features.filter((f) => f.id !== featureId)),
+    );
   },
 }));

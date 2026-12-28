@@ -1,136 +1,337 @@
-import { PanelBottom, PanelLeft } from 'lucide-react';
-import { IconButton } from '@/components/ui';
-import { STUDIO_CONFIG } from '@/config/studio';
+import { createElement, type ReactNode } from 'react';
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Database,
+  FileCode2,
+  Globe,
+  MessageSquare,
+  Search,
+  Settings,
+  Webhook,
+} from 'lucide-react';
+import { Button, Modal } from '@/components/ui';
 import { useFeatureRegistry } from '@/core/registry';
+import { cn } from '@/utils/cn';
 import { useLayoutStore } from './layout-store';
 import styles from './WorkbenchLayout.module.scss';
 
+interface ActivityItem {
+  id: string;
+  title: string;
+  icon: ReactNode;
+  kind: 'sidebar' | 'workspace';
+  registered: boolean;
+}
+
 export function WorkbenchLayout() {
+  const welcomeScreen = useFeatureRegistry((s) => s.welcomeScreen);
   const sidebarViews = useFeatureRegistry((s) => s.sidebarViews);
+  const workspaces = useFeatureRegistry((s) => s.workspaces);
   const mainViews = useFeatureRegistry((s) => s.mainViews);
+  const titleBarActions = useFeatureRegistry((s) => s.titleBarActions);
   const bottomPanels = useFeatureRegistry((s) => s.bottomPanels);
   const statusBarItems = useFeatureRegistry((s) => s.statusBarItems);
 
+  const activeScreen = useLayoutStore((s) => s.activeScreen);
+  const projectName = useLayoutStore((s) => s.projectName);
   const activeSidebarId = useLayoutStore((s) => s.activeSidebarId);
+  const activeWorkspaceId = useLayoutStore((s) => s.activeWorkspaceId);
   const activeMainViewId = useLayoutStore((s) => s.activeMainViewId);
   const activePanelId = useLayoutStore((s) => s.activePanelId);
   const isSidebarOpen = useLayoutStore((s) => s.isSidebarOpen);
   const isPanelOpen = useLayoutStore((s) => s.isPanelOpen);
-  const setActiveSidebar = useLayoutStore((s) => s.setActiveSidebar);
-  const setActivePanel = useLayoutStore((s) => s.setActivePanel);
-  const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
-  const togglePanel = useLayoutStore((s) => s.togglePanel);
+  const isExitConfirmOpen = useLayoutStore((s) => s.isExitConfirmOpen);
 
-  const currentSidebar =
-    sidebarViews.find((v) => v.id === activeSidebarId) ?? sidebarViews[0];
-  const currentMain =
-    mainViews.find((v) => v.id === activeMainViewId) ?? mainViews[0];
-  const currentPanel =
-    bottomPanels.find((p) => p.id === activePanelId) ?? bottomPanels[0];
+  const setActiveSidebar = useLayoutStore((s) => s.setActiveSidebar);
+  const setActiveWorkspace = useLayoutStore((s) => s.setActiveWorkspace);
+  const setActivePanel = useLayoutStore((s) => s.setActivePanel);
+  const closeSidebar = useLayoutStore((s) => s.closeSidebar);
+  const togglePanel = useLayoutStore((s) => s.togglePanel);
+  const setExitConfirmOpen = useLayoutStore((s) => s.setExitConfirmOpen);
+  const exitToWelcome = useLayoutStore((s) => s.exitToWelcome);
+
+  if (activeScreen === 'welcome' && welcomeScreen) {
+    return createElement(welcomeScreen);
+  }
+
+  // Exact 6+1 Activity Bar order matching Flutter RPL Studio (docs/FLUTTER_PARITY_SPEC.md)
+  const sidebarMap = new Map(sidebarViews.map((v) => [v.id, v]));
+  const workspaceMap = new Map(workspaces.map((w) => [w.id, w]));
+
+  const defaultSlots: ActivityItem[] = [
+    {
+      id: 'explorer.tree',
+      title: 'Explorer',
+      icon: sidebarMap.get('explorer.tree')?.icon ?? <FileCode2 size={20} />,
+      kind: 'sidebar',
+      registered: sidebarMap.has('explorer.tree'),
+    },
+    {
+      id: 'search.panel',
+      title: 'Search',
+      icon: sidebarMap.get('search.panel')?.icon ?? <Search size={20} />,
+      kind: 'sidebar',
+      registered: sidebarMap.has('search.panel'),
+    },
+    {
+      id: 'browser.workspace',
+      title: 'Browser',
+      icon: workspaceMap.get('browser.workspace')?.icon ?? <Globe size={20} />,
+      kind: 'workspace',
+      registered: workspaceMap.has('browser.workspace'),
+    },
+    {
+      id: 'http.workspace',
+      title: 'HTTP Client',
+      icon: workspaceMap.get('http.workspace')?.icon ?? <Webhook size={20} />,
+      kind: 'workspace',
+      registered: workspaceMap.has('http.workspace'),
+    },
+    {
+      id: 'database.workspace',
+      title: 'Database',
+      icon: workspaceMap.get('database.workspace')?.icon ?? <Database size={20} />,
+      kind: 'workspace',
+      registered: workspaceMap.has('database.workspace'),
+    },
+    {
+      id: 'classroom.panel',
+      title: 'Room',
+      icon: sidebarMap.get('classroom.panel')?.icon ?? <MessageSquare size={20} />,
+      kind: 'sidebar',
+      registered: sidebarMap.has('classroom.panel'),
+    },
+  ];
+
+  const currentSidebar = activeSidebarId ? sidebarMap.get(activeSidebarId) : undefined;
+  const currentWorkspace = activeWorkspaceId ? workspaceMap.get(activeWorkspaceId) : undefined;
+  const currentMain = mainViews.find((v) => v.id === activeMainViewId) ?? mainViews[0];
+  const currentPanel = bottomPanels.find((p) => p.id === activePanelId) ?? bottomPanels[0];
 
   const leftStatusItems = statusBarItems.filter((i) => i.alignment === 'left');
   const rightStatusItems = statusBarItems.filter((i) => i.alignment === 'right');
 
   const SidebarComponent = currentSidebar?.component;
+  const WorkspaceComponent = currentWorkspace?.component;
   const MainComponent = currentMain?.component;
   const PanelComponent = currentPanel?.component;
 
   return (
     <div className={styles.shell}>
+      <header className={styles.titleBar}>
+        <button
+          type="button"
+          className={styles.backBtn}
+          title="Kembali ke Welcome"
+          aria-label="Kembali ke Welcome"
+          onClick={() => setExitConfirmOpen(true)}
+        >
+          <ArrowLeft size={14} />
+        </button>
+
+        <div className={styles.projectTitle}>{projectName ?? 'RPL Studio'}</div>
+
+        <div className={styles.titleActions}>
+          {activeWorkspaceId === null
+            ? titleBarActions.map((action) => {
+                const ActionComp = action.component;
+                return <ActionComp key={action.id} />;
+              })
+            : null}
+        </div>
+      </header>
+
       <div className={styles.body}>
         <aside className={styles.activityBar} aria-label="Activity Bar">
           <div className={styles.activityTop}>
-            {sidebarViews.map((view) => (
-              <IconButton
-                key={view.id}
-                icon={view.icon}
-                label={view.title}
-                active={isSidebarOpen && currentSidebar?.id === view.id}
-                onClick={() => setActiveSidebar(view.id)}
-              />
-            ))}
+            {defaultSlots.map((item) => {
+              const isActive =
+                item.kind === 'workspace'
+                  ? activeWorkspaceId === item.id
+                  : activeWorkspaceId === null && isSidebarOpen && activeSidebarId === item.id;
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.title}
+                  aria-label={item.title}
+                  className={cn(styles.activityBtn, isActive && styles.activityBtnActive)}
+                  onClick={() =>
+                    item.kind === 'workspace'
+                      ? setActiveWorkspace(item.id)
+                      : setActiveSidebar(item.id)
+                  }
+                >
+                  {item.icon}
+                </button>
+              );
+            })}
           </div>
+
           <div className={styles.activityBottom}>
-            {sidebarViews.length > 0 ? (
-              <IconButton
-                icon={<PanelLeft size={18} />}
-                label="Toggle Sidebar"
-                active={isSidebarOpen}
-                onClick={toggleSidebar}
-              />
-            ) : null}
-            {bottomPanels.length > 0 ? (
-              <IconButton
-                icon={<PanelBottom size={18} />}
-                label="Toggle Panel"
-                active={isPanelOpen}
-                onClick={togglePanel}
-              />
-            ) : null}
+            <button
+              type="button"
+              title="Settings"
+              aria-label="Settings"
+              className={styles.activityBtn}
+              onClick={() => setActiveWorkspace('settings.workspace')}
+            >
+              <Settings size={20} />
+            </button>
           </div>
         </aside>
 
-        {isSidebarOpen && SidebarComponent ? (
-          <aside className={styles.sidebar} aria-label={currentSidebar.title}>
-            <div className={styles.sidebarHeader}>{currentSidebar.title}</div>
-            <div className={styles.sidebarContent}>
-              <SidebarComponent />
-            </div>
-          </aside>
-        ) : null}
-
-        <div className={styles.workspaceColumn}>
-          <main className={styles.mainArea}>
-            {MainComponent ? (
-              <MainComponent />
+        {activeWorkspaceId !== null ? (
+          <main className={styles.fullWorkspace}>
+            {WorkspaceComponent ? (
+              <WorkspaceComponent />
             ) : (
               <div className={styles.emptyState}>
-                Belum ada modul utama yang terdaftar.
+                <Code2 size={44} className={styles.emptyIcon} />
+                <span>Modul ini segera hadir</span>
               </div>
             )}
           </main>
+        ) : (
+          <div className={styles.editorShell}>
+            {isSidebarOpen ? (
+              <>
+                <div
+                  className={styles.mobileScrim}
+                  role="presentation"
+                  onClick={closeSidebar}
+                />
+                <aside className={styles.sidebar} aria-label={currentSidebar?.title ?? 'Sidebar'}>
+                  {SidebarComponent ? (
+                    <SidebarComponent />
+                  ) : (
+                    <div className={styles.sidebarPlaceholder}>Segera hadir</div>
+                  )}
+                </aside>
+              </>
+            ) : null}
 
-          {isPanelOpen && PanelComponent ? (
-            <section className={styles.bottomPanel} aria-label={currentPanel.title}>
-              <div className={styles.panelTabs}>
-                {bottomPanels.map((panel) => (
-                  <button
-                    key={panel.id}
-                    type="button"
-                    className={
-                      panel.id === currentPanel.id
-                        ? styles.panelTabActive
-                        : styles.panelTab
+            <div className={styles.workspaceColumn}>
+              <main className={styles.mainArea}>
+                {MainComponent ? (
+                  <MainComponent />
+                ) : (
+                  <div className={styles.emptyState}>
+                    <Code2 size={48} className={styles.emptyIcon} />
+                    <span>Tidak ada file yang dibuka</span>
+                  </div>
+                )}
+              </main>
+
+              <section
+                className={cn(styles.terminalDock, isPanelOpen && styles.terminalDockExpanded)}
+                aria-label="Terminal"
+              >
+                <div
+                  className={styles.terminalHeader}
+                  role="button"
+                  tabIndex={0}
+                  onClick={togglePanel}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      togglePanel();
                     }
-                    onClick={() => setActivePanel(panel.id)}
-                  >
-                    {panel.title}
-                  </button>
-                ))}
-              </div>
-              <div className={styles.panelContent}>
-                <PanelComponent />
-              </div>
-            </section>
-          ) : null}
-        </div>
+                  }}
+                >
+                  <div className={styles.terminalHeaderLeft}>
+                    {isPanelOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                    <span className={styles.terminalLabel}>TERMINAL</span>
+                    {isPanelOpen && bottomPanels.length > 1 ? (
+                      <div
+                        className={styles.panelTabs}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {bottomPanels.map((panel) => (
+                          <button
+                            key={panel.id}
+                            type="button"
+                            className={cn(
+                              styles.panelTab,
+                              panel.id === currentPanel?.id && styles.panelTabActive,
+                            )}
+                            onClick={() => setActivePanel(panel.id)}
+                          >
+                            {panel.title}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {isPanelOpen ? (
+                  <div className={styles.terminalBody}>
+                    {PanelComponent ? (
+                      <PanelComponent />
+                    ) : (
+                      <div className={styles.terminalPlaceholder}>
+                        Terminal terintegrasi (xterm.js + PTY) akan hadir di Fase 2.
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </section>
+            </div>
+          </div>
+        )}
       </div>
 
       <footer className={styles.statusBar}>
         <div className={styles.statusGroup}>
-          <span className={styles.statusBrand}>{STUDIO_CONFIG.appName}</span>
+          <span className={styles.statusItem}>
+            <Code2 size={12} />
+            <span>RPL</span>
+          </span>
+          <span className={styles.statusMuted}>UTF-8</span>
           {leftStatusItems.map((item) => {
             const Comp = item.component;
             return <Comp key={item.id} />;
           })}
         </div>
         <div className={styles.statusGroup}>
-          {rightStatusItems.map((item) => {
-            const Comp = item.component;
-            return <Comp key={item.id} />;
-          })}
+          {rightStatusItems.length > 0 ? (
+            rightStatusItems.map((item) => {
+              const Comp = item.component;
+              return <Comp key={item.id} />;
+            })
+          ) : (
+            <span>Ln 1, Col 1</span>
+          )}
         </div>
       </footer>
+
+      <Modal
+        open={isExitConfirmOpen}
+        title="Konfirmasi Keluar"
+        onClose={() => setExitConfirmOpen(false)}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setExitConfirmOpen(false)}>
+              Batal
+            </Button>
+            <Button variant="danger" size="sm" onClick={exitToWelcome}>
+              Keluar
+            </Button>
+          </>
+        }
+      >
+        <p className={styles.exitMessage}>
+          Apakah kamu yakin akan keluar?
+          <br />
+          <br />
+          Jika kamu terhubung di Room, kamu akan otomatis terputus.
+        </p>
+      </Modal>
     </div>
   );
 }

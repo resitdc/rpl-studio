@@ -1,19 +1,18 @@
 import type { AppInfo } from '@/core/ipc';
-import type { AsyncStatus } from '@/types/result';
 
-export interface ExecuteRakodaResponse {
-  output: string;
-  durationMs: number;
+export interface RecentProject {
+  name: string;
+  path: string;
+  lastOpened: number;
 }
 
 export interface WelcomeState {
   appInfo: AppInfo | null;
-  sampleCode: string;
-  output: string;
-  durationMs: number | null;
-  status: AsyncStatus;
-  errorMessage: string | null;
+  recentProjects: RecentProject[];
+  noticeMessage: string | null;
   loadAppInfo: () => Promise<void>;
-  setSampleCode: (code: string) => void;
-  runSampleCode: () => Promise<void>;
+  loadRecentProjects: () => void;
+  recordRecentProject: (path: string) => void;
+  removeRecentProject: (path: string) => void;
+  setNotice: (message: string | null) => void;
 }

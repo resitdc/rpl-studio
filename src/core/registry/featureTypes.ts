@@ -9,9 +9,23 @@ export interface SidebarViewContribution {
   component: ComponentType;
 }
 
+export interface WorkspaceContribution {
+  id: string;
+  title: string;
+  icon: ReactNode;
+  order?: number;
+  component: ComponentType;
+}
+
 export interface MainViewContribution {
   id: string;
   title: string;
+  order?: number;
+  component: ComponentType;
+}
+
+export interface TitleBarActionContribution {
+  id: string;
   order?: number;
   component: ComponentType;
 }
@@ -31,14 +45,17 @@ export interface StatusBarContribution {
 }
 
 /**
- * Every feature under `src/features/<name>/index.ts` exports a single `FeatureModule`.
+ * Every feature under `src/features/<name>/index.tsx` exports a single `FeatureModule`.
  * Adding or removing a feature only requires registering/unregistering it in `src/app/bootstrap.ts`.
  */
 export interface FeatureModule {
   id: string;
   name: string;
+  welcomeScreen?: ComponentType;
   sidebarViews?: SidebarViewContribution[];
+  workspaces?: WorkspaceContribution[];
   mainViews?: MainViewContribution[];
+  titleBarActions?: TitleBarActionContribution[];
   bottomPanels?: BottomPanelContribution[];
   statusBarItems?: StatusBarContribution[];
   commands?: CommandDefinition[];

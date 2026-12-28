@@ -5,4 +5,6 @@ export type {
   MainViewContribution,
   SidebarViewContribution,
   StatusBarContribution,
+  TitleBarActionContribution,
+  WorkspaceContribution,
 } from './featureTypes';

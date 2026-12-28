@@ -1,4 +1,4 @@
-// Design Tokens — Single source of truth for RPL Studio v2 styling.
+// Design Tokens — 1:1 parity with RPL Studio Flutter (docs/FLUTTER_PARITY_SPEC.md).
 // All components & features MUST use these tokens and CSS custom properties.
 
 $font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -7,7 +7,8 @@ $font-mono: 'JetBrains Mono', 'Fira Code', Menlo, Monaco, Consolas, monospace;
 $radius-xs: 4px;
 $radius-sm: 6px;
 $radius-md: 8px;
-$radius-lg: 12px;
+$radius-lg: 10px;
+$radius-xl: 16px;
 
 $space-1: 4px;
 $space-2: 8px;
@@ -17,11 +18,18 @@ $space-5: 20px;
 $space-6: 24px;
 $space-8: 32px;
 
-$activity-bar-width: 48px;
-$status-bar-height: 26px;
-$sidebar-min-width: 220px;
+// Exact IDE Workbench dimensions (px) from Flutter Parity Spec
+$title-bar-height: 34px;
+$activity-bar-width: 44px;
+$sidebar-width: 240px;
+$tab-bar-height: 35px;
+$terminal-header-height: 28px;
+$terminal-default-height: 170px;
+$status-bar-height: 22px;
+$mobile-keybar-height: 40px;
 
-$breakpoint-mobile: 768px;
+// Responsive breakpoint matching Flutter (`width < 600`)
+$breakpoint-mobile: 600px;
 
 $z-base: 1;
 $z-panel: 10;

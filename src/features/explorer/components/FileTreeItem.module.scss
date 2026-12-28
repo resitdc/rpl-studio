@@ -33,7 +33,7 @@
 }
 
 .selected {
-  background-color: var(--color-accent-soft);
+  background-color: var(--color-bg-selected);
   color: var(--color-text-primary);
 
   .actions {
@@ -47,7 +47,7 @@
   justify-content: center;
   width: 14px;
   flex-shrink: 0;
-  color: var(--color-text-muted);
+  color: rgba(255, 255, 255, 0.38);
 }
 
 .icon {
@@ -59,11 +59,11 @@
 }
 
 .folderIcon {
-  color: #eab308;
+  color: var(--color-accent-folder);
 }
 
 .genericFileIcon {
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 
 .fileSvg {
@@ -75,7 +75,7 @@
 .name {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   @include truncate;
 }
 

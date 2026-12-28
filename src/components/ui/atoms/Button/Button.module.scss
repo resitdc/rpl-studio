@@ -63,6 +63,15 @@
   }
 }
 
+.danger {
+  background-color: var(--color-danger-solid);
+  color: #ffffff;
+
+  &:hover:not(:disabled) {
+    opacity: 0.9;
+  }
+}
+
 .icon {
   display: inline-flex;
   align-items: center;

@@ -1,127 +1,295 @@
 @use '@/styles/variables' as *;
+@use '@/styles/mixins' as *;
 
-.container {
-  max-width: 760px;
-  margin: 0 auto;
-  padding: $space-8 $space-6;
-  display: flex;
-  flex-direction: column;
-  gap: $space-6;
+.page {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  background-color: var(--color-bg-base);
+  @include custom-scrollbar();
 }
 
-.hero {
+.container {
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 40px 32px;
   display: flex;
+  flex-direction: column;
+
+  @include mobile {
+    padding: 28px 16px;
+  }
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: $space-4;
+  text-align: center;
+  margin-bottom: 48px;
 }
 
 .logo {
-  width: 44px;
-  height: 44px;
+  width: 64px;
+  height: 64px;
+  margin-bottom: $space-3;
 }
 
-.title {
+.brandTitle {
   margin: 0;
-  font-size: 22px;
+  font-size: 28px;
   font-weight: 700;
+  letter-spacing: 4px;
+  color: var(--color-accent);
+}
+
+.brandSubtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.actionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 40px;
+
+  @include mobile {
+    grid-template-columns: 1fr;
+  }
+}
+
+.actionCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  min-height: 112px;
+  padding: 16px;
+  text-align: left;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: $radius-lg;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+
+  &:hover {
+    background-color: var(--color-bg-hover);
+  }
+
+  &:focus-visible {
+    @include focus-ring;
+  }
+}
+
+.cardBlue {
+  .cardIcon {
+    color: var(--color-accent);
+  }
+
+  &:hover {
+    border-color: var(--color-accent);
+  }
+}
+
+.cardTeal {
+  .cardIcon {
+    color: var(--color-accent-teal);
+  }
+
+  &:hover {
+    border-color: var(--color-accent-teal);
+  }
+}
+
+.cardYellow {
+  .cardIcon {
+    color: var(--color-accent-yellow);
+  }
+
+  &:hover {
+    border-color: var(--color-accent-yellow);
+  }
+}
+
+.cardSky {
+  .cardIcon {
+    color: var(--color-accent-sky);
+  }
+
+  &:hover {
+    border-color: var(--color-accent-sky);
+  }
+}
+
+.cardIcon {
+  display: inline-flex;
+  margin-bottom: 4px;
+}
+
+.cardTitle {
+  font-size: 14px;
+  font-weight: 600;
   color: var(--color-text-primary);
 }
 
-.subtitle {
-  margin: $space-1 0 0;
-  color: var(--color-text-secondary);
+.cardSubtitle {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
 }
 
-.card {
+.noticeBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-2;
+  margin-bottom: $space-4;
+  padding: 10px 14px;
+  border-radius: $radius-md;
+  background-color: var(--color-bg-activitybar);
+  border: 1px solid var(--color-border);
+  font-size: 12px;
+  color: var(--color-text-primary);
+}
+
+.noticeDismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--color-text-primary);
+  }
+}
+
+.recentSection {
   display: flex;
   flex-direction: column;
   gap: $space-3;
-  padding: $space-4;
+}
+
+.recentHeader {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
+}
+
+.recentHeaderIcon {
+  color: var(--color-text-muted);
+}
+
+.recentHeading {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.emptyRecent {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 36px 24px;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   border-radius: $radius-md;
 }
 
-.cardHeader {
+.emptyRecentIcon {
+  color: rgba(255, 255, 255, 0.16);
+  margin-bottom: $space-3;
+}
+
+.emptyRecentTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.emptyRecentDesc {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--color-text-subtle);
+}
+
+.recentList {
+  display: flex;
+  flex-direction: column;
+  gap: $space-2;
+}
+
+.recentTile {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: $space-3;
-}
-
-.cardTitle {
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-
-.codeInput {
-  width: 100%;
-  padding: $space-3;
-  border: 1px solid var(--color-border-strong);
-  border-radius: $radius-sm;
-  background-color: var(--color-bg-base);
-  font-family: $font-mono;
-  font-size: 13px;
-  resize: vertical;
-}
-
-.outputWrapper {
-  display: flex;
-  flex-direction: column;
-  gap: $space-1;
-}
-
-.outputMeta {
-  font-size: 11px;
-  color: var(--color-text-muted);
-}
-
-.outputBox,
-.errorBox {
-  margin: 0;
-  padding: $space-3;
-  border-radius: $radius-sm;
-  font-family: $font-mono;
-  font-size: 12px;
-  white-space: pre-wrap;
-}
-
-.outputBox {
-  background-color: var(--color-bg-base);
-  border: 1px solid var(--color-border);
-  color: var(--color-success);
-}
-
-.errorBox {
-  background-color: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: var(--color-danger);
-}
-
-.metaGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: $space-3;
-}
-
-.metaItem {
-  display: flex;
-  flex-direction: column;
-  gap: $space-1;
-  padding: $space-3 $space-4;
+  padding: 10px 12px;
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
-  border-radius: $radius-sm;
+  border-radius: $radius-md;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+
+  &:hover {
+    background-color: var(--color-bg-hover);
+  }
 }
 
-.metaLabel {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+.recentIconBox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: $radius-md;
+  background-color: var(--color-bg-activitybar);
+  color: var(--color-accent);
+  flex-shrink: 0;
 }
 
-.metaValue {
-  font-weight: 600;
+.recentInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.recentName {
+  font-size: 13px;
+  font-weight: 500;
   color: var(--color-text-primary);
+  @include truncate;
+}
+
+.recentMeta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--color-text-subtle);
+  @include truncate;
+}
+
+.recentActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: $radius-xs;
+  background: transparent;
+  color: var(--color-text-subtle);
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:hover {
+    background-color: var(--color-bg-activitybar);
+    color: var(--color-text-primary);
+  }
 }
