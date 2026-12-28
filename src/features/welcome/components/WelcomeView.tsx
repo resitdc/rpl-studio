@@ -80,7 +80,7 @@ export function WelcomeView() {
           <button
             type="button"
             className={cn(styles.actionCard, styles.cardBlue)}
-            onClick={() => showComingSoon('Wizard Buat Project (21 Template)')}
+            onClick={() => void commandRegistry.execute('project_templates.openWizard')}
           >
             <span className={styles.cardIcon}>
               <FolderPlus size={24} />
