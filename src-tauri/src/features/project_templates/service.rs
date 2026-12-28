@@ -1,0 +1,1020 @@
+use std::fs;
+use std::io::{Cursor, Read};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::json;
+use zip::ZipArchive;
+
+use crate::core::error::{AppError, AppResult};
+use crate::features::project_templates::models::{CreateProjectRequest, CreateProjectResponse};
+
+const HTML_FRAMEWORKS_ZIP: &[u8] = include_bytes!("../../../assets/html_frameworks.zip");
+
+const REMOTE_RUNTIMES: &[&str] = &["node", "php", "python", "java"];
+
+pub fn resolve_default_projects_dir(base_dir: &Path) -> AppResult<String> {
+    let target = base_dir.join("RPLProjects");
+    if !target.exists() {
+        fs::create_dir_all(&target)?;
+    }
+    Ok(target.to_string_lossy().to_string())
+}
+
+pub fn detect_installed_runtimes(app_data_dir: &Path) -> Vec<String> {
+    let runtimes_dir = app_data_dir.join("runtimes");
+    if !runtimes_dir.is_dir() {
+        return Vec::new();
+    }
+
+    let entries: Vec<PathBuf> = match fs::read_dir(&runtimes_dir) {
+        Ok(rd) => rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect(),
+        Err(_) => return Vec::new(),
+    };
+
+    let mut installed = Vec::new();
+    for lang in REMOTE_RUNTIMES {
+        let prefix = format!("{lang}-");
+        let found = entries.iter().any(|entry| {
+            let dir_name = entry
+                .file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default();
+            if !dir_name.starts_with(&prefix) {
+                return false;
+            }
+            has_runtime_binary(entry, lang)
+        });
+        if found {
+            installed.push((*lang).to_string());
+        }
+    }
+    installed
+}
+
+fn has_runtime_binary(entry: &Path, language: &str) -> bool {
+    let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
+    let candidates = [
+        entry.join("bin").join(format!("{language}_wrapper")),
+        entry
+            .join(language)
+            .join("bin")
+            .join(format!("{language}_wrapper")),
+        entry.join(format!("{language}{exe_suffix}")),
+        entry.join("bin").join(format!("{language}{exe_suffix}")),
+        entry
+            .join(language)
+            .join("bin")
+            .join(format!("{language}{exe_suffix}")),
+        entry
+            .join(language)
+            .join("bin")
+            .join(format!("{language}3{exe_suffix}")),
+        entry.join(format!("{language}3{exe_suffix}")),
+        entry.join(language),
+        entry.join("bin").join(language),
+        entry.join(language).join("bin").join(language),
+        entry.join(language).join("bin").join(format!("{language}3")),
+        entry.join(format!("{language}3")),
+    ];
+
+    candidates.iter().any(|p| p.is_file())
+}
+
+fn validate_project_name(raw: &str) -> AppResult<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Nama project tidak boleh kosong.".to_string(),
+        ));
+    }
+    if trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return Err(AppError::InvalidInput(
+            "Nama project tidak valid (tidak boleh mengandung / atau \\).".to_string(),
+        ));
+    }
+    Ok(trimmed)
+}
+
+pub async fn create_project_from_template(
+    request: &CreateProjectRequest,
+) -> AppResult<CreateProjectResponse> {
+    let name = validate_project_name(&request.name)?;
+    let parent_trimmed = request.parent_path.trim();
+    if parent_trimmed.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Pilih folder penyimpanan terlebih dahulu.".to_string(),
+        ));
+    }
+
+    let parent_dir = PathBuf::from(parent_trimmed);
+    if !parent_dir.exists() {
+        fs::create_dir_all(&parent_dir)?;
+    }
+
+    let project_path = parent_dir.join(name);
+    if project_path.exists() {
+        return Err(AppError::InvalidInput(format!(
+            "Folder \"{name}\" sudah ada di lokasi tersebut."
+        )));
+    }
+
+    fs::create_dir_all(&project_path)?;
+
+    let generation_result = generate_template_files(
+        &project_path,
+        &request.template_id,
+        name,
+        request.use_type_script,
+        request.use_sqlite,
+    )
+    .await;
+
+    if let Err(err) = generation_result {
+        let _ = fs::remove_dir_all(&project_path);
+        return Err(err);
+    }
+
+    Ok(CreateProjectResponse {
+        name: name.to_string(),
+        path: project_path.to_string_lossy().to_string(),
+        template_id: request.template_id.clone(),
+    })
+}
+
+async fn generate_template_files(
+    project_path: &Path,
+    template_id: &str,
+    project_name: &str,
+    use_type_script: bool,
+    use_sqlite: bool,
+) -> AppResult<()> {
+    match template_id {
+        // ── Rakoda ──────────────────────────────────────────────────
+        "rakoda_empty" => {
+            write_text(
+                &project_path.join("main.rpl"),
+                &format!("tampilkan \"Halo Dunia dari {project_name}!\"\n"),
+            )?;
+        }
+
+        // ── HTML (offline bundled frameworks) ───────────────────────
+        "html_empty" => {
+            write_text(&project_path.join("index.html"), &html_empty_template(project_name))?;
+            write_text(&project_path.join("style.css"), CSS_EMPTY_TEMPLATE)?;
+        }
+        "html_bootstrap" => {
+            write_text(
+                &project_path.join("index.html"),
+                &html_bootstrap_template(project_name),
+            )?;
+            extract_embedded_asset(
+                "bootstrap.min.css",
+                &project_path.join("assets/css/bootstrap.min.css"),
+            )?;
+            extract_embedded_asset(
+                "bootstrap.bundle.min.js",
+                &project_path.join("assets/js/bootstrap.bundle.min.js"),
+            )?;
+        }
+        "html_tailwind" => {
+            write_text(
+                &project_path.join("index.html"),
+                &html_tailwind_template(project_name),
+            )?;
+            extract_embedded_asset(
+                "tailwindcss.js",
+                &project_path.join("assets/js/tailwindcss.js"),
+            )?;
+        }
+        "html_bulma" => {
+            write_text(
+                &project_path.join("index.html"),
+                &html_bulma_template(project_name),
+            )?;
+            extract_embedded_asset(
+                "bulma.min.css",
+                &project_path.join("assets/css/bulma.min.css"),
+            )?;
+        }
+        "html_foundation" => {
+            write_text(
+                &project_path.join("index.html"),
+                &html_foundation_template(project_name),
+            )?;
+            extract_embedded_asset(
+                "foundation.min.css",
+                &project_path.join("assets/css/foundation.min.css"),
+            )?;
+            extract_embedded_asset(
+                "foundation.min.js",
+                &project_path.join("assets/js/foundation.min.js"),
+            )?;
+        }
+        "html_semantic" => {
+            write_text(
+                &project_path.join("index.html"),
+                &html_semantic_template(project_name),
+            )?;
+            extract_embedded_asset(
+                "semantic.min.css",
+                &project_path.join("assets/css/semantic.min.css"),
+            )?;
+            extract_embedded_asset(
+                "semantic.min.js",
+                &project_path.join("assets/js/semantic.min.js"),
+            )?;
+        }
+
+        // ── PHP ─────────────────────────────────────────────────────
+        "php_empty" => {
+            write_text(
+                &project_path.join("index.php"),
+                &php_empty_template(project_name),
+            )?;
+        }
+        "php_wordpress" => {
+            download_and_extract_zip(
+                "https://wordpress.org/latest.zip",
+                project_path,
+                Some("wordpress"),
+            )
+            .await?;
+            configure_wordpress(project_path, use_sqlite).await?;
+        }
+        "php_ci4" => {
+            download_and_extract_zip(
+                "https://github.com/codeigniter4/framework/archive/refs/tags/v4.4.7.zip",
+                project_path,
+                Some("framework-4.4.7"),
+            )
+            .await?;
+        }
+        "php_ci3" => {
+            download_and_extract_zip(
+                "https://github.com/bcit-ci/CodeIgniter/archive/refs/tags/3.1.13.zip",
+                project_path,
+                Some("CodeIgniter-3.1.13"),
+            )
+            .await?;
+        }
+        "php_laravel12" => {
+            download_and_extract_zip(
+                "https://github.com/laravel/laravel/archive/refs/heads/11.x.zip",
+                project_path,
+                Some("laravel-11.x"),
+            )
+            .await?;
+            write_laravel_readme(project_path, project_name, "Laravel 12")?;
+        }
+        "php_laravel10" => {
+            download_and_extract_zip(
+                "https://github.com/laravel/laravel/archive/refs/heads/10.x.zip",
+                project_path,
+                Some("laravel-10.x"),
+            )
+            .await?;
+            write_laravel_readme(project_path, project_name, "Laravel 10")?;
+        }
+
+        // ── Node.js ─────────────────────────────────────────────────
+        "node_empty" => {
+            write_text(
+                &project_path.join("index.js"),
+                &node_empty_template(project_name),
+            )?;
+        }
+        "node_express" => {
+            generate_express_template(project_path, project_name, use_type_script)?;
+        }
+        "node_react" => {
+            write_cli_readme(
+                project_path,
+                project_name,
+                "React",
+                "npx create-react-app .",
+                use_type_script,
+            )?;
+        }
+        "node_vue" => {
+            write_cli_readme(
+                project_path,
+                project_name,
+                "Vue 3",
+                "npx create-vue@latest .",
+                use_type_script,
+            )?;
+        }
+        "node_next" => {
+            write_cli_readme(
+                project_path,
+                project_name,
+                "Next.js",
+                "npx create-next-app@latest .",
+                use_type_script,
+            )?;
+        }
+        "node_nest" => {
+            write_cli_readme(
+                project_path,
+                project_name,
+                "NestJS",
+                "npx @nestjs/cli new .",
+                use_type_script,
+            )?;
+        }
+
+        // ── Python ──────────────────────────────────────────────────
+        "python_empty" => {
+            write_text(
+                &project_path.join("main.py"),
+                &python_empty_template(project_name),
+            )?;
+        }
+
+        // ── Java ────────────────────────────────────────────────────
+        "java_empty" => {
+            write_text(
+                &project_path.join("Main.java"),
+                &java_empty_template(project_name),
+            )?;
+        }
+
+        other => {
+            return Err(AppError::InvalidInput(format!(
+                "Template tidak dikenal: {other}"
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+fn write_text(path: &Path, content: &str) -> AppResult<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, content)?;
+    Ok(())
+}
+
+fn extract_embedded_asset(asset_name: &str, dest: &Path) -> AppResult<()> {
+    let reader = Cursor::new(HTML_FRAMEWORKS_ZIP);
+    let mut archive = ZipArchive::new(reader)
+        .map_err(|e| AppError::Internal(format!("Gagal membaca aset template offline: {e}")))?;
+
+    let mut entry = archive.by_name(asset_name).map_err(|e| {
+        AppError::Internal(format!("Aset template '{asset_name}' tidak ditemukan: {e}"))
+    })?;
+
+    let mut buffer = Vec::new();
+    entry.read_to_end(&mut buffer)?;
+
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(dest, buffer)?;
+    Ok(())
+}
+
+async fn download_and_extract_zip(
+    url: &str,
+    dest_path: &Path,
+    extract_subfolder: Option<&str>,
+) -> AppResult<()> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .user_agent("RPL-Studio/6.0")
+        .build()
+        .map_err(|e| AppError::Internal(format!("Gagal membuat HTTP client: {e}")))?;
+
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| AppError::ExecutionFailed(format!("Gagal mengunduh template: {e}")))?;
+
+    if !response.status().is_success() {
+        return Err(AppError::ExecutionFailed(format!(
+            "Gagal mengunduh template (Status {})",
+            response.status().as_u16()
+        )));
+    }
+
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| AppError::ExecutionFailed(format!("Gagal membaca data template: {e}")))?;
+
+    extract_zip_bytes(&bytes, dest_path, extract_subfolder)
+}
+
+fn extract_zip_bytes(
+    bytes: &[u8],
+    dest_path: &Path,
+    extract_subfolder: Option<&str>,
+) -> AppResult<()> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| AppError::ExecutionFailed(format!("Arsip ZIP template tidak valid: {e}")))?;
+
+    let prefix = extract_subfolder.map(|sub| {
+        if sub.ends_with('/') {
+            sub.to_string()
+        } else {
+            format!("{sub}/")
+        }
+    });
+
+    for idx in 0..archive.len() {
+        let mut file = archive
+            .by_index(idx)
+            .map_err(|e| AppError::ExecutionFailed(format!("Gagal membaca isi ZIP: {e}")))?;
+
+        if file.is_dir() {
+            continue;
+        }
+
+        let Some(safe_rel) = file.enclosed_name() else {
+            continue;
+        };
+
+        let raw_name = safe_rel.to_string_lossy().replace('\\', "/");
+        let relative = match &prefix {
+            Some(pref) => match raw_name.strip_prefix(pref) {
+                Some(stripped) if !stripped.is_empty() => stripped.to_string(),
+                _ => continue,
+            },
+            None => raw_name,
+        };
+
+        let rel_path = Path::new(&relative);
+        if rel_path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        {
+            continue;
+        }
+
+        let out_file = dest_path.join(rel_path);
+        if let Some(parent) = out_file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+
+        let mut content = Vec::new();
+        file.read_to_end(&mut content)?;
+        fs::write(&out_file, content)?;
+    }
+
+    Ok(())
+}
+
+async fn configure_wordpress(project_path: &Path, use_sqlite: bool) -> AppResult<()> {
+    if use_sqlite {
+        let wp_content = project_path.join("wp-content");
+        fs::create_dir_all(&wp_content)?;
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .user_agent("RPL-Studio/6.0")
+            .build()
+            .map_err(|e| AppError::Internal(format!("Gagal membuat HTTP client: {e}")))?;
+
+        if let Ok(resp) = client
+            .get("https://raw.githubusercontent.com/aaemnnosttv/wp-sqlite-db/master/src/db.php")
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(bytes) = resp.bytes().await {
+                    fs::write(wp_content.join("db.php"), bytes)?;
+                }
+            }
+        }
+
+        write_text(&project_path.join("wp-config.php"), WP_SQLITE_CONFIG)?;
+    } else {
+        let sample_path = project_path.join("wp-config-sample.php");
+        if sample_path.is_file() {
+            let content = fs::read_to_string(&sample_path)?;
+            let patched = content.replacen(
+                "<?php",
+                "<?php\n// Otomatis ditambahkan oleh RPL Studio (MySQL Mode)\ndefine( 'WP_HOME', 'http://' . $_SERVER['HTTP_HOST'] );\ndefine( 'WP_SITEURL', 'http://' . $_SERVER['HTTP_HOST'] );\n",
+                1,
+            );
+            fs::write(&sample_path, patched)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_laravel_readme(project_path: &Path, project_name: &str, template_name: &str) -> AppResult<()> {
+    let content = format!(
+        "# {project_name}\n\nTemplate: {template_name}\n\nJalankan perintah berikut di terminal:\n1. `composer install`\n2. `cp .env.example .env`\n3. `php artisan key:generate`\n"
+    );
+    write_text(&project_path.join("README_FIRST.md"), &content)
+}
+
+fn write_cli_readme(
+    project_path: &Path,
+    project_name: &str,
+    template_name: &str,
+    cli_command: &str,
+    use_type_script: bool,
+) -> AppResult<()> {
+    let ts_label = if use_type_script { " (TypeScript)" } else { "" };
+    let ts_flag = if use_type_script { " --typescript" } else { "" };
+    let content = format!(
+        "# {project_name}\n\nTemplate: {template_name}{ts_label}\n\nJalankan perintah berikut di terminal untuk mengunduh framework:\n\n```\n{cli_command}{ts_flag}\n```\n"
+    );
+    write_text(&project_path.join("README.md"), &content)
+}
+
+fn generate_express_template(
+    project_path: &Path,
+    project_name: &str,
+    use_type_script: bool,
+) -> AppResult<()> {
+    let pkg_name = project_name.to_lowercase().replace(' ', "-");
+    if use_type_script {
+        let pkg = json!({
+            "name": pkg_name,
+            "version": "1.0.0",
+            "scripts": {
+                "dev": "npx tsx watch src/index.ts",
+                "build": "npx tsc",
+                "start": "node dist/index.js"
+            },
+            "dependencies": {
+                "express": "^4.21.0"
+            },
+            "devDependencies": {
+                "@types/express": "^4.17.21",
+                "@types/node": "^22.0.0",
+                "tsx": "^4.19.0",
+                "typescript": "^5.6.0"
+            }
+        });
+        write_text(
+            &project_path.join("package.json"),
+            &serde_json::to_string_pretty(&pkg).map_err(|e| AppError::Internal(e.to_string()))?,
+        )?;
+
+        let index_ts = format!(
+            r#"import express from "express";
+
+const app = express();
+const PORT = 3000;
+
+app.get("/", (req, res) => {{
+  res.json({{ message: "Halo Dunia dari {project_name}! 🚀" }});
+}});
+
+app.listen(PORT, () => {{
+  console.log(`Server berjalan di http://localhost:${{PORT}}`);
+}});
+"#
+        );
+        write_text(&project_path.join("src/index.ts"), &index_ts)?;
+
+        let tsconfig = json!({
+            "compilerOptions": {
+                "target": "ES2022",
+                "module": "commonjs",
+                "outDir": "./dist",
+                "rootDir": "./src",
+                "strict": true,
+                "esModuleInterop": true
+            },
+            "include": ["src/**/*"]
+        });
+        write_text(
+            &project_path.join("tsconfig.json"),
+            &serde_json::to_string_pretty(&tsconfig)
+                .map_err(|e| AppError::Internal(e.to_string()))?,
+        )?;
+    } else {
+        let pkg = json!({
+            "name": pkg_name,
+            "version": "1.0.0",
+            "scripts": {
+                "dev": "node --watch index.js",
+                "start": "node index.js"
+            },
+            "dependencies": {
+                "express": "^4.21.0"
+            }
+        });
+        write_text(
+            &project_path.join("package.json"),
+            &serde_json::to_string_pretty(&pkg).map_err(|e| AppError::Internal(e.to_string()))?,
+        )?;
+
+        let index_js = format!(
+            r#"const express = require("express");
+
+const app = express();
+const PORT = 3000;
+
+app.get("/", (req, res) => {{
+  res.json({{ message: "Halo Dunia dari {project_name}! 🚀" }});
+}});
+
+app.listen(PORT, () => {{
+  console.log(`Server berjalan di http://localhost:${{PORT}}`);
+}});
+"#
+        );
+        write_text(&project_path.join("index.js"), &index_js)?;
+    }
+
+    let ts_label = if use_type_script { " (TypeScript)" } else { "" };
+    let readme = format!(
+        "# {project_name}\n\nTemplate: Express{ts_label}\n\n## Cara Memulai\n\n1. Jalankan `npm install` di terminal\n2. Jalankan `npm run dev` untuk memulai server\n3. Buka http://localhost:3000 di browser\n"
+    );
+    write_text(&project_path.join("README.md"), &readme)
+}
+
+fn html_empty_template(project_name: &str) -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{project_name}</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <h1>Selamat Datang di {project_name}! 🎉</h1>
+        <p>Edit file <code>index.html</code> untuk memulai.</p>
+    </div>
+</body>
+</html>
+"#
+    )
+}
+
+fn html_bootstrap_template(project_name: &str) -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{project_name}</title>
+    <link href="assets/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body>
+    
+    <script src="assets/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
+"#
+    )
+}
+
+fn html_tailwind_template(project_name: &str) -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{project_name}</title>
+    <script src="assets/js/tailwindcss.js"></script>
+</head>
+<body class="bg-gray-100 p-8">
+    
+</body>
+</html>
+"#
+    )
+}
+
+fn html_bulma_template(project_name: &str) -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{project_name}</title>
+    <link href="assets/css/bulma.min.css" rel="stylesheet">
+</head>
+<body>
+    
+</body>
+</html>
+"#
+    )
+}
+
+fn html_foundation_template(project_name: &str) -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{project_name}</title>
+    <link href="assets/css/foundation.min.css" rel="stylesheet">
+</head>
+<body>
+    
+    <script src="assets/js/foundation.min.js"></script>
+</body>
+</html>
+"#
+    )
+}
+
+fn html_semantic_template(project_name: &str) -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{project_name}</title>
+    <link href="assets/css/semantic.min.css" rel="stylesheet">
+</head>
+<body>
+    
+    <script src="assets/js/semantic.min.js"></script>
+</body>
+</html>
+"#
+    )
+}
+
+fn php_empty_template(project_name: &str) -> String {
+    format!(
+        r#"<?php
+/**
+ * {project_name}
+ * Dibuat dengan RPL Studio
+ */
+
+echo "Halo Dunia dari {project_name}!\n";
+"#
+    )
+}
+
+fn node_empty_template(project_name: &str) -> String {
+    format!(
+        r#"// {project_name}
+// Dibuat dengan RPL Studio
+
+console.log("Halo Dunia dari {project_name}! 🚀");
+"#
+    )
+}
+
+fn python_empty_template(project_name: &str) -> String {
+    format!(
+        r#"# {project_name}
+# Dibuat dengan RPL Studio
+
+def main():
+    print(f"Halo Dunia dari {project_name}! 🐍")
+
+if __name__ == "__main__":
+    main()
+"#
+    )
+}
+
+fn java_empty_template(project_name: &str) -> String {
+    format!(
+        r#"// {project_name}
+// Dibuat dengan RPL Studio
+
+public class Main {{
+    public static void main(String[] args) {{
+        System.out.println("Halo Dunia dari {project_name}! ☕");
+    }}
+}}
+"#
+    )
+}
+
+const CSS_EMPTY_TEMPLATE: &str = r#"* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #1a1a2e;
+    color: #eee;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.container {
+    text-align: center;
+    padding: 2rem;
+}
+
+h1 {
+    font-size: 2rem;
+    margin-bottom: 1rem;
+    background: linear-gradient(135deg, #667eea, #764ba2);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
+code {
+    background: rgba(255, 255, 255, 0.1);
+    padding: 0.2rem 0.5rem;
+    border-radius: 4px;
+    font-size: 0.9em;
+}
+"#;
+
+const WP_SQLITE_CONFIG: &str = r#"<?php
+// Otomatis digenerate oleh RPL Studio (SQLite Mode)
+define( 'WP_HOME', 'http://' . $_SERVER['HTTP_HOST'] );
+define( 'WP_SITEURL', 'http://' . $_SERVER['HTTP_HOST'] );
+
+define( 'DB_NAME', 'sqlite_database' );
+define( 'DB_USER', 'sqlite_user' );
+define( 'DB_PASSWORD', 'sqlite_password' );
+define( 'DB_HOST', 'localhost' );
+define( 'DB_CHARSET', 'utf8mb4' );
+define( 'DB_COLLATE', '' );
+
+define( 'AUTH_KEY',         'rpl_studio_dummy_key_1' );
+define( 'SECURE_AUTH_KEY',  'rpl_studio_dummy_key_2' );
+define( 'LOGGED_IN_KEY',    'rpl_studio_dummy_key_3' );
+define( 'NONCE_KEY',        'rpl_studio_dummy_key_4' );
+define( 'AUTH_SALT',        'rpl_studio_dummy_salt_1' );
+define( 'SECURE_AUTH_SALT', 'rpl_studio_dummy_salt_2' );
+define( 'LOGGED_IN_SALT',   'rpl_studio_dummy_salt_3' );
+define( 'NONCE_SALT',       'rpl_studio_dummy_salt_4' );
+
+$table_prefix = 'wp_';
+define( 'WP_DEBUG', true );
+
+if ( ! defined( 'ABSPATH' ) ) {
+	define( 'ABSPATH', __DIR__ . '/' );
+}
+require_once ABSPATH . 'wp-settings.php';
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("rpl_tpl_test_{label}_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn offline_html_templates_extract_real_bundled_assets() {
+        let root = make_temp_dir("html_offline");
+
+        let rt = tauri::async_runtime::handle();
+        let _ = rt;
+
+        // Directly test offline generation synchronously via futures executor
+        futures_test_block_on(async {
+            for (tpl_id, expected_files) in [
+                ("rakoda_empty", vec!["main.rpl"]),
+                ("html_empty", vec!["index.html", "style.css"]),
+                (
+                    "html_bootstrap",
+                    vec![
+                        "index.html",
+                        "assets/css/bootstrap.min.css",
+                        "assets/js/bootstrap.bundle.min.js",
+                    ],
+                ),
+                ("html_tailwind", vec!["index.html", "assets/js/tailwindcss.js"]),
+                ("html_bulma", vec!["index.html", "assets/css/bulma.min.css"]),
+                (
+                    "html_foundation",
+                    vec![
+                        "index.html",
+                        "assets/css/foundation.min.css",
+                        "assets/js/foundation.min.js",
+                    ],
+                ),
+                (
+                    "html_semantic",
+                    vec![
+                        "index.html",
+                        "assets/css/semantic.min.css",
+                        "assets/js/semantic.min.js",
+                    ],
+                ),
+                ("php_empty", vec!["index.php"]),
+                ("node_empty", vec!["index.js"]),
+                ("python_empty", vec!["main.py"]),
+                ("java_empty", vec!["Main.java"]),
+            ] {
+                let req = CreateProjectRequest {
+                    name: format!("proj_{tpl_id}"),
+                    parent_path: root.to_string_lossy().to_string(),
+                    template_id: tpl_id.to_string(),
+                    use_type_script: false,
+                    use_sqlite: false,
+                };
+                let res = create_project_from_template(&req).await.unwrap();
+                for rel in expected_files {
+                    let p = Path::new(&res.path).join(rel);
+                    assert!(p.is_file(), "expected {rel} for template {tpl_id}");
+                    assert!(fs::metadata(&p).unwrap().len() > 10);
+                }
+            }
+        });
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn express_and_cli_templates_respect_typescript_toggle_and_reject_duplicates() {
+        let root = make_temp_dir("node_ts");
+
+        futures_test_block_on(async {
+            let ts_req = CreateProjectRequest {
+                name: "api_ts".to_string(),
+                parent_path: root.to_string_lossy().to_string(),
+                template_id: "node_express".to_string(),
+                use_type_script: true,
+                use_sqlite: false,
+            };
+            let res = create_project_from_template(&ts_req).await.unwrap();
+            assert!(Path::new(&res.path).join("src/index.ts").is_file());
+            assert!(Path::new(&res.path).join("tsconfig.json").is_file());
+
+            // Duplicate must fail
+            let dup = create_project_from_template(&ts_req).await;
+            assert!(dup.is_err());
+
+            // Invalid name must fail
+            let bad = create_project_from_template(&CreateProjectRequest {
+                name: "../escape".to_string(),
+                parent_path: root.to_string_lossy().to_string(),
+                template_id: "rakoda_empty".to_string(),
+                use_type_script: false,
+                use_sqlite: false,
+            })
+            .await;
+            assert!(bad.is_err());
+
+            // React CLI README includes --typescript flag
+            let react = create_project_from_template(&CreateProjectRequest {
+                name: "web_react".to_string(),
+                parent_path: root.to_string_lossy().to_string(),
+                template_id: "node_react".to_string(),
+                use_type_script: true,
+                use_sqlite: false,
+            })
+            .await
+            .unwrap();
+            let readme = fs::read_to_string(Path::new(&react.path).join("README.md")).unwrap();
+            assert!(readme.contains("npx create-react-app . --typescript"));
+        });
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn detect_installed_runtimes_finds_matching_runtime_binaries() {
+        let root = make_temp_dir("runtimes");
+        let php_bin_dir = root.join("runtimes/php-8.3.10/bin");
+        fs::create_dir_all(&php_bin_dir).unwrap();
+        let php_bin = if cfg!(windows) { "php.exe" } else { "php" };
+        fs::write(php_bin_dir.join(php_bin), b"fake-php").unwrap();
+
+        let detected = detect_installed_runtimes(&root);
+        assert_eq!(detected, vec!["php".to_string()]);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn futures_test_block_on<F: std::future::Future>(fut: F) -> F::Output {
+        tauri::async_runtime::block_on(fut)
+    }
+}

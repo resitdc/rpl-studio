@@ -32,6 +32,9 @@ pub fn run() {
             features::fs_search::commands::search_workspace,
             features::fs_search::commands::search_replace_all,
             features::project_archive::commands::project_export_zip,
+            features::project_templates::commands::project_get_default_dir,
+            features::project_templates::commands::project_detect_installed_runtimes,
+            features::project_templates::commands::project_create_from_template,
             features::rakoda_runner::commands::rakoda_execute,
         ])
         .run(tauri::generate_context!())
