@@ -3,7 +3,7 @@ export interface CommandDefinition {
   title: string;
   category?: string;
   shortcut?: string;
-  handler: (...args: unknown[]) => void | Promise<void>;
+  handler: (...args: unknown[]) => unknown;
 }
 
 class CommandRegistry {
@@ -19,12 +19,12 @@ class CommandRegistry {
     };
   }
 
-  async execute(id: string, ...args: unknown[]): Promise<void> {
+  async execute<T = void>(id: string, ...args: unknown[]): Promise<T> {
     const cmd = this.commands.get(id);
     if (!cmd) {
       throw new Error(`[CommandRegistry] Command not found: ${id}`);
     }
-    await cmd.handler(...args);
+    return (await cmd.handler(...args)) as T;
   }
 
   list(): CommandDefinition[] {

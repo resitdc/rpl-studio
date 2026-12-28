@@ -6,7 +6,10 @@ import {
 } from './components/EditorStatusBarItems';
 import { EditorTitleBarActions } from './components/EditorTitleBarActions';
 import { EditorWorkspace } from './components/EditorWorkspace';
-import { insertTextAtMonacoCursor } from './services/monaco-bridge';
+import {
+  getLiveDocumentContent,
+  insertTextAtMonacoCursor,
+} from './services/monaco-bridge';
 import { useEditorStore } from './store/editor-store';
 
 let disposers: Array<() => void> = [];
@@ -72,10 +75,42 @@ export const editorFeature: FeatureModule = {
       category: 'Editor',
       handler: () => useEditorStore.getState().zoomOut(),
     },
+    {
+      id: 'editor.getActiveDocument',
+      title: 'Ambil Dokumen Aktif',
+      category: 'Editor',
+      handler: () => {
+        const state = useEditorStore.getState();
+        if (!state.activePath) return null;
+        const tab = state.tabs.find((t) => t.path === state.activePath);
+        if (!tab) return null;
+        return {
+          path: tab.path,
+          fileName: tab.fileName,
+          language: tab.language,
+          content: getLiveDocumentContent(tab.path),
+        };
+      },
+    },
   ],
   onInit: () => {
     for (const dispose of disposers) dispose();
+    let prevActivePath: string | null = null;
+    const unsubStore = useEditorStore.subscribe((state) => {
+      if (state.activePath === prevActivePath) return;
+      prevActivePath = state.activePath;
+      const tab = state.activePath
+        ? state.tabs.find((t) => t.path === state.activePath) ?? null
+        : null;
+      eventBus.emit('editor:activeFileChanged', {
+        path: tab?.path ?? null,
+        fileName: tab?.fileName ?? null,
+        language: tab?.language ?? null,
+      });
+    });
+
     disposers = [
+      unsubStore,
       eventBus.on('file:openRequested', ({ path, line }) => {
         void useEditorStore.getState().openFile(path, line);
       }),

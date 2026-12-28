@@ -39,6 +39,11 @@ export interface StudioEventMap {
   'terminal:open': undefined;
   'terminal:toggle': undefined;
   'editor:insertText': { text: string };
+  'editor:activeFileChanged': {
+    path: string | null;
+    fileName: string | null;
+    language: string | null;
+  };
   'browser:openUrl': { url: string };
   'rakoda:executed': { output: string; durationMs: number };
   'notification:show': { level: 'info' | 'success' | 'warning' | 'error'; message: string };
