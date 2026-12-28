@@ -135,3 +135,7 @@ eventBus.on('terminal:write', ({ openPanel }) => {
 eventBus.on('browser:openUrl', () => {
   useLayoutStore.setState({ activeWorkspaceId: 'browser.workspace' });
 });
+
+eventBus.on('database:openSqliteFile', () => {
+  useLayoutStore.setState({ activeWorkspaceId: 'database.workspace' });
+});
