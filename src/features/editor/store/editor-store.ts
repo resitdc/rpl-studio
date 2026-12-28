@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { eventBus } from '@/core/events';
 import { TauriIpcError } from '@/core/ipc';
+import { useFeatureRegistry } from '@/core/registry';
 import { detectLanguageFromPath } from '@/lib/monaco';
 import {
   findWorkspaceEntryFile,
@@ -27,6 +28,33 @@ const MAX_FONT_SIZE = 48;
 
 const MAX_RESIDENT_CLEAN_TABS_NORMAL = 6;
 const MAX_RESIDENT_CLEAN_TABS_LOW_END = 2;
+const UNSUPPORTED_BINARY_EXTS = new Set([
+  'zip',
+  'tar',
+  'gz',
+  'exe',
+  'dll',
+  'so',
+  'dylib',
+]);
+
+function extractExtension(filePath: string): string {
+  const name = filePath.split(/[\\/]/).pop() ?? filePath;
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return '';
+  return name.slice(dot + 1).toLowerCase();
+}
+
+function extractFileName(filePath: string): string {
+  return filePath.split(/[\\/]/).pop() ?? filePath;
+}
+
+function findCustomViewerForPath(filePath: string) {
+  const ext = extractExtension(filePath);
+  if (!ext) return null;
+  const viewers = useFeatureRegistry.getState().fileViewers;
+  return viewers.find((v) => v.extensions.includes(ext)) ?? null;
+}
 const LARGE_FILE_BYTES_FALLBACK = 512 * 1024;
 const LARGE_FILE_LINES_FALLBACK = 10_000;
 const LARGE_LINE_LENGTH_FALLBACK = 4_000;
@@ -98,7 +126,9 @@ function hibernateExcessCleanTabs(
     ? MAX_RESIDENT_CLEAN_TABS_LOW_END
     : MAX_RESIDENT_CLEAN_TABS_NORMAL;
 
-  const loadedClean = tabs.filter((t) => t.isLoaded && !t.isModified);
+  const loadedClean = tabs.filter(
+    (t) => t.isLoaded && !t.isModified && !t.viewerId,
+  );
   if (loadedClean.length <= maxResidentClean) return tabs;
 
   const candidates = loadedClean
@@ -175,6 +205,45 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ),
         }));
       }
+      return;
+    }
+
+    // Check registered custom file viewers (Image, PDF, Spreadsheet) first
+    const customViewer = findCustomViewerForPath(path);
+    if (customViewer) {
+      const viewerTab: EditorTab = {
+        path,
+        fileName: extractFileName(path),
+        isModified: false,
+        isLoaded: true,
+        sizeBytes: 0,
+        lineCount: 0,
+        isLargeFile: false,
+        language: customViewer.id,
+        languageLabel: customViewer.label,
+        viewerId: customViewer.id,
+        lastAccessedSeq: nextAccessSeq(),
+        pendingLineJump: null,
+        revision: 1,
+      };
+      set((state) => {
+        if (state.tabs.some((t) => t.path === path)) {
+          return { activePath: path, isLoadingActiveTab: false, errorMessage: null };
+        }
+        return {
+          tabs: [...state.tabs, viewerTab],
+          activePath: path,
+          activeCursorLine: 1,
+          activeCursorColumn: 1,
+          isLoadingActiveTab: false,
+          errorMessage: null,
+        };
+      });
+      return;
+    }
+
+    // Ignore unsupported binary files gracefully (matching Flutter parity)
+    if (UNSUPPORTED_BINARY_EXTS.has(extractExtension(path))) {
       return;
     }
 
@@ -367,7 +436,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   saveTab: async (path) => {
     const tab = get().tabs.find((t) => t.path === path);
-    if (!tab || !tab.isLoaded) return false;
+    if (!tab || !tab.isLoaded || tab.viewerId) return false;
 
     const liveContent = getLiveDocumentContent(path);
     try {

@@ -51,6 +51,19 @@ export interface OverlayContribution {
   component: ComponentType;
 }
 
+export interface CustomFileViewerProps {
+  path: string;
+  fileName: string;
+}
+
+export interface CustomFileViewerContribution {
+  id: string;
+  extensions: string[];
+  label: string;
+  order?: number;
+  component: ComponentType<CustomFileViewerProps>;
+}
+
 /**
  * Every feature under `src/features/<name>/index.tsx` exports a single `FeatureModule`.
  * Adding or removing a feature only requires registering/unregistering it in `src/app/bootstrap.ts`.
@@ -67,6 +80,7 @@ export interface FeatureModule {
   bottomAccessories?: OverlayContribution[];
   statusBarItems?: StatusBarContribution[];
   overlays?: OverlayContribution[];
+  fileViewers?: CustomFileViewerContribution[];
   commands?: CommandDefinition[];
   onInit?: () => void | Promise<void>;
   onDispose?: () => void;

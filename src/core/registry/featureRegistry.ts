@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { commandRegistry } from '@/core/commands';
 import type {
   BottomPanelContribution,
+  CustomFileViewerContribution,
   FeatureModule,
   MainViewContribution,
   OverlayContribution,
@@ -23,6 +24,7 @@ interface FeatureRegistryState {
   bottomAccessories: OverlayContribution[];
   statusBarItems: StatusBarContribution[];
   overlays: OverlayContribution[];
+  fileViewers: CustomFileViewerContribution[];
   registerFeature: (feature: FeatureModule) => void;
   unregisterFeature: (featureId: string) => void;
 }
@@ -45,6 +47,7 @@ function buildRegistryCollections(features: FeatureModule[]) {
     bottomAccessories: features.flatMap((f) => f.bottomAccessories ?? []).sort(byOrder),
     statusBarItems: features.flatMap((f) => f.statusBarItems ?? []).sort(byOrder),
     overlays: features.flatMap((f) => f.overlays ?? []).sort(byOrder),
+    fileViewers: features.flatMap((f) => f.fileViewers ?? []).sort(byOrder),
   };
 }
 
@@ -59,6 +62,7 @@ export const useFeatureRegistry = create<FeatureRegistryState>((set, get) => ({
   bottomAccessories: [],
   statusBarItems: [],
   overlays: [],
+  fileViewers: [],
 
   registerFeature: (feature) => {
     if (get().features.some((f) => f.id === feature.id)) {

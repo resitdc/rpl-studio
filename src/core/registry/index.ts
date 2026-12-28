@@ -1,6 +1,8 @@
 export { useFeatureRegistry } from './featureRegistry';
 export type {
   BottomPanelContribution,
+  CustomFileViewerContribution,
+  CustomFileViewerProps,
   FeatureModule,
   MainViewContribution,
   OverlayContribution,

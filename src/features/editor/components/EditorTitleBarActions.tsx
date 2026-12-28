@@ -5,14 +5,18 @@ import { useEditorStore } from '../store/editor-store';
 import styles from './EditorTitleBarActions.module.scss';
 
 export function EditorTitleBarActions() {
-  const hasActiveTab = useEditorStore((s) => Boolean(s.activePath));
+  const hasEditableTab = useEditorStore((s) => {
+    if (!s.activePath) return false;
+    const tab = s.tabs.find((t) => t.path === s.activePath);
+    return Boolean(tab && !tab.viewerId);
+  });
   const isModified = useEditorStore((s) => {
     if (!s.activePath) return false;
     return s.tabs.find((t) => t.path === s.activePath)?.isModified ?? false;
   });
   const saveActiveTab = useEditorStore((s) => s.saveActiveTab);
 
-  if (!hasActiveTab) return null;
+  if (!hasEditableTab) return null;
 
   return (
     <div className={styles.actions}>

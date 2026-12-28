@@ -83,7 +83,7 @@ export const editorFeature: FeatureModule = {
         const state = useEditorStore.getState();
         if (!state.activePath) return null;
         const tab = state.tabs.find((t) => t.path === state.activePath);
-        if (!tab) return null;
+        if (!tab || tab.viewerId) return null;
         return {
           path: tab.path,
           fileName: tab.fileName,
@@ -103,9 +103,9 @@ export const editorFeature: FeatureModule = {
         ? state.tabs.find((t) => t.path === state.activePath) ?? null
         : null;
       eventBus.emit('editor:activeFileChanged', {
-        path: tab?.path ?? null,
-        fileName: tab?.fileName ?? null,
-        language: tab?.language ?? null,
+        path: tab && !tab.viewerId ? tab.path : null,
+        fileName: tab && !tab.viewerId ? tab.fileName : null,
+        language: tab && !tab.viewerId ? tab.language : null,
       });
     });
 

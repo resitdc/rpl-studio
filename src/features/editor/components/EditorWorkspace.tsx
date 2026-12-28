@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { createElement, lazy, Suspense, useEffect } from 'react';
 import { Code2 } from 'lucide-react';
 import { Button, Modal } from '@/components/ui';
+import { useFeatureRegistry } from '@/core/registry';
 import { useEditorStore } from '../store/editor-store';
 import { EditorTabBar } from './EditorTabBar';
 import styles from './EditorWorkspace.module.scss';
@@ -9,6 +10,7 @@ import styles from './EditorWorkspace.module.scss';
 const MonacoPane = lazy(() => import('./MonacoPane'));
 
 export function EditorWorkspace() {
+  const fileViewers = useFeatureRegistry((s) => s.fileViewers);
   const tabs = useEditorStore((s) => s.tabs);
   const activePath = useEditorStore((s) => s.activePath);
   const isLoadingActiveTab = useEditorStore((s) => s.isLoadingActiveTab);
@@ -30,6 +32,9 @@ export function EditorWorkspace() {
   const clearError = useEditorStore((s) => s.clearError);
 
   const activeTab = activePath ? tabs.find((t) => t.path === activePath) ?? null : null;
+  const activeViewer = activeTab?.viewerId
+    ? fileViewers.find((v) => v.id === activeTab.viewerId) ?? null
+    : null;
   const pendingCloseTab = pendingClosePath
     ? tabs.find((t) => t.path === pendingClosePath) ?? null
     : null;
@@ -77,7 +82,13 @@ export function EditorWorkspace() {
 
       <div className={styles.editorArea}>
         {activeTab ? (
-          isLoadingActiveTab || !activeTab.isLoaded ? (
+          activeViewer ? (
+            createElement(activeViewer.component, {
+              key: activeTab.path,
+              path: activeTab.path,
+              fileName: activeTab.fileName,
+            })
+          ) : isLoadingActiveTab || !activeTab.isLoaded ? (
             <div className={styles.loadingState}>Memuat file...</div>
           ) : (
             <Suspense
