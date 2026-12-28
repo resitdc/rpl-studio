@@ -127,6 +127,8 @@ export interface DatabaseState {
     schema?: string;
     table: string;
   } | null;
+  deleteRowTabId: string | null;
+  cellPreview: { column: string; value: string } | null;
 
   errorMessage: string | null;
   toastMessage: string | null;
@@ -207,7 +209,12 @@ export interface DatabaseState {
   openEditRowModal: (tabId: string) => void;
   closeRowModal: () => void;
   submitRowModal: (values: Record<string, string>) => Promise<boolean>;
+  requestDeleteSelectedRow: (tabId: string) => void;
+  cancelDeleteSelectedRow: () => void;
+  confirmDeleteSelectedRow: () => Promise<void>;
   deleteSelectedRow: (tabId: string) => Promise<void>;
+  openCellPreview: (column: string, value: string) => void;
+  closeCellPreview: () => void;
 
   clearQueryHistory: () => Promise<void>;
 }

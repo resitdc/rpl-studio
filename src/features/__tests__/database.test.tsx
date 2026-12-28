@@ -27,6 +27,8 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
       createTableModal: null,
       rowModal: null,
       dropTableTarget: null,
+      deleteRowTabId: null,
+      cellPreview: null,
       errorMessage: null,
       toastMessage: null,
     });
@@ -68,15 +70,23 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
       expect(useLayoutStore.getState().activeWorkspaceId).toBe(
         'database.workspace',
       );
-      expect(screen.getByText('sekolah.sqlite')).toBeInTheDocument();
+      expect(screen.getAllByText('sekolah.sqlite').length).toBeGreaterThanOrEqual(1);
       expect(screen.getByRole('button', { name: 'Buat Tabel' })).toBeInTheDocument();
     });
 
-    // Open Visual Create Table modal
+    // Open Visual Create Table modal & test Length field + live DDL preview
     fireEvent.click(screen.getByRole('button', { name: 'Buat Tabel' }));
     fireEvent.change(screen.getByLabelText('Nama Tabel'), {
       target: { value: 'siswa' },
     });
+    fireEvent.change(screen.getByLabelText('Tipe data kolom 2'), {
+      target: { value: 'VARCHAR' },
+    });
+    fireEvent.change(screen.getByLabelText('Panjang kolom 2'), {
+      target: { value: '120' },
+    });
+    expect(screen.getByText(/CREATE TABLE "siswa"/i)).toBeInTheDocument();
+    expect(screen.getByText(/VARCHAR\(120\)/i)).toBeInTheDocument();
     await act(async () => {
       const btns = screen.getAllByRole('button', { name: 'Buat Tabel' });
       fireEvent.click(btns[btns.length - 1]!);
@@ -90,7 +100,7 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
         'siswa',
         expect.arrayContaining([
           expect.objectContaining({ name: 'id', primaryKey: true, autoIncrement: true }),
-          expect.objectContaining({ name: 'nama', notNull: true }),
+          expect.objectContaining({ name: 'nama', dataType: 'VARCHAR(120)', notNull: true }),
         ]),
       );
       expect(listTablesSpy).toHaveBeenCalledTimes(3);
@@ -165,9 +175,20 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
         totalCount: 25,
         hasMore: false,
         isResultSet: true,
+      })
+      .mockResolvedValue({
+        columns: ['id', 'name'],
+        rows: [],
+        affectedRows: 0,
+        durationMs: 2,
+        totalCount: 24,
+        hasMore: false,
+        isResultSet: true,
       });
 
     const updateRowSpy = vi.spyOn(dbIpc, 'updateRowIpc').mockResolvedValue(1);
+    const deleteRowSpy = vi.spyOn(dbIpc, 'deleteRowIpc').mockResolvedValue(1);
+    vi.spyOn(dbIpc, 'saveQueryHistoryIpc').mockResolvedValue(undefined);
 
     render(<App />);
 
@@ -181,6 +202,26 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
       expect(screen.getByText('Ayu')).toBeInTheDocument();
       expect(screen.getByText(/Limit 20/)).toBeInTheDocument();
     });
+
+    // Filter rows live & clear filter
+    const filterInput = screen.getByLabelText('Filter baris tabel');
+    fireEvent.change(filterInput, { target: { value: 'Budi' } });
+    expect(screen.queryByText('Ayu')).not.toBeInTheDocument();
+    expect(screen.getByText('Budi')).toBeInTheDocument();
+    fireEvent.change(filterInput, { target: { value: '' } });
+    expect(screen.getByText('Ayu')).toBeInTheDocument();
+
+    // Sort by name column descending
+    const nameHeader = screen.getByText('name');
+    fireEvent.click(nameHeader); // asc
+    fireEvent.click(nameHeader); // desc
+    const bodyRows = Array.from(document.querySelectorAll('tbody tr'));
+    expect(bodyRows[0]?.textContent).toContain('Budi');
+
+    // Double-click cell opens Cell Inspector modal
+    fireEvent.doubleClick(screen.getByText('Budi'));
+    expect(screen.getByText('Nilai Kolom: name')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Tutup' })[0]!);
 
     // Next button MUST be enabled in Low-End Mode when hasMore === true
     const nextBtn = screen.getByLabelText('Halaman Berikutnya');
@@ -211,6 +252,17 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
       { id: 21 },
       { id: 21, name: 'Zara Updated' },
     );
+
+    // Select row and confirm Delete Row modal
+    fireEvent.click(screen.getByText('Zara Updated'));
+    fireEvent.click(screen.getByRole('button', { name: /Delete Row/i }));
+    expect(screen.getByText('Hapus Baris?')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Hapus Baris' }));
+    });
+    expect(deleteRowSpy).toHaveBeenCalledWith(conn, 'main', null, 'users', {
+      id: 21,
+    });
 
     // Switch to Structure sub-tab
     fireEvent.click(screen.getByRole('button', { name: 'Structure' }));
@@ -247,9 +299,9 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
 
     render(<App />);
 
-    // Open SQL Editor from connection action button
+    // Open SQL Editor from connection action button (lazy Monaco pane)
     fireEvent.click(screen.getByLabelText('SQL Editor School DB'));
-    const sqlBox = screen.getByLabelText('SQL Editor');
+    const sqlBox = await screen.findByTestId('monaco-editor-mock');
     fireEvent.change(sqlBox, { target: { value: 'SELECT COUNT(*) AS total FROM stu' } });
 
     // Autocomplete suggests `students` table
@@ -275,5 +327,49 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
       fireEvent.click(screen.getByRole('button', { name: /Clear History/i }));
     });
     expect(screen.getByText('Belum ada riwayat query.')).toBeInTheDocument();
+  });
+
+  it('resolves relative SQLite filenames into project directory and supports right-click tree context menu', async () => {
+    const saveConnSpy = vi
+      .spyOn(dbIpc, 'saveConnectionsIpc')
+      .mockResolvedValue(undefined);
+    vi.spyOn(dbIpc, 'listDatabasesIpc').mockResolvedValue(['main']);
+    vi.spyOn(dbIpc, 'listTablesIpc').mockResolvedValue(['kelas']);
+
+    render(<App />);
+
+    // Open New Connection dialog from sidebar header
+    fireEvent.click(screen.getByLabelText('Tambah Koneksi'));
+    fireEvent.change(screen.getByLabelText('Nama Koneksi'), {
+      target: { value: 'DB Lokal' },
+    });
+    fireEvent.change(screen.getByLabelText(/Nama File SQLite/i), {
+      target: { value: 'akademik' },
+    });
+    expect(screen.getByText('/demo-db/akademik.db')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    });
+
+    await waitFor(() => {
+      expect(saveConnSpy).toHaveBeenCalledWith(
+        '/demo-db',
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: 'DB Lokal',
+            engine: 'sqlite',
+            filePath: '/demo-db/akademik.db',
+          }),
+        ]),
+      );
+    });
+
+    // Right-click connection node in tree to open context menu
+    const connNode = screen.getByTitle('DB Lokal');
+    fireEvent.contextMenu(connNode);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Open SQL Editor' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Edit Connection' })).toBeInTheDocument();
   });
 });

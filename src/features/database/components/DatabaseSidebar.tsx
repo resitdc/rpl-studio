@@ -1,6 +1,8 @@
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Code2,
   Database,
   History,
   Layers,
@@ -14,13 +16,17 @@ import {
 import { Button } from '@/components/ui';
 import { cn } from '@/utils/cn';
 import { tableKey, useDatabaseStore } from '../store/database-store';
-import type { DbEngine } from '../types/database.types';
+import type { DbConnectionConfig } from '../types/database.types';
 import styles from './DatabaseWorkspace.module.scss';
 
-function engineClass(engine: DbEngine): string | undefined {
-  if (engine === 'sqlite') return styles.engineIconSqlite;
-  if (engine === 'mysql') return styles.engineIconMysql;
-  return styles.engineIconPostgres;
+interface ContextMenuState {
+  x: number;
+  y: number;
+  kind: 'connection' | 'database' | 'schema' | 'table';
+  connection: DbConnectionConfig;
+  database?: string;
+  schema?: string;
+  table?: string;
 }
 
 export function DatabaseSidebar() {
@@ -45,20 +51,45 @@ export function DatabaseSidebar() {
   const openCreateTableModal = useDatabaseStore((s) => s.openCreateTableModal);
   const requestDropTable = useDatabaseStore((s) => s.requestDropTable);
 
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!ctxMenu || !menuRef.current) return;
+    const maxX = Math.max(8, window.innerWidth - 210);
+    const maxY = Math.max(8, window.innerHeight - 260);
+    menuRef.current.style.setProperty('--ctx-x', `${Math.min(ctxMenu.x, maxX)}px`);
+    menuRef.current.style.setProperty('--ctx-y', `${Math.min(ctxMenu.y, maxY)}px`);
+  }, [ctxMenu]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', close);
+    };
+  }, [ctxMenu]);
+
+  const openContextMenu = (
+    e: MouseEvent,
+    payload: Omit<ContextMenuState, 'x' | 'y'>,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setCtxMenu({ ...payload, x: e.clientX, y: e.clientY });
+  };
+
   return (
     <aside className={styles.sidebar} aria-label="Database Explorer">
       <div className={styles.sidebarHeader}>
-        <span className={styles.sidebarTitle}>DATABASE</span>
+        <div className={styles.sidebarTitleGroup}>
+          <Database size={14} className={styles.connIcon} />
+          <span className={styles.sidebarTitle}>DATABASE</span>
+        </div>
         <div className={styles.sidebarActions}>
-          <button
-            type="button"
-            className={styles.iconBtn}
-            title="Query History"
-            aria-label="Query History"
-            onClick={() => openQueryHistoryTab()}
-          >
-            <History size={14} />
-          </button>
           <button
             type="button"
             className={styles.iconBtn}
@@ -68,12 +99,22 @@ export function DatabaseSidebar() {
           >
             <Plus size={14} />
           </button>
+          <button
+            type="button"
+            className={styles.iconBtn}
+            title="Query History"
+            aria-label="Query History"
+            onClick={() => openQueryHistoryTab()}
+          >
+            <History size={14} />
+          </button>
         </div>
       </div>
 
       <div className={styles.treeScroll} role="tree" aria-label="Database Tree">
         {connections.length === 0 ? (
           <div className={styles.emptySidebar}>
+            <Database size={36} className={styles.emptySidebarIcon} />
             <span>Belum ada koneksi database.</span>
             <Button
               size="sm"
@@ -95,7 +136,15 @@ export function DatabaseSidebar() {
                   role="treeitem"
                   aria-expanded={connOpen}
                   className={cn(styles.treeRow, styles.depth0)}
-                  onClick={() => void toggleConnectionNode(conn.id)}
+                  onClick={() => {
+                    void toggleConnectionNode(conn.id);
+                    if (conn.engine === 'sqlite') {
+                      void openDatabaseInfoTab(conn.id, 'main');
+                    }
+                  }}
+                  onContextMenu={(e) =>
+                    openContextMenu(e, { kind: 'connection', connection: conn })
+                  }
                 >
                   <span className={styles.chevron}>
                     {connOpen ? (
@@ -104,9 +153,12 @@ export function DatabaseSidebar() {
                       <ChevronRight size={13} />
                     )}
                   </span>
-                  <Database size={14} className={engineClass(conn.engine)} />
+                  <Database size={14} className={styles.connIcon} />
                   <span className={styles.nodeLabel} title={conn.name}>
                     {conn.name}
+                  </span>
+                  <span className={styles.enginePill}>
+                    {conn.engine.toUpperCase()}
                   </span>
                   <span
                     className={styles.rowHoverActions}
@@ -182,6 +234,13 @@ export function DatabaseSidebar() {
                                 void openDatabaseInfoTab(conn.id, dbName);
                               }
                             }}
+                            onContextMenu={(e) =>
+                              openContextMenu(e, {
+                                kind: 'database',
+                                connection: conn,
+                                database: dbName,
+                              })
+                            }
                           >
                             <span className={styles.chevron}>
                               {dbOpen ? (
@@ -190,7 +249,7 @@ export function DatabaseSidebar() {
                                 <ChevronRight size={13} />
                               )}
                             </span>
-                            <Database size={13} />
+                            <Database size={13} className={styles.dbIcon} />
                             <span className={styles.nodeLabel}>{dbName}</span>
                             <span
                               className={styles.rowHoverActions}
@@ -258,6 +317,14 @@ export function DatabaseSidebar() {
                                           schemaName,
                                         );
                                       }}
+                                      onContextMenu={(e) =>
+                                        openContextMenu(e, {
+                                          kind: 'schema',
+                                          connection: conn,
+                                          database: dbName,
+                                          schema: schemaName,
+                                        })
+                                      }
                                     >
                                       <span className={styles.chevron}>
                                         {schemaOpen ? (
@@ -266,7 +333,10 @@ export function DatabaseSidebar() {
                                           <ChevronRight size={13} />
                                         )}
                                       </span>
-                                      <Layers size={13} />
+                                      <Layers
+                                        size={13}
+                                        className={styles.schemaIcon}
+                                      />
                                       <span className={styles.nodeLabel}>
                                         {schemaName}
                                       </span>
@@ -289,36 +359,22 @@ export function DatabaseSidebar() {
                                                 schemaName,
                                               )
                                             }
+                                            onContextMenu={(e) =>
+                                              openContextMenu(e, {
+                                                kind: 'table',
+                                                connection: conn,
+                                                database: dbName,
+                                                schema: schemaName,
+                                                table: tbl,
+                                              })
+                                            }
                                           >
-                                            <Table2 size={13} />
+                                            <Table2
+                                              size={13}
+                                              className={styles.tableIcon}
+                                            />
                                             <span className={styles.nodeLabel}>
                                               {tbl}
-                                            </span>
-                                            <span
-                                              className={styles.rowHoverActions}
-                                              onClick={(e) =>
-                                                e.stopPropagation()
-                                              }
-                                            >
-                                              <button
-                                                type="button"
-                                                className={cn(
-                                                  styles.iconBtn,
-                                                  styles.iconBtnDanger,
-                                                )}
-                                                title="Drop Table"
-                                                aria-label={`Drop ${tbl}`}
-                                                onClick={() =>
-                                                  requestDropTable({
-                                                    connectionId: conn.id,
-                                                    database: dbName,
-                                                    schema: schemaName,
-                                                    table: tbl,
-                                                  })
-                                                }
-                                              >
-                                                <Trash2 size={12} />
-                                              </button>
                                             </span>
                                           </div>
                                         ))
@@ -342,8 +398,19 @@ export function DatabaseSidebar() {
                                   onClick={() =>
                                     void openTableDataTab(conn.id, dbName, tbl)
                                   }
+                                  onContextMenu={(e) =>
+                                    openContextMenu(e, {
+                                      kind: 'table',
+                                      connection: conn,
+                                      database: dbName,
+                                      table: tbl,
+                                    })
+                                  }
                                 >
-                                  <Table2 size={13} />
+                                  <Table2
+                                    size={13}
+                                    className={styles.tableIcon}
+                                  />
                                   <span className={styles.nodeLabel}>
                                     {tbl}
                                   </span>
@@ -399,6 +466,163 @@ export function DatabaseSidebar() {
           })
         )}
       </div>
+
+      {/* Right-Click Context Menu matching Flutter DBeaver-style node menu */}
+      {ctxMenu ? (
+        <div
+          ref={menuRef}
+          className={styles.contextMenu}
+          role="menu"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.ctxItem}
+            onClick={() => {
+              openQueryHistoryTab(ctxMenu.connection.id);
+              setCtxMenu(null);
+            }}
+          >
+            <History size={13} />
+            <span>Query History</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.ctxItem}
+            onClick={() => {
+              openSqlEditorTab(
+                ctxMenu.connection.id,
+                ctxMenu.database ??
+                  (ctxMenu.connection.engine === 'sqlite' ? 'main' : ''),
+                ctxMenu.schema,
+              );
+              setCtxMenu(null);
+            }}
+          >
+            <Code2 size={13} />
+            <span>Open SQL Editor</span>
+          </button>
+
+          {ctxMenu.kind === 'database' || ctxMenu.kind === 'schema' ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.ctxItem}
+              onClick={() => {
+                openCreateTableModal({
+                  connectionId: ctxMenu.connection.id,
+                  database: ctxMenu.database ?? 'main',
+                  schema: ctxMenu.schema,
+                });
+                setCtxMenu(null);
+              }}
+            >
+              <Plus size={13} className={styles.tableIcon} />
+              <span>Create Table</span>
+            </button>
+          ) : null}
+
+          {ctxMenu.kind === 'table' && ctxMenu.table ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.ctxItem}
+                onClick={() => {
+                  void openTableDataTab(
+                    ctxMenu.connection.id,
+                    ctxMenu.database ?? 'main',
+                    ctxMenu.table!,
+                    ctxMenu.schema,
+                  );
+                  setCtxMenu(null);
+                }}
+              >
+                <Table2 size={13} className={styles.tableIcon} />
+                <span>View Data</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.ctxItem}
+                onClick={() => {
+                  void openTableStructureTab(
+                    ctxMenu.connection.id,
+                    ctxMenu.database ?? 'main',
+                    ctxMenu.table!,
+                    ctxMenu.schema,
+                  );
+                  setCtxMenu(null);
+                }}
+              >
+                <Layers size={13} className={styles.schemaIcon} />
+                <span>View Structure</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={cn(styles.ctxItem, styles.ctxItemDanger)}
+                onClick={() => {
+                  requestDropTable({
+                    connectionId: ctxMenu.connection.id,
+                    database: ctxMenu.database ?? 'main',
+                    schema: ctxMenu.schema,
+                    table: ctxMenu.table!,
+                  });
+                  setCtxMenu(null);
+                }}
+              >
+                <Trash2 size={13} />
+                <span>Drop Table</span>
+              </button>
+            </>
+          ) : null}
+
+          {ctxMenu.kind === 'connection' ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.ctxItem}
+                onClick={() => {
+                  openConnectionModal(ctxMenu.connection);
+                  setCtxMenu(null);
+                }}
+              >
+                <Pencil size={13} />
+                <span>Edit Connection</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={cn(styles.ctxItem, styles.ctxItemDanger)}
+                onClick={() => {
+                  void deleteConnection(ctxMenu.connection.id);
+                  setCtxMenu(null);
+                }}
+              >
+                <Trash2 size={13} />
+                <span>Delete Connection</span>
+              </button>
+            </>
+          ) : null}
+
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.ctxItem}
+            onClick={() => {
+              void refreshConnection(ctxMenu.connection.id);
+              setCtxMenu(null);
+            }}
+          >
+            <RefreshCw size={13} />
+            <span>Refresh</span>
+          </button>
+        </div>
+      ) : null}
     </aside>
   );
 }

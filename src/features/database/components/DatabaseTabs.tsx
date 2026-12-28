@@ -1,11 +1,19 @@
-import { useMemo, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Code2,
+  Download,
+  Info,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  Search,
   Table2,
   Terminal,
   Trash2,
@@ -14,6 +22,8 @@ import { cn } from '@/utils/cn';
 import { tableKey, useDatabaseStore } from '../store/database-store';
 import type { ColumnInfo, DbTab } from '../types/database.types';
 import styles from './DatabaseWorkspace.module.scss';
+
+const SqlMonacoPane = lazy(() => import('./SqlMonacoPane'));
 
 const SQL_KEYWORDS = [
   'SELECT',
@@ -35,13 +45,35 @@ const SQL_KEYWORDS = [
 
 function formatRelativeTime(ts: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return 'Baru saja';
+  if (diffSec < 60) return `${diffSec} detik lalu`;
   const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}m yang lalu`;
+  if (mins < 60) return `${mins} menit lalu`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}j yang lalu`;
+  if (hrs < 24) return `${hrs} jam lalu`;
   const days = Math.floor(hrs / 24);
-  return `${days}h yang lalu`;
+  return `${days} hari lalu`;
+}
+
+function downloadCsv(tableName: string, columns: string[], rows: Array<Array<unknown>>) {
+  const escapeCsv = (val: unknown): string => {
+    if (val === null || val === undefined) return '';
+    const str = String(val);
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const lines = [
+    columns.map(escapeCsv).join(','),
+    ...rows.map((r) => r.map(escapeCsv).join(',')),
+  ];
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${tableName}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 function StructureTable({ columns }: { columns: ColumnInfo[] }) {
@@ -53,6 +85,7 @@ function StructureTable({ columns }: { columns: ColumnInfo[] }) {
       <table className={styles.dataTable}>
         <thead>
           <tr>
+            <th className={styles.rowNumCol}>#</th>
             <th>Kolom</th>
             <th>Tipe Data</th>
             <th>Constraint</th>
@@ -60,8 +93,9 @@ function StructureTable({ columns }: { columns: ColumnInfo[] }) {
           </tr>
         </thead>
         <tbody>
-          {columns.map((col) => (
+          {columns.map((col, idx) => (
             <tr key={col.name}>
+              <td className={styles.rowNumCell}>{idx + 1}</td>
               <td>{col.name}</td>
               <td>{col.dataType || 'ANY'}</td>
               <td>
@@ -100,7 +134,14 @@ function TableDataTabView({ tab }: { tab: DbTab }) {
   const loadTableTabPage = useDatabaseStore((s) => s.loadTableTabPage);
   const openInsertRowModal = useDatabaseStore((s) => s.openInsertRowModal);
   const openEditRowModal = useDatabaseStore((s) => s.openEditRowModal);
-  const deleteSelectedRow = useDatabaseStore((s) => s.deleteSelectedRow);
+  const requestDeleteSelectedRow = useDatabaseStore(
+    (s) => s.requestDeleteSelectedRow,
+  );
+  const openCellPreview = useDatabaseStore((s) => s.openCellPreview);
+
+  const [filterText, setFilterText] = useState('');
+  const [sortColIdx, setSortColIdx] = useState<number | null>(null);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const subTab = tab.subTab ?? 'data';
   const page = tab.page ?? 1;
@@ -108,15 +149,59 @@ function TableDataTabView({ tab }: { tab: DbTab }) {
   const result = tab.dataResult;
   const hasSelection = tab.selectedRowIndex != null;
 
+  const displayedRows = useMemo(() => {
+    if (!result) return [];
+    const indexed = result.rows.map((cells, originalIdx) => ({
+      cells,
+      originalIdx,
+    }));
+    const q = filterText.trim().toLowerCase();
+    const filtered = q
+      ? indexed.filter(({ cells }) =>
+          cells.some((c) => c != null && String(c).toLowerCase().includes(q)),
+        )
+      : indexed;
+
+    if (sortColIdx === null) return filtered;
+
+    return [...filtered].sort((a, b) => {
+      const av = a.cells[sortColIdx];
+      const bv = b.cells[sortColIdx];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      const na = Number(av);
+      const nb = Number(bv);
+      const cmp =
+        !Number.isNaN(na) && !Number.isNaN(nb)
+          ? na - nb
+          : String(av).localeCompare(String(bv));
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [result, filterText, sortColIdx, sortDir]);
+
+  const handleSort = (colIdx: number) => {
+    if (sortColIdx === colIdx) {
+      if (sortDir === 'asc') {
+        setSortDir('desc');
+      } else {
+        setSortColIdx(null);
+      }
+    } else {
+      setSortColIdx(colIdx);
+      setSortDir('asc');
+    }
+  };
+
   return (
     <>
-      <div className={styles.toolbar}>
-        <div className={styles.toolbarGroup}>
+      <div className={styles.subTabBar}>
+        <div className={styles.subTabGroup}>
           <button
             type="button"
             className={cn(
-              styles.subTabBtn,
-              subTab === 'data' && styles.subTabBtnActive,
+              styles.subTabUnderline,
+              subTab === 'data' && styles.subTabUnderlineActive,
             )}
             onClick={() => setTableSubTab(tab.id, 'data')}
           >
@@ -125,18 +210,17 @@ function TableDataTabView({ tab }: { tab: DbTab }) {
           <button
             type="button"
             className={cn(
-              styles.subTabBtn,
-              subTab === 'structure' && styles.subTabBtnActive,
+              styles.subTabUnderline,
+              subTab === 'structure' && styles.subTabUnderlineActive,
             )}
             onClick={() => setTableSubTab(tab.id, 'structure')}
           >
             Structure
           </button>
-        </div>
 
-        <div className={styles.toolbarGroup}>
           {subTab === 'data' ? (
             <>
+              <span className={styles.vDivider} />
               <button
                 type="button"
                 className={cn(styles.toolActionBtn, styles.toolActionTeal)}
@@ -158,20 +242,55 @@ function TableDataTabView({ tab }: { tab: DbTab }) {
                 type="button"
                 className={cn(styles.toolActionBtn, styles.toolActionRed)}
                 disabled={!hasSelection}
-                onClick={() => void deleteSelectedRow(tab.id)}
+                onClick={() => requestDeleteSelectedRow(tab.id)}
               >
                 <Trash2 size={12} />
                 <span>Delete Row</span>
               </button>
+              {result && result.rows.length > 0 ? (
+                <button
+                  type="button"
+                  className={styles.toolActionBtn}
+                  title="Ekspor halaman ini ke CSV"
+                  onClick={() =>
+                    downloadCsv(tab.table ?? 'data', result.columns, result.rows)
+                  }
+                >
+                  <Download size={12} />
+                  <span>CSV</span>
+                </button>
+              ) : null}
             </>
+          ) : null}
+        </div>
+
+        <div className={styles.toolbarGroup}>
+          {subTab === 'data' && result && result.rows.length > 0 ? (
+            <div className={styles.filterBox}>
+              <Search size={12} className={styles.filterIcon} />
+              <input
+                type="text"
+                className={styles.filterInput}
+                placeholder="Filter baris..."
+                aria-label="Filter baris tabel"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+              />
+            </div>
+          ) : null}
+          {result ? (
+            <span className={styles.rowCountMeta}>
+              {displayedRows.length} rows
+            </span>
           ) : null}
           <button
             type="button"
-            className={styles.toolActionBtn}
+            className={styles.iconBtn}
+            title="Refresh"
+            aria-label="Refresh"
             onClick={() => void loadTableTabPage(tab.id, page)}
           >
-            <RefreshCw size={12} />
-            <span>Refresh</span>
+            <RefreshCw size={13} />
           </button>
         </div>
       </div>
@@ -194,37 +313,71 @@ function TableDataTabView({ tab }: { tab: DbTab }) {
             <table className={styles.dataTable}>
               <thead>
                 <tr>
-                  {result.columns.map((col) => (
-                    <th key={col}>{col}</th>
+                  <th className={styles.rowNumCol}>#</th>
+                  {result.columns.map((col, colIdx) => (
+                    <th
+                      key={col}
+                      className={styles.sortableTh}
+                      onClick={() => handleSort(colIdx)}
+                    >
+                      <span className={styles.thInner}>
+                        <span>{col}</span>
+                        {sortColIdx === colIdx ? (
+                          sortDir === 'asc' ? (
+                            <ArrowUp size={11} />
+                          ) : (
+                            <ArrowDown size={11} />
+                          )
+                        ) : null}
+                      </span>
+                    </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {result.rows.length === 0 ? (
+                {displayedRows.length === 0 ? (
                   <tr>
-                    <td colSpan={result.columns.length}>
+                    <td colSpan={result.columns.length + 1}>
                       <span className={styles.nullBadge}>
-                        Belum ada baris data pada halaman ini.
+                        Belum ada baris data yang cocok.
                       </span>
                     </td>
                   </tr>
                 ) : (
-                  result.rows.map((row, rowIdx) => (
+                  displayedRows.map(({ cells, originalIdx }, displayIdx) => (
                     <tr
-                      key={rowIdx}
+                      key={originalIdx}
                       className={cn(
                         styles.dataRow,
-                        tab.selectedRowIndex === rowIdx && styles.dataRowSelected,
+                        tab.selectedRowIndex === originalIdx &&
+                          styles.dataRowSelected,
                       )}
                       onClick={() =>
                         setSelectedRowIndex(
                           tab.id,
-                          tab.selectedRowIndex === rowIdx ? null : rowIdx,
+                          tab.selectedRowIndex === originalIdx
+                            ? null
+                            : originalIdx,
                         )
                       }
                     >
-                      {row.map((cell, cellIdx) => (
-                        <td key={cellIdx}>
+                      <td className={styles.rowNumCell}>
+                        {(page - 1) * pageLimit + displayIdx + 1}
+                      </td>
+                      {cells.map((cell, cellIdx) => (
+                        <td
+                          key={cellIdx}
+                          title="Klik dua kali untuk melihat nilai penuh"
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            openCellPreview(
+                              result.columns[cellIdx] ?? `Kolom ${cellIdx + 1}`,
+                              cell === null || cell === undefined
+                                ? 'NULL'
+                                : String(cell),
+                            );
+                          }}
+                        >
                           {cell === null || cell === undefined ? (
                             <span className={styles.nullBadge}>NULL</span>
                           ) : (
@@ -276,6 +429,7 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
   const columnsByTableKey = useDatabaseStore((s) => s.columnsByTableKey);
   const updateSqlText = useDatabaseStore((s) => s.updateSqlText);
   const runSqlEditorTab = useDatabaseStore((s) => s.runSqlEditorTab);
+  const openCellPreview = useDatabaseStore((s) => s.openCellPreview);
 
   const sql = tab.sqlText ?? '';
 
@@ -305,46 +459,52 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
     );
   };
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-      e.preventDefault();
-      void runSqlEditorTab(tab.id);
-    }
-  };
-
   const result = tab.queryResult;
 
   return (
     <>
-      <div className={styles.toolbar}>
+      <div className={styles.sqlHeaderBar}>
         <div className={styles.toolbarGroup}>
-          <span className={styles.fieldLabel}>
-            Database: <strong>{tab.database || 'default'}</strong>
+          <Code2 size={14} className={styles.connIcon} />
+          <span className={styles.sqlTitle}>SQL Editor</span>
+          <span className={styles.rowCountMeta}>
+            ({tab.database || 'default'})
           </span>
         </div>
-        <div className={styles.toolbarGroup}>
-          <button
-            type="button"
-            className={cn(styles.toolActionBtn, styles.toolActionTeal)}
-            disabled={tab.isLoading || !sql.trim()}
-            onClick={() => void runSqlEditorTab(tab.id)}
-          >
-            <Play size={12} />
-            <span>{tab.isLoading ? 'Menjalankan...' : 'Run'}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          className={styles.runSqlBtn}
+          disabled={tab.isLoading || !sql.trim()}
+          onClick={() => void runSqlEditorTab(tab.id)}
+        >
+          <Play size={12} />
+          <span>{tab.isLoading ? 'Running...' : 'Run'}</span>
+        </button>
       </div>
 
       <div className={styles.sqlEditorTop}>
-        <textarea
-          className={styles.sqlTextarea}
-          aria-label="SQL Editor"
-          placeholder="Tulis query SQL di sini... (Ctrl/Cmd+Enter untuk Run)"
-          spellCheck={false}
-          value={sql}
-          onChange={(e) => updateSqlText(tab.id, e.target.value)}
-          onKeyDown={handleKeyDown}
-        />
+        <div className={styles.sqlMonacoWrap}>
+          <Suspense
+            fallback={
+              <textarea
+                className={styles.sqlTextarea}
+                aria-label="SQL Editor"
+                placeholder="Tulis query SQL di sini... (Ctrl/Cmd+Enter untuk Run)"
+                spellCheck={false}
+                value={sql}
+                onChange={(e) => updateSqlText(tab.id, e.target.value)}
+              />
+            }
+          >
+            <SqlMonacoPane
+              tabId={tab.id}
+              value={sql}
+              onChange={(next) => updateSqlText(tab.id, next)}
+              onRun={() => void runSqlEditorTab(tab.id)}
+            />
+          </Suspense>
+        </div>
+
         {suggestions.length > 0 ? (
           <div className={styles.autocompleteBar} aria-label="SQL Suggestions">
             <span className={styles.autocompleteLabel}>Saran:</span>
@@ -362,23 +522,28 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
         ) : null}
       </div>
 
+      <div className={styles.sqlAccentDivider} />
+
       {tab.error ? (
-        <div className={styles.errorBanner} role="alert">
+        <div className={styles.sqlErrorPane} role="alert">
+          <AlertCircle size={16} />
           <span>{tab.error}</span>
         </div>
-      ) : null}
-
-      {result ? (
+      ) : result ? (
         result.isResultSet ? (
           <>
-            <div className={styles.resultStatus}>
-              {result.rows.length} baris ditampilkan dalam {result.durationMs} ms
-              {result.hasMore ? ' (dibatasi limit tampilan)' : ''}
+            <div className={styles.resultMetaBar}>
+              <Table2 size={13} />
+              <span>
+                {result.rows.length} rows × {result.columns.length} columns ({result.durationMs} ms)
+                {result.hasMore ? ' • dibatasi limit tampilan' : ''}
+              </span>
             </div>
             <div className={styles.gridWrap}>
               <table className={styles.dataTable}>
                 <thead>
                   <tr>
+                    <th className={styles.rowNumCol}>#</th>
                     {result.columns.map((c) => (
                       <th key={c}>{c}</th>
                     ))}
@@ -387,8 +552,19 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
                 <tbody>
                   {result.rows.map((row, idx) => (
                     <tr key={idx}>
+                      <td className={styles.rowNumCell}>{idx + 1}</td>
                       {row.map((cell, ci) => (
-                        <td key={ci}>
+                        <td
+                          key={ci}
+                          onDoubleClick={() =>
+                            openCellPreview(
+                              result.columns[ci] ?? `Kolom ${ci + 1}`,
+                              cell === null || cell === undefined
+                                ? 'NULL'
+                                : String(cell),
+                            )
+                          }
+                        >
                           {cell === null || cell === undefined ? (
                             <span className={styles.nullBadge}>NULL</span>
                           ) : (
@@ -403,13 +579,17 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
             </div>
           </>
         ) : (
-          <div className={styles.resultStatus}>
-            Affected rows: {result.affectedRows} ({result.durationMs} ms)
+          <div className={styles.sqlSuccessPane}>
+            <CheckCircle2 size={28} />
+            <span>
+              Query executed successfully • Affected rows: {result.affectedRows} ({result.durationMs} ms)
+            </span>
           </div>
         )
       ) : (
         <div className={styles.emptyWorkspace}>
-          Jalankan query SQL untuk melihat hasil di sini.
+          <Terminal size={28} />
+          <span>Tulis query SQL dan tekan Run (Ctrl/Cmd+Enter)</span>
         </div>
       )}
     </>
@@ -424,16 +604,16 @@ function DatabaseInfoTabView({ tab }: { tab: DbTab }) {
   const openCreateTableModal = useDatabaseStore((s) => s.openCreateTableModal);
   const openSqlEditorTab = useDatabaseStore((s) => s.openSqlEditorTab);
   const openTableDataTab = useDatabaseStore((s) => s.openTableDataTab);
+  const openDatabaseInfoTab = useDatabaseStore((s) => s.openDatabaseInfoTab);
 
   return (
     <>
       <div className={styles.toolbar}>
         <div className={styles.toolbarGroup}>
-          <span className={styles.fieldLabel}>
-            Database: <strong>{tab.schema ? `${tab.database}.${tab.schema}` : tab.database}</strong> ({tables.length} tabel)
+          <Info size={14} className={styles.connIcon} />
+          <span className={styles.infoHeaderTitle}>
+            Info: {tab.schema ? `${tab.database}.${tab.schema}` : tab.database}
           </span>
-        </div>
-        <div className={styles.toolbarGroup}>
           <button
             type="button"
             className={cn(styles.toolActionBtn, styles.toolActionTeal)}
@@ -459,6 +639,18 @@ function DatabaseInfoTabView({ tab }: { tab: DbTab }) {
             <span>SQL Editor</span>
           </button>
         </div>
+
+        <button
+          type="button"
+          className={styles.iconBtn}
+          title="Refresh Info"
+          aria-label="Refresh Info"
+          onClick={() =>
+            void openDatabaseInfoTab(tab.connectionId, tab.database, tab.schema)
+          }
+        >
+          <RefreshCw size={13} />
+        </button>
       </div>
 
       <div className={styles.infoPage}>
@@ -467,7 +659,7 @@ function DatabaseInfoTabView({ tab }: { tab: DbTab }) {
             Belum ada tabel di database ini. Klik &quot;Buat Tabel&quot; untuk mulai.
           </div>
         ) : (
-          <div className={styles.infoGrid}>
+          <div className={styles.infoList}>
             {tables.map((tbl) => (
               <button
                 key={tbl}
@@ -482,8 +674,11 @@ function DatabaseInfoTabView({ tab }: { tab: DbTab }) {
                   )
                 }
               >
-                <span>{tbl}</span>
-                <Table2 size={15} />
+                <span className={styles.tableCardLeft}>
+                  <Table2 size={15} className={styles.tableIcon} />
+                  <span>{tbl}</span>
+                </span>
+                <ChevronRight size={14} className={styles.cardArrow} />
               </button>
             ))}
           </div>
@@ -501,8 +696,8 @@ function QueryHistoryTabView() {
   return (
     <>
       <div className={styles.toolbar}>
-        <span className={styles.fieldLabel}>
-          Riwayat Query ({queryHistory.length})
+        <span className={styles.infoHeaderTitle}>
+          Query History ({queryHistory.length})
         </span>
         <button
           type="button"
@@ -533,15 +728,15 @@ function QueryHistoryTabView() {
                 )
               }
             >
+              <pre className={styles.historySql}>{item.sql}</pre>
               <div className={styles.historyMeta}>
                 <span>
-                  {item.connectionName} • {item.database || 'default'}
+                  Executed: {formatRelativeTime(item.timestamp)} | Connection:{' '}
+                  {item.connectionName}
+                  {item.database ? ` | DB: ${item.database}` : ''}
                 </span>
-                <span>
-                  {item.durationMs} ms • {formatRelativeTime(item.timestamp)}
-                </span>
+                <span>{item.durationMs} ms</span>
               </div>
-              <pre className={styles.historySql}>{item.sql}</pre>
               {item.error ? (
                 <span className={styles.historyErr}>{item.error}</span>
               ) : null}
@@ -561,8 +756,8 @@ export function DatabaseActiveTabView({ tab }: { tab: DbTab }) {
       return (
         <>
           <div className={styles.toolbar}>
-            <span className={styles.fieldLabel}>
-              Struktur Tabel: <strong>{tab.table}</strong>
+            <span className={styles.infoHeaderTitle}>
+              Struktur Tabel: {tab.table}
             </span>
           </div>
           {tab.error ? (

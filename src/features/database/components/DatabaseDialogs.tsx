@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
-import { FolderOpen, Plus, Trash2 } from 'lucide-react';
+import { Copy, FolderOpen, Plus, Trash2 } from 'lucide-react';
 import { Button, Modal, Select } from '@/components/ui';
 import { isTauriRuntime } from '@/core/ipc';
 import { cn } from '@/utils/cn';
@@ -12,13 +12,15 @@ import type {
 } from '../types/database.types';
 import styles from './DatabaseWorkspace.module.scss';
 
-const COLUMN_TYPES = [
+const TYPE_PRESETS = [
   'INTEGER',
-  'TEXT',
-  'VARCHAR(255)',
+  'INT',
   'BIGINT',
+  'SERIAL',
+  'TEXT',
+  'VARCHAR',
   'REAL',
-  'DECIMAL(10,2)',
+  'DECIMAL',
   'BOOLEAN',
   'DATE',
   'DATETIME',
@@ -27,6 +29,29 @@ const COLUMN_TYPES = [
   'BLOB',
 ];
 
+interface DraftColumn extends CreateColumnSpec {
+  length: string;
+}
+
+function resolveSqlitePath(input: string, projectPath: string): string {
+  const trimmed = input.trim();
+  // Already absolute Unix or Windows path
+  if (trimmed.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(trimmed)) {
+    return trimmed;
+  }
+  let fileName = trimmed || 'database.db';
+  if (
+    !fileName.endsWith('.db') &&
+    !fileName.endsWith('.sqlite') &&
+    !fileName.endsWith('.sqlite3')
+  ) {
+    fileName = `${fileName}.db`;
+  }
+  if (!projectPath) return fileName;
+  const cleanRoot = projectPath.replace(/[\\/]+$/, '');
+  return `${cleanRoot}/${fileName}`;
+}
+
 function ConnectionModalInner({
   editing,
   onClose,
@@ -34,6 +59,7 @@ function ConnectionModalInner({
   editing: DbConnectionConfig | null;
   onClose: () => void;
 }) {
+  const projectPath = useDatabaseStore((s) => s.projectPath);
   const saveConnection = useDatabaseStore((s) => s.saveConnection);
   const testConnection = useDatabaseStore((s) => s.testConnection);
 
@@ -77,21 +103,25 @@ function ConnectionModalInner({
     }
   };
 
-  const buildConfig = (): DbConnectionConfig => ({
-    id: editing?.id ?? `conn-${Date.now()}`,
-    name:
-      name.trim() ||
-      (engine === 'sqlite'
-        ? filePath.split(/[\\/]/).pop() || 'SQLite DB'
-        : `${engine.toUpperCase()} (${host})`),
-    engine,
-    filePath: engine === 'sqlite' ? filePath.trim() : undefined,
-    host: engine !== 'sqlite' ? host.trim() : undefined,
-    port: engine !== 'sqlite' ? Number(port) || undefined : undefined,
-    username: engine !== 'sqlite' ? username.trim() : undefined,
-    password: engine !== 'sqlite' ? password : undefined,
-    database: engine !== 'sqlite' ? database.trim() || undefined : undefined,
-  });
+  const buildConfig = (): DbConnectionConfig => {
+    const resolvedSqlite =
+      engine === 'sqlite' ? resolveSqlitePath(filePath, projectPath) : undefined;
+    return {
+      id: editing?.id ?? `conn-${Date.now()}`,
+      name:
+        name.trim() ||
+        (engine === 'sqlite'
+          ? (resolvedSqlite?.split(/[\\/]/).pop() ?? 'database.db')
+          : `${engine.toUpperCase()} (${host})`),
+      engine,
+      filePath: resolvedSqlite,
+      host: engine !== 'sqlite' ? host.trim() : undefined,
+      port: engine !== 'sqlite' ? Number(port) || undefined : undefined,
+      username: engine !== 'sqlite' ? username.trim() : undefined,
+      password: engine !== 'sqlite' ? password : undefined,
+      database: engine !== 'sqlite' ? database.trim() || undefined : undefined,
+    };
+  };
 
   const handleBrowseSqlite = async () => {
     if (!isTauriRuntime()) return;
@@ -157,23 +187,6 @@ function ConnectionModalInner({
     >
       <div className={styles.modalForm}>
         <div className={styles.formRow}>
-          <label className={styles.fieldLabel} htmlFor="db-engine-select">
-            Engine Database
-          </label>
-          <Select
-            id="db-engine-select"
-            size="sm"
-            fullWidth
-            value={engine}
-            onChange={(e) => handleEngineChange(e.target.value as DbEngine)}
-          >
-            <option value="sqlite">SQLite</option>
-            <option value="mysql">MySQL / MariaDB</option>
-            <option value="postgres">PostgreSQL</option>
-          </Select>
-        </div>
-
-        <div className={styles.formRow}>
           <label className={styles.fieldLabel} htmlFor="db-conn-name">
             Nama Koneksi
           </label>
@@ -187,17 +200,34 @@ function ConnectionModalInner({
           />
         </div>
 
+        <div className={styles.formRow}>
+          <label className={styles.fieldLabel} htmlFor="db-engine-select">
+            Engine Database
+          </label>
+          <Select
+            id="db-engine-select"
+            size="sm"
+            fullWidth
+            value={engine}
+            onChange={(e) => handleEngineChange(e.target.value as DbEngine)}
+          >
+            <option value="sqlite">SQLITE</option>
+            <option value="mysql">MYSQL / MARIADB</option>
+            <option value="postgres">POSTGRESQL</option>
+          </Select>
+        </div>
+
         {engine === 'sqlite' ? (
           <div className={styles.formRow}>
             <label className={styles.fieldLabel} htmlFor="db-sqlite-path">
-              Path File SQLite
+              Nama File SQLite (otomatis dibuat di folder proyek)
             </label>
             <div className={styles.inputWithBtn}>
               <input
                 id="db-sqlite-path"
                 type="text"
                 className={styles.textInput}
-                placeholder="/path/to/database.sqlite"
+                placeholder="Kosongkan untuk default (database.db)"
                 value={filePath}
                 onChange={(e) => setFilePath(e.target.value)}
               />
@@ -210,6 +240,9 @@ function ConnectionModalInner({
                 Pilih
               </Button>
             </div>
+            <span className={styles.helperHint}>
+              Target: <code>{resolveSqlitePath(filePath, projectPath)}</code>
+            </span>
           </div>
         ) : (
           <>
@@ -297,12 +330,20 @@ function ConnectionModalInner({
 }
 
 function CreateTableModalInner({ onClose }: { onClose: () => void }) {
+  const createTableModal = useDatabaseStore((s) => s.createTableModal);
+  const connections = useDatabaseStore((s) => s.connections);
   const submitCreateTable = useDatabaseStore((s) => s.submitCreateTable);
+
+  const engine: DbEngine =
+    connections.find((c) => c.id === createTableModal?.connectionId)?.engine ??
+    'sqlite';
+
   const [tableName, setTableName] = useState('');
-  const [columns, setColumns] = useState<CreateColumnSpec[]>([
+  const [columns, setColumns] = useState<DraftColumn[]>([
     {
       name: 'id',
-      dataType: 'INTEGER',
+      dataType: engine === 'postgres' ? 'SERIAL' : engine === 'mysql' ? 'INT' : 'INTEGER',
+      length: '',
       primaryKey: true,
       notNull: true,
       autoIncrement: true,
@@ -310,7 +351,8 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
     },
     {
       name: 'nama',
-      dataType: 'TEXT',
+      dataType: engine === 'mysql' ? 'VARCHAR' : 'TEXT',
+      length: engine === 'mysql' ? '255' : '',
       primaryKey: false,
       notNull: true,
       autoIncrement: false,
@@ -318,7 +360,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
     },
   ]);
 
-  const updateCol = (idx: number, patch: Partial<CreateColumnSpec>) => {
+  const updateCol = (idx: number, patch: Partial<DraftColumn>) => {
     setColumns((prev) =>
       prev.map((col, i) => (i === idx ? { ...col, ...patch } : col)),
     );
@@ -330,6 +372,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
       {
         name: '',
         dataType: 'TEXT',
+        length: '',
         primaryKey: false,
         notNull: false,
         autoIncrement: false,
@@ -342,17 +385,55 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
     setColumns((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const finalCols = useMemo<CreateColumnSpec[]>(
+    () =>
+      columns
+        .filter((c) => c.name.trim().length > 0)
+        .map((c) => ({
+          name: c.name.trim(),
+          dataType:
+            c.length.trim().length > 0 && !c.dataType.includes('(')
+              ? `${c.dataType.trim()}(${c.length.trim()})`
+              : c.dataType.trim() || 'TEXT',
+          primaryKey: c.primaryKey,
+          notNull: c.notNull,
+          autoIncrement: c.autoIncrement,
+          unique: c.unique,
+        })),
+    [columns],
+  );
+
+  const previewSql = useMemo(() => {
+    const tName = tableName.trim() || 'nama_tabel';
+    const colLines = finalCols.map((c) => {
+      const flags = [
+        c.primaryKey ? 'PRIMARY KEY' : '',
+        c.autoIncrement
+          ? engine === 'mysql'
+            ? 'AUTO_INCREMENT'
+            : engine === 'sqlite'
+              ? 'AUTOINCREMENT'
+              : ''
+          : '',
+        c.notNull ? 'NOT NULL' : '',
+        c.unique ? 'UNIQUE' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return `  "${c.name}" ${c.dataType}${flags ? ` ${flags}` : ''}`;
+    });
+    return `CREATE TABLE "${tName}" (\n${colLines.join(',\n')}\n);`;
+  }, [tableName, finalCols, engine]);
+
   const handleSubmit = async () => {
-    if (!tableName.trim()) return;
-    const validCols = columns.filter((c) => c.name.trim().length > 0);
-    if (validCols.length === 0) return;
-    await submitCreateTable(tableName.trim(), validCols);
+    if (!tableName.trim() || finalCols.length === 0) return;
+    await submitCreateTable(tableName.trim(), finalCols);
   };
 
   return (
     <Modal
       open
-      title="Buat Tabel Baru"
+      title="Buat Tabel"
       onClose={onClose}
       footer={
         <>
@@ -362,7 +443,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
           <Button
             variant="primary"
             size="sm"
-            disabled={!tableName.trim()}
+            disabled={!tableName.trim() || finalCols.length === 0}
             onClick={() => void handleSubmit()}
           >
             Buat Tabel
@@ -385,96 +466,135 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
           />
         </div>
 
-        <span className={styles.fieldLabel}>Daftar Kolom</span>
-        {columns.map((col, idx) => (
-          <div key={idx} className={styles.createColRow}>
-            <div className={styles.createColTop}>
-              <input
-                type="text"
-                className={styles.textInput}
-                placeholder="Nama kolom"
-                aria-label={`Nama kolom ${idx + 1}`}
-                value={col.name}
-                onChange={(e) => updateCol(idx, { name: e.target.value })}
-              />
-              <Select
-                size="sm"
-                fullWidth
-                aria-label={`Tipe data kolom ${idx + 1}`}
-                value={col.dataType}
-                onChange={(e) => updateCol(idx, { dataType: e.target.value })}
-              >
-                {COLUMN_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </Select>
-              <button
-                type="button"
-                className={cn(styles.iconBtn, styles.iconBtnDanger)}
-                aria-label={`Hapus kolom ${idx + 1}`}
-                disabled={columns.length <= 1}
-                onClick={() => removeCol(idx)}
-              >
-                <Trash2 size={13} />
-              </button>
-            </div>
-            <div className={styles.chipRow}>
-              <button
-                type="button"
-                className={cn(
-                  styles.constraintChip,
-                  col.primaryKey && styles.constraintChipActive,
-                )}
-                onClick={() => updateCol(idx, { primaryKey: !col.primaryKey })}
-              >
-                Primary Key
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  styles.constraintChip,
-                  col.notNull && styles.constraintChipActive,
-                )}
-                onClick={() => updateCol(idx, { notNull: !col.notNull })}
-              >
-                Not Null
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  styles.constraintChip,
-                  col.autoIncrement && styles.constraintChipActive,
-                )}
-                onClick={() =>
-                  updateCol(idx, { autoIncrement: !col.autoIncrement })
-                }
-              >
-                Auto Increment
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  styles.constraintChip,
-                  col.unique && styles.constraintChipActive,
-                )}
-                onClick={() => updateCol(idx, { unique: !col.unique })}
-              >
-                Unique
-              </button>
-            </div>
-          </div>
-        ))}
+        <div className={styles.columnsHeaderRow}>
+          <span className={styles.fieldLabel}>Kolom ({columns.length})</span>
+          <button
+            type="button"
+            className={cn(styles.toolActionBtn, styles.toolActionTeal)}
+            onClick={addCol}
+          >
+            <Plus size={12} />
+            <span>Tambah Kolom</span>
+          </button>
+        </div>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          leftIcon={<Plus size={13} />}
-          onClick={addCol}
-        >
-          Tambah Kolom
-        </Button>
+        <div className={styles.columnsCardScroll}>
+          {columns.map((col, idx) => (
+            <div key={idx} className={styles.createColRow}>
+              <div className={styles.createColTop}>
+                <span className={styles.colIndexBadge}>{idx + 1}</span>
+                <input
+                  type="text"
+                  className={styles.textInput}
+                  placeholder="Nama kolom"
+                  aria-label={`Nama kolom ${idx + 1}`}
+                  value={col.name}
+                  onChange={(e) => updateCol(idx, { name: e.target.value })}
+                />
+                <Select
+                  size="sm"
+                  fullWidth
+                  aria-label={`Tipe data kolom ${idx + 1}`}
+                  value={
+                    TYPE_PRESETS.includes(col.dataType.toUpperCase())
+                      ? col.dataType.toUpperCase()
+                      : 'TEXT'
+                  }
+                  onChange={(e) => updateCol(idx, { dataType: e.target.value })}
+                >
+                  {TYPE_PRESETS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </Select>
+                <input
+                  type="text"
+                  className={styles.textInput}
+                  placeholder="Panjang"
+                  aria-label={`Panjang kolom ${idx + 1}`}
+                  value={col.length}
+                  onChange={(e) => updateCol(idx, { length: e.target.value })}
+                />
+                <button
+                  type="button"
+                  className={cn(styles.iconBtn, styles.iconBtnDanger)}
+                  aria-label={`Hapus kolom ${idx + 1}`}
+                  disabled={columns.length <= 1}
+                  onClick={() => removeCol(idx)}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+              <div className={styles.chipRow}>
+                <button
+                  type="button"
+                  className={cn(
+                    styles.constraintChip,
+                    col.primaryKey && styles.chipPkActive,
+                  )}
+                  onClick={() =>
+                    updateCol(idx, {
+                      primaryKey: !col.primaryKey,
+                      notNull: !col.primaryKey ? true : col.notNull,
+                    })
+                  }
+                >
+                  Primary Key
+                </button>
+                <button
+                  type="button"
+                  className={cn(
+                    styles.constraintChip,
+                    col.notNull && styles.chipNnActive,
+                  )}
+                  onClick={() => updateCol(idx, { notNull: !col.notNull })}
+                >
+                  Not Null
+                </button>
+                <button
+                  type="button"
+                  className={cn(
+                    styles.constraintChip,
+                    col.autoIncrement && styles.chipAiActive,
+                  )}
+                  onClick={() => {
+                    const nextAi = !col.autoIncrement;
+                    updateCol(idx, {
+                      autoIncrement: nextAi,
+                      ...(nextAi
+                        ? {
+                            primaryKey: true,
+                            notNull: true,
+                            dataType:
+                              engine === 'postgres'
+                                ? 'SERIAL'
+                                : engine === 'mysql'
+                                  ? 'INT'
+                                  : 'INTEGER',
+                          }
+                        : {}),
+                    });
+                  }}
+                >
+                  Auto Increment
+                </button>
+                <button
+                  type="button"
+                  className={cn(
+                    styles.constraintChip,
+                    col.unique && styles.chipUqActive,
+                  )}
+                  onClick={() => updateCol(idx, { unique: !col.unique })}
+                >
+                  Unique
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <pre className={styles.ddlPreview}>{previewSql}</pre>
       </div>
     </Modal>
   );
@@ -496,8 +616,8 @@ function RowModalInner() {
       open
       title={
         rowModal.mode === 'insert'
-          ? `Tambah Baris (${rowModal.table})`
-          : `Edit Baris (${rowModal.table})`
+          ? `Insert into ${rowModal.table}`
+          : `Edit Row in ${rowModal.table}`
       }
       onClose={closeRowModal}
       footer={
@@ -558,6 +678,26 @@ export function DatabaseDialogs() {
   const dropTableTarget = useDatabaseStore((s) => s.dropTableTarget);
   const cancelDropTable = useDatabaseStore((s) => s.cancelDropTable);
   const confirmDropTable = useDatabaseStore((s) => s.confirmDropTable);
+  const deleteRowTabId = useDatabaseStore((s) => s.deleteRowTabId);
+  const cancelDeleteSelectedRow = useDatabaseStore(
+    (s) => s.cancelDeleteSelectedRow,
+  );
+  const confirmDeleteSelectedRow = useDatabaseStore(
+    (s) => s.confirmDeleteSelectedRow,
+  );
+  const cellPreview = useDatabaseStore((s) => s.cellPreview);
+  const closeCellPreview = useDatabaseStore((s) => s.closeCellPreview);
+
+  const [copiedCell, setCopiedCell] = useState(false);
+
+  const handleCopyCell = async () => {
+    if (!cellPreview) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(cellPreview.value);
+    }
+    setCopiedCell(true);
+    setTimeout(() => setCopiedCell(false), 1400);
+  };
 
   return (
     <>
@@ -577,14 +717,12 @@ export function DatabaseDialogs() {
       ) : null}
 
       {rowModal ? (
-        <RowModalInner
-          key={`${rowModal.mode}-${rowModal.tabId}`}
-        />
+        <RowModalInner key={`${rowModal.mode}-${rowModal.tabId}`} />
       ) : null}
 
       <Modal
         open={Boolean(dropTableTarget)}
-        title="Hapus Tabel?"
+        title="Drop Table"
         onClose={cancelDropTable}
         footer={
           <>
@@ -606,6 +744,53 @@ export function DatabaseDialogs() {
           <strong>{dropTableTarget?.table}</strong>? Semua data di dalamnya akan
           hilang permanen.
         </p>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteRowTabId)}
+        title="Hapus Baris?"
+        onClose={cancelDeleteSelectedRow}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={cancelDeleteSelectedRow}>
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => void confirmDeleteSelectedRow()}
+            >
+              Hapus Baris
+            </Button>
+          </>
+        }
+      >
+        <p className={styles.fieldLabel}>
+          Apakah kamu yakin ingin menghapus baris yang dipilih?
+        </p>
+      </Modal>
+
+      <Modal
+        open={Boolean(cellPreview)}
+        title={cellPreview ? `Nilai Kolom: ${cellPreview.column}` : ''}
+        onClose={closeCellPreview}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={closeCellPreview}>
+              Tutup
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Copy size={13} />}
+              onClick={() => void handleCopyCell()}
+            >
+              {copiedCell ? 'Tersalin!' : 'Salin Nilai'}
+            </Button>
+          </>
+        }
+      >
+        <pre className={styles.ddlPreview}>{cellPreview?.value ?? ''}</pre>
       </Modal>
     </>
   );
