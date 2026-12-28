@@ -13,6 +13,9 @@ pub struct ReadFileResponse {
     pub file_name: String,
     pub content: String,
     pub size_bytes: usize,
+    pub line_count: usize,
+    pub max_line_length: usize,
+    pub is_large_file: bool,
 }
 
 #[derive(Debug, Deserialize)]
