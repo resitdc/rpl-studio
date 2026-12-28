@@ -288,15 +288,20 @@ export function WorkbenchLayout() {
 
       <footer className={styles.statusBar}>
         <div className={styles.statusGroup}>
-          <span className={styles.statusItem}>
-            <Code2 size={12} />
-            <span>RPL</span>
-          </span>
-          <span className={styles.statusMuted}>UTF-8</span>
-          {leftStatusItems.map((item) => {
-            const Comp = item.component;
-            return <Comp key={item.id} />;
-          })}
+          {leftStatusItems.length > 0 ? (
+            leftStatusItems.map((item) => {
+              const Comp = item.component;
+              return <Comp key={item.id} />;
+            })
+          ) : (
+            <>
+              <span className={styles.statusItem}>
+                <Code2 size={12} />
+                <span>RPL</span>
+              </span>
+              <span className={styles.statusMuted}>UTF-8</span>
+            </>
+          )}
         </div>
         <div className={styles.statusGroup}>
           {rightStatusItems.length > 0 ? (

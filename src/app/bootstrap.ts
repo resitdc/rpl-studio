@@ -1,4 +1,5 @@
 import { useFeatureRegistry } from '@/core/registry';
+import { editorFeature } from '@/features/editor';
 import { explorerFeature } from '@/features/explorer';
 import { welcomeFeature } from '@/features/welcome';
 
@@ -18,7 +19,7 @@ export function bootstrapFeatures(): void {
 
   const { registerFeature } = useFeatureRegistry.getState();
 
-  const enabledFeatures = [explorerFeature, welcomeFeature];
+  const enabledFeatures = [explorerFeature, editorFeature, welcomeFeature];
 
   for (const feature of enabledFeatures) {
     registerFeature(feature);

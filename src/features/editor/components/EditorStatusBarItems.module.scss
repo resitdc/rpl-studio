@@ -1,0 +1,28 @@
+.leftGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.langItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.encoding {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.rightGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dirtyDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #ffffff;
+}

@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/app';
 import { useLayoutStore } from '@/components/layouts';
 import { eventBus } from '@/core/events';
+import * as editorIpc from '@/features/editor/services/editor-ipc';
 import * as explorerIpc from '@/features/explorer/services/explorer-ipc';
 import { useExplorerStore } from '@/features/explorer/store/explorer-store';
 
@@ -35,11 +36,20 @@ describe('Explorer Feature & Project Workbench', () => {
       { name: 'src', path: '/demo/src', isDir: true, extension: null },
       { name: 'main.rpl', path: '/demo/main.rpl', isDir: false, extension: 'rpl' },
     ]);
+    vi.spyOn(editorIpc, 'findWorkspaceEntryFile').mockResolvedValue(null);
+    vi.spyOn(editorIpc, 'readFileContent').mockResolvedValue({
+      path: '/demo/main.rpl',
+      fileName: 'main.rpl',
+      content: 'cetak 1',
+      sizeBytes: 7,
+    });
 
     const onOpen = vi.fn();
     const unsubscribe = eventBus.on('file:openRequested', onOpen);
 
-    await useExplorerStore.getState().setRootPath('/demo');
+    await act(async () => {
+      await useExplorerStore.getState().setRootPath('/demo');
+    });
     render(<App />);
 
     // Automatically transitioned to ProjectScreen (WorkbenchLayout)
@@ -47,7 +57,9 @@ describe('Explorer Feature & Project Workbench', () => {
     expect(screen.getByText('UTF-8')).toBeInTheDocument();
 
     const fileItem = await screen.findByText('main.rpl');
-    fireEvent.click(fileItem);
+    await act(async () => {
+      fireEvent.click(fileItem);
+    });
 
     expect(onOpen).toHaveBeenCalledWith({ path: '/demo/main.rpl' });
     unsubscribe();

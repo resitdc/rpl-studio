@@ -1,0 +1,99 @@
+import { eventBus } from '@/core/events';
+import type { FeatureModule } from '@/core/registry';
+import {
+  EditorCursorStatus,
+  EditorLanguageStatus,
+} from './components/EditorStatusBarItems';
+import { EditorTitleBarActions } from './components/EditorTitleBarActions';
+import { EditorWorkspace } from './components/EditorWorkspace';
+import { useEditorStore } from './store/editor-store';
+
+let disposers: Array<() => void> = [];
+
+export const editorFeature: FeatureModule = {
+  id: 'editor',
+  name: 'Code Editor',
+  mainViews: [
+    {
+      id: 'editor.main',
+      title: 'Editor',
+      order: 0,
+      component: EditorWorkspace,
+    },
+  ],
+  titleBarActions: [
+    {
+      id: 'editor.actions',
+      order: 10,
+      component: EditorTitleBarActions,
+    },
+  ],
+  statusBarItems: [
+    {
+      id: 'editor.language',
+      alignment: 'left',
+      order: 0,
+      component: EditorLanguageStatus,
+    },
+    {
+      id: 'editor.cursor',
+      alignment: 'right',
+      order: 0,
+      component: EditorCursorStatus,
+    },
+  ],
+  commands: [
+    {
+      id: 'editor.save',
+      title: 'Simpan File Aktif',
+      category: 'Editor',
+      shortcut: 'Ctrl+S',
+      handler: async () => {
+        await useEditorStore.getState().saveActiveTab();
+      },
+    },
+    {
+      id: 'editor.closeTab',
+      title: 'Tutup Tab Aktif',
+      category: 'Editor',
+      shortcut: 'Ctrl+W',
+      handler: () => useEditorStore.getState().requestCloseActiveTab(),
+    },
+    {
+      id: 'editor.zoomIn',
+      title: 'Perbesar Font Editor',
+      category: 'Editor',
+      handler: () => useEditorStore.getState().zoomIn(),
+    },
+    {
+      id: 'editor.zoomOut',
+      title: 'Perkecil Font Editor',
+      category: 'Editor',
+      handler: () => useEditorStore.getState().zoomOut(),
+    },
+  ],
+  onInit: () => {
+    for (const dispose of disposers) dispose();
+    disposers = [
+      eventBus.on('file:openRequested', ({ path, line }) => {
+        void useEditorStore.getState().openFile(path, line);
+      }),
+      eventBus.on('workspace:opened', ({ path }) => {
+        void useEditorStore.getState().openEntryFileForWorkspace(path);
+      }),
+      eventBus.on('workspace:closed', () => {
+        useEditorStore.getState().resetAll();
+      }),
+      eventBus.on('file:renamed', ({ oldPath, newPath, newName }) => {
+        useEditorStore.getState().handleFileRenamed(oldPath, newPath, newName);
+      }),
+      eventBus.on('file:deleted', ({ path }) => {
+        useEditorStore.getState().handleFileDeleted(path);
+      }),
+    ];
+  },
+  onDispose: () => {
+    for (const dispose of disposers) dispose();
+    disposers = [];
+  },
+};

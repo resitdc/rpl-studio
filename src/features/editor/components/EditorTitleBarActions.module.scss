@@ -1,0 +1,39 @@
+@use '@/styles/variables' as *;
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.actionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: $radius-xs;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-primary);
+  }
+
+  &:disabled {
+    color: rgba(255, 255, 255, 0.24);
+    cursor: default;
+  }
+}
+
+.saveActive {
+  color: var(--color-accent);
+
+  &:hover:not(:disabled) {
+    color: var(--color-accent-hover);
+  }
+}
