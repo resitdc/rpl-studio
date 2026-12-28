@@ -1,0 +1,938 @@
+import { create } from 'zustand';
+import {
+  createTableIpc,
+  deleteRowIpc,
+  dropTableIpc,
+  executeQueryIpc,
+  getTableDataIpc,
+  getTableStructureIpc,
+  insertRowIpc,
+  listDatabasesIpc,
+  listSchemasIpc,
+  listTablesIpc,
+  loadConnectionsIpc,
+  loadQueryHistoryIpc,
+  saveConnectionsIpc,
+  saveQueryHistoryIpc,
+  testConnectionIpc,
+  updateRowIpc,
+} from '../services/database-ipc';
+import type {
+  ColumnInfo,
+  DatabaseState,
+  DbConnectionConfig,
+  DbTab,
+  QueryHistoryItem,
+} from '../types/database.types';
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let idCounter = 0;
+
+function nextId(prefix: string): string {
+  idCounter += 1;
+  return `${prefix}-${Date.now()}-${idCounter}`;
+}
+
+export function tableKey(
+  connectionId: string,
+  database: string,
+  schema?: string,
+): string {
+  return `${connectionId}::${database}::${schema ?? ''}`;
+}
+
+export function columnCacheKey(
+  connectionId: string,
+  database: string,
+  schema: string | undefined,
+  table: string,
+): string {
+  return `${connectionId}::${database}::${schema ?? ''}::${table}`;
+}
+
+function getPageLimit(isLowEndMode: boolean): number {
+  return isLowEndMode ? 20 : 100;
+}
+
+function formatErr(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function coerceInputValue(raw: string, col: ColumnInfo): unknown {
+  const trimmed = raw.trim();
+  if (trimmed === '' && !col.notNull) return null;
+  const upperType = col.dataType.toUpperCase();
+  if (
+    (upperType.includes('INT') ||
+      upperType.includes('SERIAL') ||
+      upperType.includes('NUMERIC') ||
+      upperType.includes('REAL') ||
+      upperType.includes('FLOAT') ||
+      upperType.includes('DOUBLE') ||
+      upperType.includes('DECIMAL')) &&
+    trimmed !== ''
+  ) {
+    const num = Number(trimmed);
+    if (!Number.isNaN(num)) return num;
+  }
+  if (upperType.includes('BOOL')) {
+    if (trimmed.toLowerCase() === 'true' || trimmed === '1') return true;
+    if (trimmed.toLowerCase() === 'false' || trimmed === '0') return false;
+  }
+  return raw;
+}
+
+function buildWhereMatch(
+  columns: ColumnInfo[],
+  rowObj: Record<string, unknown>,
+): Record<string, unknown> {
+  const pks = columns.filter((c) => c.primaryKey);
+  const keys = pks.length > 0 ? pks : columns;
+  const whereMatch: Record<string, unknown> = {};
+  for (const col of keys) {
+    whereMatch[col.name] = rowObj[col.name] ?? null;
+  }
+  return whereMatch;
+}
+
+export const useDatabaseStore = create<DatabaseState>((set, get) => {
+  const showToast = (msg: string) => {
+    set({ toastMessage: msg });
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      set({ toastMessage: null });
+    }, 2200);
+  };
+
+  const findConn = (connectionId: string): DbConnectionConfig | undefined =>
+    get().connections.find((c) => c.id === connectionId);
+
+  const patchTab = (tabId: string, patch: Partial<DbTab>) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, ...patch } : t)),
+    }));
+  };
+
+  const appendHistory = async (item: QueryHistoryItem) => {
+    const next = [item, ...get().queryHistory].slice(0, 200);
+    set({ queryHistory: next });
+    const projectPath = get().projectPath;
+    if (projectPath) {
+      try {
+        await saveQueryHistoryIpc(projectPath, next);
+      } catch {
+        // Best-effort persistence
+      }
+    }
+  };
+
+  return {
+    projectPath: '',
+    isLowEndMode: false,
+    isSidebarOpen: true,
+
+    connections: [],
+    expandedNodes: {},
+    databasesByConn: {},
+    schemasByConnDb: {},
+    tablesByKey: {},
+    columnsByTableKey: {},
+    loadingNodes: {},
+
+    tabs: [],
+    activeTabId: null,
+    queryHistory: [],
+
+    connectionModal: { open: false, editing: null },
+    createTableModal: null,
+    rowModal: null,
+    dropTableTarget: null,
+
+    errorMessage: null,
+    toastMessage: null,
+
+    setProjectPath: async (path) => {
+      if (!path) {
+        set({
+          projectPath: '',
+          connections: [],
+          expandedNodes: {},
+          databasesByConn: {},
+          schemasByConnDb: {},
+          tablesByKey: {},
+          columnsByTableKey: {},
+          tabs: [],
+          activeTabId: null,
+          queryHistory: [],
+        });
+        return;
+      }
+
+      set({ projectPath: path, errorMessage: null });
+      try {
+        const [connections, history] = await Promise.all([
+          loadConnectionsIpc(path),
+          loadQueryHistoryIpc(path),
+        ]);
+        set({ connections, queryHistory: history });
+      } catch {
+        // Ignore if .rpl_studio folder doesn't exist yet
+      }
+    },
+
+    setLowEndMode: (isLowEndMode) => set({ isLowEndMode }),
+    toggleSidebar: () => set((s) => ({ isSidebarOpen: !s.isSidebarOpen })),
+    setSidebarOpen: (isSidebarOpen) => set({ isSidebarOpen }),
+    clearError: () => set({ errorMessage: null }),
+
+    openConnectionModal: (editing = null) =>
+      set({ connectionModal: { open: true, editing }, errorMessage: null }),
+
+    closeConnectionModal: () =>
+      set({ connectionModal: { open: false, editing: null } }),
+
+    saveConnection: async (cfg) => {
+      const existing = get().connections;
+      const exists = existing.some((c) => c.id === cfg.id);
+      const next = exists
+        ? existing.map((c) => (c.id === cfg.id ? cfg : c))
+        : [...existing, cfg];
+
+      set({
+        connections: next,
+        connectionModal: { open: false, editing: null },
+        errorMessage: null,
+      });
+
+      const projectPath = get().projectPath;
+      if (projectPath) {
+        try {
+          await saveConnectionsIpc(projectPath, next);
+        } catch (err) {
+          set({ errorMessage: formatErr(err) });
+        }
+      }
+      showToast(exists ? 'Koneksi diperbarui' : 'Koneksi ditambahkan');
+    },
+
+    deleteConnection: async (connectionId) => {
+      const next = get().connections.filter((c) => c.id !== connectionId);
+      const nextTabs = get().tabs.filter((t) => t.connectionId !== connectionId);
+      const activeStillExists = nextTabs.some((t) => t.id === get().activeTabId);
+
+      set({
+        connections: next,
+        tabs: nextTabs,
+        activeTabId: activeStillExists
+          ? get().activeTabId
+          : (nextTabs[nextTabs.length - 1]?.id ?? null),
+      });
+
+      const projectPath = get().projectPath;
+      if (projectPath) {
+        try {
+          await saveConnectionsIpc(projectPath, next);
+        } catch {
+          // Best-effort
+        }
+      }
+      showToast('Koneksi dihapus');
+    },
+
+    testConnection: async (cfg) => {
+      return testConnectionIpc(cfg);
+    },
+
+    registerAndOpenSqliteFile: async (filePath) => {
+      const fileName = filePath.split(/[\\/]/).pop() ?? filePath;
+      const existing = get().connections.find(
+        (c) => c.engine === 'sqlite' && c.filePath === filePath,
+      );
+
+      let targetConn = existing;
+      if (!targetConn) {
+        targetConn = {
+          id: nextId('sqlite'),
+          name: fileName,
+          engine: 'sqlite',
+          filePath,
+        };
+        await get().saveConnection(targetConn);
+      }
+
+      set((s) => ({
+        isSidebarOpen: true,
+        expandedNodes: {
+          ...s.expandedNodes,
+          [`conn:${targetConn.id}`]: true,
+          [`db:${targetConn.id}:main`]: true,
+        },
+      }));
+
+      await get().refreshConnection(targetConn.id);
+      await get().openDatabaseInfoTab(targetConn.id, 'main');
+    },
+
+    toggleConnectionNode: async (connectionId) => {
+      const nodeKey = `conn:${connectionId}`;
+      const isOpen = Boolean(get().expandedNodes[nodeKey]);
+      if (isOpen) {
+        set((s) => ({
+          expandedNodes: { ...s.expandedNodes, [nodeKey]: false },
+        }));
+        return;
+      }
+
+      set((s) => ({
+        expandedNodes: { ...s.expandedNodes, [nodeKey]: true },
+        loadingNodes: { ...s.loadingNodes, [nodeKey]: true },
+        errorMessage: null,
+      }));
+
+      const conn = findConn(connectionId);
+      if (!conn) return;
+
+      try {
+        const dbs = await listDatabasesIpc(conn);
+        set((s) => ({
+          databasesByConn: { ...s.databasesByConn, [connectionId]: dbs },
+          loadingNodes: { ...s.loadingNodes, [nodeKey]: false },
+        }));
+        // For SQLite, auto-expand `main` database immediately for smoother UX
+        if (conn.engine === 'sqlite' && dbs.includes('main')) {
+          await get().toggleDatabaseNode(connectionId, 'main');
+        }
+      } catch (err) {
+        set((s) => ({
+          loadingNodes: { ...s.loadingNodes, [nodeKey]: false },
+          errorMessage: formatErr(err),
+        }));
+      }
+    },
+
+    toggleDatabaseNode: async (connectionId, database) => {
+      const nodeKey = `db:${connectionId}:${database}`;
+      const isOpen = Boolean(get().expandedNodes[nodeKey]);
+      if (isOpen) {
+        set((s) => ({
+          expandedNodes: { ...s.expandedNodes, [nodeKey]: false },
+        }));
+        return;
+      }
+
+      const conn = findConn(connectionId);
+      if (!conn) return;
+
+      set((s) => ({
+        expandedNodes: { ...s.expandedNodes, [nodeKey]: true },
+        loadingNodes: { ...s.loadingNodes, [nodeKey]: true },
+        errorMessage: null,
+      }));
+
+      try {
+        if (conn.engine === 'postgres') {
+          const schemas = await listSchemasIpc(conn, database);
+          set((s) => ({
+            schemasByConnDb: {
+              ...s.schemasByConnDb,
+              [`${connectionId}::${database}`]: schemas,
+            },
+            loadingNodes: { ...s.loadingNodes, [nodeKey]: false },
+          }));
+        } else {
+          const tables = await listTablesIpc(conn, database, null);
+          set((s) => ({
+            tablesByKey: {
+              ...s.tablesByKey,
+              [tableKey(connectionId, database)]: tables,
+            },
+            loadingNodes: { ...s.loadingNodes, [nodeKey]: false },
+          }));
+        }
+      } catch (err) {
+        set((s) => ({
+          loadingNodes: { ...s.loadingNodes, [nodeKey]: false },
+          errorMessage: formatErr(err),
+        }));
+      }
+    },
+
+    toggleSchemaNode: async (connectionId, database, schema) => {
+      const nodeKey = `schema:${connectionId}:${database}:${schema}`;
+      const isOpen = Boolean(get().expandedNodes[nodeKey]);
+      if (isOpen) {
+        set((s) => ({
+          expandedNodes: { ...s.expandedNodes, [nodeKey]: false },
+        }));
+        return;
+      }
+
+      const conn = findConn(connectionId);
+      if (!conn) return;
+
+      set((s) => ({
+        expandedNodes: { ...s.expandedNodes, [nodeKey]: true },
+        loadingNodes: { ...s.loadingNodes, [nodeKey]: true },
+        errorMessage: null,
+      }));
+
+      try {
+        const tables = await listTablesIpc(conn, database, schema);
+        set((s) => ({
+          tablesByKey: {
+            ...s.tablesByKey,
+            [tableKey(connectionId, database, schema)]: tables,
+          },
+          loadingNodes: { ...s.loadingNodes, [nodeKey]: false },
+        }));
+      } catch (err) {
+        set((s) => ({
+          loadingNodes: { ...s.loadingNodes, [nodeKey]: false },
+          errorMessage: formatErr(err),
+        }));
+      }
+    },
+
+    refreshConnection: async (connectionId) => {
+      const conn = findConn(connectionId);
+      if (!conn) return;
+      try {
+        const dbs = await listDatabasesIpc(conn);
+        set((s) => ({
+          databasesByConn: { ...s.databasesByConn, [connectionId]: dbs },
+          errorMessage: null,
+        }));
+        if (conn.engine === 'sqlite') {
+          const tables = await listTablesIpc(conn, 'main', null);
+          set((s) => ({
+            tablesByKey: {
+              ...s.tablesByKey,
+              [tableKey(connectionId, 'main')]: tables,
+            },
+          }));
+        }
+      } catch (err) {
+        set({ errorMessage: formatErr(err) });
+      }
+    },
+
+    openTableDataTab: async (
+      connectionId,
+      database,
+      table,
+      schema,
+      initialSubTab = 'data',
+    ) => {
+      const tabId = `table-data:${connectionId}:${database}:${schema ?? ''}:${table}`;
+      const existing = get().tabs.find((t) => t.id === tabId);
+      if (existing) {
+        patchTab(tabId, { subTab: initialSubTab });
+        set({ activeTabId: tabId });
+        return;
+      }
+
+      const newTab: DbTab = {
+        id: tabId,
+        kind: 'table-data',
+        title: table,
+        connectionId,
+        database,
+        schema,
+        table,
+        subTab: initialSubTab,
+        page: 1,
+        selectedRowIndex: null,
+        dataResult: null,
+        structure: [],
+        isLoading: true,
+        error: null,
+      };
+      set((s) => ({ tabs: [...s.tabs, newTab], activeTabId: tabId }));
+      await get().loadTableTabPage(tabId, 1);
+    },
+
+    openTableStructureTab: async (connectionId, database, table, schema) => {
+      const tabId = `table-structure:${connectionId}:${database}:${schema ?? ''}:${table}`;
+      const existing = get().tabs.find((t) => t.id === tabId);
+      if (existing) {
+        set({ activeTabId: tabId });
+        return;
+      }
+
+      const newTab: DbTab = {
+        id: tabId,
+        kind: 'table-structure',
+        title: `Struktur: ${table}`,
+        connectionId,
+        database,
+        schema,
+        table,
+        structure: [],
+        isLoading: true,
+        error: null,
+      };
+      set((s) => ({ tabs: [...s.tabs, newTab], activeTabId: tabId }));
+
+      const conn = findConn(connectionId);
+      if (!conn) return;
+      try {
+        const structure = await getTableStructureIpc(
+          conn,
+          database,
+          schema ?? null,
+          table,
+        );
+        set((s) => ({
+          columnsByTableKey: {
+            ...s.columnsByTableKey,
+            [columnCacheKey(connectionId, database, schema, table)]: structure,
+          },
+        }));
+        patchTab(tabId, { structure, isLoading: false, error: null });
+      } catch (err) {
+        patchTab(tabId, { isLoading: false, error: formatErr(err) });
+      }
+    },
+
+    openSqlEditorTab: (connectionId, database, schema, initialSql = '') => {
+      const tabId = nextId('sql');
+      const conn = findConn(connectionId);
+      const title = `SQL (${database || conn?.name || 'Query'})`;
+      const newTab: DbTab = {
+        id: tabId,
+        kind: 'sql-editor',
+        title,
+        connectionId,
+        database,
+        schema,
+        sqlText: initialSql,
+        queryResult: null,
+        isLoading: false,
+        error: null,
+      };
+      set((s) => ({ tabs: [...s.tabs, newTab], activeTabId: tabId }));
+    },
+
+    openDatabaseInfoTab: async (connectionId, database, schema) => {
+      const tabId = `db-info:${connectionId}:${database}:${schema ?? ''}`;
+      const existing = get().tabs.find((t) => t.id === tabId);
+      if (!existing) {
+        const newTab: DbTab = {
+          id: tabId,
+          kind: 'database-info',
+          title: schema ? `${database}.${schema}` : database,
+          connectionId,
+          database,
+          schema,
+          isLoading: false,
+        };
+        set((s) => ({ tabs: [...s.tabs, newTab], activeTabId: tabId }));
+      } else {
+        set({ activeTabId: tabId });
+      }
+
+      const conn = findConn(connectionId);
+      if (!conn) return;
+      try {
+        const tables = await listTablesIpc(conn, database, schema ?? null);
+        set((s) => ({
+          tablesByKey: {
+            ...s.tablesByKey,
+            [tableKey(connectionId, database, schema)]: tables,
+          },
+        }));
+      } catch (err) {
+        set({ errorMessage: formatErr(err) });
+      }
+    },
+
+    openQueryHistoryTab: (connectionId = '') => {
+      const tabId = 'query-history:global';
+      const existing = get().tabs.find((t) => t.id === tabId);
+      if (existing) {
+        set({ activeTabId: tabId });
+        return;
+      }
+      const newTab: DbTab = {
+        id: tabId,
+        kind: 'query-history',
+        title: 'Query History',
+        connectionId,
+        database: '',
+      };
+      set((s) => ({ tabs: [...s.tabs, newTab], activeTabId: tabId }));
+    },
+
+    setActiveTab: (activeTabId) => set({ activeTabId }),
+
+    closeTab: (tabId) => {
+      set((state) => {
+        const idx = state.tabs.findIndex((t) => t.id === tabId);
+        if (idx === -1) return state;
+        const nextTabs = state.tabs.filter((t) => t.id !== tabId);
+        let nextActive = state.activeTabId;
+        if (state.activeTabId === tabId) {
+          nextActive =
+            nextTabs[Math.min(idx, nextTabs.length - 1)]?.id ?? null;
+        }
+        return { tabs: nextTabs, activeTabId: nextActive };
+      });
+    },
+
+    setTableSubTab: (tabId, subTab) => patchTab(tabId, { subTab }),
+
+    setSelectedRowIndex: (tabId, selectedRowIndex) =>
+      patchTab(tabId, { selectedRowIndex }),
+
+    loadTableTabPage: async (tabId, page) => {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      if (!tab || !tab.table) return;
+      const conn = findConn(tab.connectionId);
+      if (!conn) return;
+
+      const safePage = Math.max(1, page);
+      const limit = getPageLimit(get().isLowEndMode);
+      const offset = (safePage - 1) * limit;
+
+      patchTab(tabId, {
+        isLoading: true,
+        error: null,
+        page: safePage,
+        selectedRowIndex: null,
+      });
+
+      try {
+        const [structure, dataResult] = await Promise.all([
+          getTableStructureIpc(conn, tab.database, tab.schema ?? null, tab.table),
+          getTableDataIpc(
+            conn,
+            tab.database,
+            tab.schema ?? null,
+            tab.table,
+            limit,
+            offset,
+          ),
+        ]);
+
+        set((s) => ({
+          columnsByTableKey: {
+            ...s.columnsByTableKey,
+            [columnCacheKey(tab.connectionId, tab.database, tab.schema, tab.table!)]:
+              structure,
+          },
+        }));
+
+        patchTab(tabId, {
+          structure,
+          dataResult,
+          page: safePage,
+          isLoading: false,
+          error: null,
+        });
+      } catch (err) {
+        patchTab(tabId, { isLoading: false, error: formatErr(err) });
+      }
+    },
+
+    updateSqlText: (tabId, sqlText) => patchTab(tabId, { sqlText }),
+
+    runSqlEditorTab: async (tabId) => {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+      const conn = findConn(tab.connectionId);
+      if (!conn) return;
+      const sql = (tab.sqlText ?? '').trim();
+      if (!sql) return;
+
+      patchTab(tabId, { isLoading: true, error: null });
+      const maxRows = getPageLimit(get().isLowEndMode);
+      try {
+        const res = await executeQueryIpc(
+          conn,
+          tab.database,
+          tab.schema ?? null,
+          sql,
+          maxRows,
+        );
+        patchTab(tabId, { queryResult: res, isLoading: false, error: null });
+
+        await appendHistory({
+          id: nextId('qh'),
+          connectionId: conn.id,
+          connectionName: conn.name,
+          database: tab.database,
+          sql,
+          durationMs: res.durationMs,
+          rowCount: res.isResultSet ? res.rows.length : res.affectedRows,
+          error: null,
+          timestamp: Date.now(),
+        });
+      } catch (err) {
+        const message = formatErr(err);
+        patchTab(tabId, { isLoading: false, error: message });
+        await appendHistory({
+          id: nextId('qh'),
+          connectionId: conn.id,
+          connectionName: conn.name,
+          database: tab.database,
+          sql,
+          durationMs: 0,
+          rowCount: 0,
+          error: message,
+          timestamp: Date.now(),
+        });
+      }
+    },
+
+    openCreateTableModal: (createTableModal) =>
+      set({ createTableModal, errorMessage: null }),
+
+    closeCreateTableModal: () => set({ createTableModal: null }),
+
+    submitCreateTable: async (tableName, columns) => {
+      const modal = get().createTableModal;
+      if (!modal) return false;
+      const conn = findConn(modal.connectionId);
+      if (!conn) return false;
+
+      try {
+        await createTableIpc(
+          conn,
+          modal.database,
+          modal.schema ?? null,
+          tableName,
+          columns,
+        );
+        const tables = await listTablesIpc(
+          conn,
+          modal.database,
+          modal.schema ?? null,
+        );
+        set((s) => ({
+          createTableModal: null,
+          tablesByKey: {
+            ...s.tablesByKey,
+            [tableKey(modal.connectionId, modal.database, modal.schema)]: tables,
+          },
+          errorMessage: null,
+        }));
+        showToast(`Tabel '${tableName}' berhasil dibuat`);
+        return true;
+      } catch (err) {
+        set({ errorMessage: formatErr(err) });
+        return false;
+      }
+    },
+
+    requestDropTable: (dropTableTarget) => set({ dropTableTarget }),
+    cancelDropTable: () => set({ dropTableTarget: null }),
+
+    confirmDropTable: async () => {
+      const target = get().dropTableTarget;
+      if (!target) return;
+      const conn = findConn(target.connectionId);
+      if (!conn) return;
+
+      try {
+        await dropTableIpc(
+          conn,
+          target.database,
+          target.schema ?? null,
+          target.table,
+        );
+        const tables = await listTablesIpc(
+          conn,
+          target.database,
+          target.schema ?? null,
+        );
+        set((s) => {
+          const nextTabs = s.tabs.filter(
+            (t) =>
+              !(
+                t.connectionId === target.connectionId &&
+                t.database === target.database &&
+                t.table === target.table
+              ),
+          );
+          const activeExists = nextTabs.some((t) => t.id === s.activeTabId);
+          return {
+            dropTableTarget: null,
+            tabs: nextTabs,
+            activeTabId: activeExists
+              ? s.activeTabId
+              : (nextTabs[nextTabs.length - 1]?.id ?? null),
+            tablesByKey: {
+              ...s.tablesByKey,
+              [tableKey(target.connectionId, target.database, target.schema)]:
+                tables,
+            },
+          };
+        });
+        showToast(`Tabel '${target.table}' dihapus`);
+      } catch (err) {
+        set({ dropTableTarget: null, errorMessage: formatErr(err) });
+      }
+    },
+
+    openInsertRowModal: (tabId) => {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      if (!tab || !tab.table || !tab.structure?.length) return;
+      const initialValues: Record<string, string> = {};
+      for (const col of tab.structure) {
+        initialValues[col.name] = '';
+      }
+      set({
+        rowModal: {
+          mode: 'insert',
+          tabId,
+          connectionId: tab.connectionId,
+          database: tab.database,
+          schema: tab.schema,
+          table: tab.table,
+          columns: tab.structure,
+          initialValues,
+          originalRow: null,
+        },
+      });
+    },
+
+    openEditRowModal: (tabId) => {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      if (
+        !tab ||
+        !tab.table ||
+        !tab.structure?.length ||
+        !tab.dataResult ||
+        tab.selectedRowIndex == null
+      ) {
+        return;
+      }
+      const rowValues = tab.dataResult.rows[tab.selectedRowIndex];
+      if (!rowValues) return;
+
+      const originalRow: Record<string, unknown> = {};
+      const initialValues: Record<string, string> = {};
+      tab.dataResult.columns.forEach((colName, idx) => {
+        const val = rowValues[idx];
+        originalRow[colName] = val;
+        initialValues[colName] =
+          val === null || val === undefined ? '' : String(val);
+      });
+
+      set({
+        rowModal: {
+          mode: 'edit',
+          tabId,
+          connectionId: tab.connectionId,
+          database: tab.database,
+          schema: tab.schema,
+          table: tab.table,
+          columns: tab.structure,
+          initialValues,
+          originalRow,
+        },
+      });
+    },
+
+    closeRowModal: () => set({ rowModal: null }),
+
+    submitRowModal: async (values) => {
+      const modal = get().rowModal;
+      if (!modal) return false;
+      const conn = findConn(modal.connectionId);
+      if (!conn) return false;
+
+      const payload: Record<string, unknown> = {};
+      for (const col of modal.columns) {
+        const raw = values[col.name] ?? '';
+        if (modal.mode === 'insert' && col.autoIncrement && raw.trim() === '') {
+          continue;
+        }
+        payload[col.name] = coerceInputValue(raw, col);
+      }
+
+      try {
+        if (modal.mode === 'insert') {
+          await insertRowIpc(
+            conn,
+            modal.database,
+            modal.schema ?? null,
+            modal.table,
+            payload,
+          );
+          showToast('Baris berhasil ditambahkan');
+        } else if (modal.originalRow) {
+          const whereMatch = buildWhereMatch(modal.columns, modal.originalRow);
+          await updateRowIpc(
+            conn,
+            modal.database,
+            modal.schema ?? null,
+            modal.table,
+            whereMatch,
+            payload,
+          );
+          showToast('Baris berhasil diperbarui');
+        }
+        const tab = get().tabs.find((t) => t.id === modal.tabId);
+        set({ rowModal: null });
+        if (tab) {
+          await get().loadTableTabPage(tab.id, tab.page ?? 1);
+        }
+        return true;
+      } catch (err) {
+        set({ errorMessage: formatErr(err) });
+        return false;
+      }
+    },
+
+    deleteSelectedRow: async (tabId) => {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      if (
+        !tab ||
+        !tab.table ||
+        !tab.structure?.length ||
+        !tab.dataResult ||
+        tab.selectedRowIndex == null
+      ) {
+        return;
+      }
+      const conn = findConn(tab.connectionId);
+      if (!conn) return;
+      const rowValues = tab.dataResult.rows[tab.selectedRowIndex];
+      if (!rowValues) return;
+
+      const rowObj: Record<string, unknown> = {};
+      tab.dataResult.columns.forEach((colName, idx) => {
+        rowObj[colName] = rowValues[idx];
+      });
+      const whereMatch = buildWhereMatch(tab.structure, rowObj);
+
+      try {
+        await deleteRowIpc(
+          conn,
+          tab.database,
+          tab.schema ?? null,
+          tab.table,
+          whereMatch,
+        );
+        showToast('Baris berhasil dihapus');
+        await get().loadTableTabPage(tab.id, tab.page ?? 1);
+      } catch (err) {
+        set({ errorMessage: formatErr(err) });
+      }
+    },
+
+    clearQueryHistory: async () => {
+      set({ queryHistory: [] });
+      const projectPath = get().projectPath;
+      if (projectPath) {
+        try {
+          await saveQueryHistoryIpc(projectPath, []);
+        } catch {
+          // Best-effort
+        }
+      }
+      showToast('Riwayat query dibersihkan');
+    },
+  };
+});
