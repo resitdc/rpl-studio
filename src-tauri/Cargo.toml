@@ -24,6 +24,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 flate2 = "1"
 tar = "0.4"
@@ -40,9 +42,13 @@ tokio = { version = "1", features = ["net", "sync", "process", "time", "io-util"
 notify = "7"
 portable-pty = "0.9"
 
-# Rakoda core runtime pulled directly from the language repository.
+# Rakoda core runtime & compiler front-end pulled directly from the language repository.
 # Run `cargo update -p runtime` inside `src-tauri/` to pull newer commits from `main`.
 runtime = { git = "https://github.com/resitdc/rakoda-programming-language.git", branch = "main" }
+lexer = { git = "https://github.com/resitdc/rakoda-programming-language.git", branch = "main" }
+parser = { git = "https://github.com/resitdc/rakoda-programming-language.git", branch = "main" }
+typechecker = { git = "https://github.com/resitdc/rakoda-programming-language.git", branch = "main" }
+errors = { git = "https://github.com/resitdc/rakoda-programming-language.git", branch = "main" }
 
 # For local co-development against an uncommitted local checkout:
 # [patch."https://github.com/resitdc/rakoda-programming-language.git"]

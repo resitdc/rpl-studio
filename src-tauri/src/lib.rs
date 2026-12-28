@@ -6,6 +6,7 @@ use tauri::{Manager, WindowEvent};
 use crate::core::state::AppState;
 use crate::features::classroom::service::ClassroomState;
 use crate::features::fs_explorer::watcher::FsWatcherState;
+use crate::features::http_client::ws_service::WsClientState;
 use crate::features::local_server::service::LocalServerState;
 use crate::features::terminal::service::TerminalState;
 
@@ -21,6 +22,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
         .manage(ClassroomState::new())
+        .manage(WsClientState::new())
         .manage(FsWatcherState::new())
         .manage(LocalServerState::new())
         .manage(TerminalState::new())
@@ -28,6 +30,7 @@ pub fn run() {
             // Ensure no zombie php.exe or PTY shells linger after closing the main window (especially on Windows).
             if matches!(event, WindowEvent::Destroyed) && window.label() == "main" {
                 window.state::<ClassroomState>().disconnect();
+                window.state::<WsClientState>().disconnect();
                 let _ = window.state::<LocalServerState>().stop();
                 let _ = window.state::<TerminalState>().kill(None);
             }
@@ -44,6 +47,10 @@ pub fn run() {
             features::classroom::commands::classroom_broadcast_terminal,
             features::classroom::commands::classroom_load_chat_history,
             features::classroom::commands::classroom_save_attachment,
+            features::classroom::commands::classroom_broadcast_project_zip,
+            features::classroom::commands::classroom_extract_project_zip,
+            features::classroom::commands::classroom_set_collaborative_mode,
+            features::classroom::commands::classroom_send_peer_cursor,
             features::database::commands::db_load_connections,
             features::database::commands::db_save_connections,
             features::database::commands::db_load_query_history,
@@ -63,6 +70,7 @@ pub fn run() {
             features::fs_editor::commands::fs_read_file,
             features::fs_editor::commands::fs_write_file,
             features::fs_editor::commands::fs_find_entry_file,
+            features::fs_editor::commands::fs_list_workspace_files,
             features::fs_explorer::commands::fs_read_dir,
             features::fs_explorer::commands::fs_create_file,
             features::fs_explorer::commands::fs_create_dir,
@@ -74,6 +82,11 @@ pub fn run() {
             features::fs_search::commands::search_workspace,
             features::fs_search::commands::search_replace_all,
             features::http_client::commands::http_send_request,
+            features::http_client::commands::http_load_workspace_data,
+            features::http_client::commands::http_save_workspace_data,
+            features::http_client::commands::http_ws_connect,
+            features::http_client::commands::http_ws_send,
+            features::http_client::commands::http_ws_disconnect,
             features::local_server::commands::server_start_static,
             features::local_server::commands::server_start_php,
             features::local_server::commands::server_stop,
@@ -85,6 +98,7 @@ pub fn run() {
             features::project_templates::commands::project_detect_installed_runtimes,
             features::project_templates::commands::project_create_from_template,
             features::rakoda_runner::commands::rakoda_execute,
+            features::rakoda_runner::commands::rakoda_check_diagnostics,
             features::runtime::commands::runtime_get_manifest,
             features::runtime::commands::runtime_download,
             features::runtime::commands::runtime_delete,
