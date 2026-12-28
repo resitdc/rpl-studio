@@ -80,6 +80,17 @@ export function triggerMonacoRedo(): void {
   activeEditor?.trigger('rpl-toolbar', 'redo', null);
 }
 
+export function triggerMonacoFormat(): void {
+  if (!activeEditor) return;
+  activeEditor.focus();
+  const action = activeEditor.getAction?.('editor.action.formatDocument');
+  if (action) {
+    void action.run();
+    return;
+  }
+  activeEditor.trigger('rpl-toolbar', 'editor.action.formatDocument', null);
+}
+
 export function insertTextAtMonacoCursor(text: string): void {
   if (!activeEditor) return;
   activeEditor.focus();

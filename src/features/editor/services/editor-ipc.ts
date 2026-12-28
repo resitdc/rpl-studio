@@ -1,6 +1,21 @@
 import { invokeCommand } from '@/core/ipc';
 import type { ReadFileResponse, WriteFileResponse } from '../types/editor.types';
 
+export interface RakodaDiagnostic {
+  line: number;
+  column: number;
+  endColumn: number;
+  severity: 'error' | 'warning';
+  message: string;
+  suggestion?: string | null;
+}
+
+export interface WorkspaceFileItem {
+  path: string;
+  relativePath: string;
+  fileName: string;
+}
+
 export function readFileContent(path: string): Promise<ReadFileResponse> {
   return invokeCommand<ReadFileResponse, { request: { path: string } }>('fs_read_file', {
     request: { path },
@@ -22,5 +37,19 @@ export function findWorkspaceEntryFile(rootPath: string): Promise<string | null>
     {
       request: { rootPath },
     },
+  );
+}
+
+export function checkRakodaDiagnostics(code: string): Promise<RakodaDiagnostic[]> {
+  return invokeCommand<RakodaDiagnostic[], { code: string }>(
+    'rakoda_check_diagnostics',
+    { code },
+  );
+}
+
+export function listWorkspaceFiles(rootPath: string): Promise<WorkspaceFileItem[]> {
+  return invokeCommand<WorkspaceFileItem[], { rootPath: string }>(
+    'fs_list_workspace_files',
+    { rootPath },
   );
 }
