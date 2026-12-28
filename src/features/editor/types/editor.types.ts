@@ -32,6 +32,8 @@ export interface EditorState {
   theme: StudioEditorTheme;
   wordWrap: boolean;
   autoCloseHtmlTags: boolean;
+  isAutoSave: boolean;
+  isLowEndMode: boolean;
   pendingClosePath: string | null;
   toastMessage: string | null;
   errorMessage: string | null;
@@ -54,6 +56,14 @@ export interface EditorState {
   reloadCleanTabs: (paths: string[]) => Promise<void>;
   zoomIn: () => void;
   zoomOut: () => void;
+  applySettings: (settings: {
+    fontSize: number;
+    theme: StudioEditorTheme;
+    wordWrap: boolean;
+    autoCloseHtmlTags: boolean;
+    isAutoSave: boolean;
+    isLowEndMode: boolean;
+  }) => void;
   clearError: () => void;
   resetAll: () => void;
 }

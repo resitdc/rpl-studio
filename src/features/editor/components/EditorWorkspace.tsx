@@ -31,6 +31,7 @@ export function EditorWorkspace() {
   const fontSize = useEditorStore((s) => s.fontSize);
   const theme = useEditorStore((s) => s.theme);
   const wordWrap = useEditorStore((s) => s.wordWrap);
+  const isLowEndMode = useEditorStore((s) => s.isLowEndMode);
   const pendingClosePath = useEditorStore((s) => s.pendingClosePath);
   const toastMessage = useEditorStore((s) => s.toastMessage);
   const errorMessage = useEditorStore((s) => s.errorMessage);
@@ -209,8 +210,8 @@ export function EditorWorkspace() {
               minimap: { enabled: false },
               scrollBeyondLastLine: false,
               renderLineHighlight: 'all',
-              smoothScrolling: true,
-              cursorBlinking: 'smooth',
+              smoothScrolling: !isLowEndMode,
+              cursorBlinking: isLowEndMode ? 'solid' : 'smooth',
               bracketPairColorization: { enabled: true },
               padding: { top: 8, bottom: 8 },
             }}

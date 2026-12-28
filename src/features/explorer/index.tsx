@@ -56,6 +56,14 @@ export const explorerFeature: FeatureModule = {
       eventBus.on('workspace:closed', () => {
         void useExplorerStore.getState().stopWatching();
       }),
+      eventBus.on('settings:changed', ({ isLowEndMode }) => {
+        const rootPath = useExplorerStore.getState().rootPath;
+        if (isLowEndMode) {
+          void useExplorerStore.getState().stopWatching();
+        } else if (rootPath && isTauriRuntime()) {
+          void useExplorerStore.getState().refreshAll();
+        }
+      }),
     ];
 
     if (isTauriRuntime()) {

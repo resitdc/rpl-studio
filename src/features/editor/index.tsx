@@ -93,6 +93,16 @@ export const editorFeature: FeatureModule = {
       eventBus.on('files:replaced', ({ paths }) => {
         void useEditorStore.getState().reloadCleanTabs(paths);
       }),
+      eventBus.on('settings:changed', (s) => {
+        useEditorStore.getState().applySettings({
+          fontSize: s.editorFontSize,
+          theme: s.editorTheme,
+          wordWrap: s.isWordWrap,
+          autoCloseHtmlTags: s.isAutoCloseHtmlTags,
+          isAutoSave: s.isAutoSave,
+          isLowEndMode: s.isLowEndMode,
+        });
+      }),
     ];
   },
   onDispose: () => {
