@@ -7,6 +7,7 @@ import * as editorIpc from '@/features/editor/services/editor-ipc';
 import { useEditorStore } from '@/features/editor/store/editor-store';
 import * as runtimeIpc from '@/features/runtime/services/runtime-ipc';
 import { useRuntimeStore } from '@/features/runtime/store/runtime-store';
+import * as viewersIpc from '@/features/viewers/services/viewers-ipc';
 
 describe('Runtime Manager, Code Executor & Auto-Detect Image Popup', () => {
   beforeEach(() => {
@@ -185,7 +186,17 @@ describe('Runtime Manager, Code Executor & Auto-Detect Image Popup', () => {
       expect(screen.getByText('output.png')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Buka di Tab' }));
+    vi.spyOn(viewersIpc, 'readViewerBinary').mockResolvedValue({
+      path: '/demo/output.png',
+      fileName: 'output.png',
+      mimeType: 'image/png',
+      sizeBytes: 128,
+      base64: 'iVBORw0KGgo=',
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Buka di Tab' }));
+    });
     expect(openFileSpy).toHaveBeenCalledWith({ path: '/demo/output.png' });
 
     offTerm();

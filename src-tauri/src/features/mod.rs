@@ -7,3 +7,4 @@ pub mod project_templates;
 pub mod rakoda_runner;
 pub mod runtime;
 pub mod terminal;
+pub mod viewers;

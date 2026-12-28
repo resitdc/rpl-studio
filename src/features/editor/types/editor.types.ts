@@ -26,6 +26,8 @@ export interface EditorTab {
   isLargeFile: boolean;
   language: string;
   languageLabel: string;
+  /** Optional registered CustomFileViewer id (Image, PDF, Spreadsheet). */
+  viewerId?: string | null;
   lastAccessedSeq: number;
   pendingLineJump: number | null;
   /** Incremented whenever disk content is reloaded into an already-open tab. */
