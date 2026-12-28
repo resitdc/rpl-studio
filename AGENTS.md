@@ -86,4 +86,7 @@ pnpm build              # Bundle production sukses
 cargo check --manifest-path src-tauri/Cargo.toml
 ```
 
-Baca juga [ARCHITECTURE.md](ARCHITECTURE.md) dan [docs/FEATURE_GUIDE.md](docs/FEATURE_GUIDE.md).
+Baca juga:
+- [docs/FLUTTER_PARITY_SPEC.md](docs/FLUTTER_PARITY_SPEC.md) — **Wajib dibaca sebelum mem-porting fitur apa pun** (spesifikasi detail 100% dari versi Flutter: tata letak, dimensi px, warna hex, 21 template project, protokol Classroom Base32, Database, HTTP, Browser/DevTools, Runtime Manager, Settings, dan Identity).
+- [ARCHITECTURE.md](ARCHITECTURE.md)
+- [docs/FEATURE_GUIDE.md](docs/FEATURE_GUIDE.md)
