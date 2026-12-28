@@ -2,6 +2,9 @@
 @use './utilities';
 
 :root {
+  color-scheme: dark;
+  accent-color: #2568e7;
+
   // Exact VS Code Dark+ IDE Palette from RPL Studio Flutter (docs/FLUTTER_PARITY_SPEC.md)
   --color-bg-base: #1e1e1e;
   --color-bg-surface: #252526;
@@ -73,6 +76,17 @@ textarea,
 select {
   font-family: inherit;
   color: inherit;
+}
+
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: dark;
+}
+
+select option {
+  background-color: var(--color-bg-surface);
+  color: var(--color-text-primary);
 }
 
 // Low-End Mode: disable CSS transitions, keyframe animations, and smooth
