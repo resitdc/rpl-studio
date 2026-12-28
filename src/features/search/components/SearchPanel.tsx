@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useCallback, useMemo } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -6,9 +6,27 @@ import {
   File as FileIcon,
   ReplaceAll,
 } from 'lucide-react';
+import { VirtualList } from '@/components/ui';
 import { getFileIconSrc } from '@/utils/file-icon';
 import { useSearchStore } from '../store/search-store';
+import type { SearchFileResult, SearchMatch } from '../types/search.types';
 import styles from './SearchPanel.module.scss';
+
+const SEARCH_ROW_HEIGHT = 24;
+
+type FlatSearchRow =
+  | {
+      kind: 'file';
+      key: string;
+      fileResult: SearchFileResult;
+      isCollapsed: boolean;
+    }
+  | {
+      kind: 'match';
+      key: string;
+      filePath: string;
+      match: SearchMatch;
+    };
 
 function renderHighlightedLine(lineText: string, query: string) {
   const trimmedQuery = query.trim();
@@ -70,6 +88,80 @@ export function SearchPanel() {
   const clearError = useSearchStore((s) => s.clearError);
 
   const hasQuery = query.trim().length > 0;
+
+  const flatRows = useMemo<FlatSearchRow[]>(() => {
+    const rows: FlatSearchRow[] = [];
+    for (const fileResult of results) {
+      const isCollapsed = Boolean(collapsedFiles[fileResult.filePath]);
+      rows.push({
+        kind: 'file',
+        key: `file:${fileResult.filePath}`,
+        fileResult,
+        isCollapsed,
+      });
+      if (!isCollapsed) {
+        for (const match of fileResult.matches) {
+          rows.push({
+            kind: 'match',
+            key: `match:${fileResult.filePath}:${match.lineNumber}`,
+            filePath: fileResult.filePath,
+            match,
+          });
+        }
+      }
+    }
+    return rows;
+  }, [results, collapsedFiles]);
+
+  const getRowKey = useCallback((row: FlatSearchRow) => row.key, []);
+
+  const renderSearchRow = useCallback(
+    (row: FlatSearchRow) => {
+      if (row.kind === 'file') {
+        const { fileResult, isCollapsed } = row;
+        const iconSrc = getFileIconSrc(fileResult.fileName);
+        const isRpl = fileResult.fileName.toLowerCase().endsWith('.rpl');
+
+        return (
+          <button
+            type="button"
+            className={styles.fileRow}
+            title={fileResult.relativePath}
+            onClick={() => toggleFileCollapsed(fileResult.filePath)}
+          >
+            <span className={styles.fileChevron}>
+              {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+            </span>
+            <span className={styles.fileIcon}>
+              {isRpl ? (
+                <Code2 size={14} className={styles.rplIcon} />
+              ) : iconSrc ? (
+                <img src={iconSrc} alt="" className={styles.fileSvg} />
+              ) : (
+                <FileIcon size={14} className={styles.genericIcon} />
+              )}
+            </span>
+            <span className={styles.fileName}>{fileResult.fileName}</span>
+            <span className={styles.badge}>{fileResult.matches.length}</span>
+          </button>
+        );
+      }
+
+      return (
+        <button
+          type="button"
+          className={styles.matchRow}
+          onClick={() => openMatch(row.filePath, row.match.lineNumber)}
+        >
+          <span className={styles.lineNum}>{row.match.lineNumber}</span>
+          <span className={styles.lineText}>
+            {renderHighlightedLine(row.match.lineText, query)}
+          </span>
+        </button>
+      );
+    },
+    [openMatch, query, toggleFileCollapsed],
+  );
 
   return (
     <div className={styles.container}>
@@ -159,57 +251,14 @@ export function SearchPanel() {
         </div>
       ) : null}
 
-      <div className={styles.results}>
-        {results.map((fileResult) => {
-          const isCollapsed = Boolean(collapsedFiles[fileResult.filePath]);
-          const iconSrc = getFileIconSrc(fileResult.fileName);
-          const isRpl = fileResult.fileName.toLowerCase().endsWith('.rpl');
-
-          return (
-            <div key={fileResult.filePath} className={styles.fileGroup}>
-              <button
-                type="button"
-                className={styles.fileRow}
-                title={fileResult.relativePath}
-                onClick={() => toggleFileCollapsed(fileResult.filePath)}
-              >
-                <span className={styles.fileChevron}>
-                  {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                </span>
-                <span className={styles.fileIcon}>
-                  {isRpl ? (
-                    <Code2 size={14} className={styles.rplIcon} />
-                  ) : iconSrc ? (
-                    <img src={iconSrc} alt="" className={styles.fileSvg} />
-                  ) : (
-                    <FileIcon size={14} className={styles.genericIcon} />
-                  )}
-                </span>
-                <span className={styles.fileName}>{fileResult.fileName}</span>
-                <span className={styles.badge}>{fileResult.matches.length}</span>
-              </button>
-
-              {!isCollapsed ? (
-                <div className={styles.matchList}>
-                  {fileResult.matches.map((match) => (
-                    <button
-                      key={`${fileResult.filePath}:${match.lineNumber}`}
-                      type="button"
-                      className={styles.matchRow}
-                      onClick={() => openMatch(fileResult.filePath, match.lineNumber)}
-                    >
-                      <span className={styles.lineNum}>{match.lineNumber}</span>
-                      <span className={styles.lineText}>
-                        {renderHighlightedLine(match.lineText, query)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
+      <VirtualList
+        items={flatRows}
+        rowHeight={SEARCH_ROW_HEIGHT}
+        overscan={10}
+        getKey={getRowKey}
+        renderRow={renderSearchRow}
+        className={styles.results}
+      />
     </div>
   );
 }

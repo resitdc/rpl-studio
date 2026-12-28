@@ -111,8 +111,9 @@ eventBus.on('workspace:opened', ({ path }) => {
   useLayoutStore.getState().enterProject(path);
 });
 
-eventBus.on('settings:changed', ({ terminalHeight }) => {
+eventBus.on('settings:changed', ({ terminalHeight, isLowEndMode }) => {
   if (typeof document !== 'undefined') {
     document.documentElement.style.setProperty('--terminal-height', `${terminalHeight}px`);
+    document.documentElement.dataset.lowEnd = String(isLowEndMode);
   }
 });
