@@ -17,7 +17,19 @@ pub struct EmbeddedBrowserSyncRequest {
     pub width: f64,
     pub height: f64,
     #[serde(default)]
+    pub viewport_height: Option<f64>,
+    #[serde(default)]
     pub force_navigate: bool,
+}
+
+/// Computes the vertical offset between the native parent NSView (which spans behind
+/// the macOS titlebar when Tauri sets `FullSizeContentView` for `TitleBarStyle::Visible`)
+/// and the main WKWebView's CSS viewport (`window.innerHeight`).
+pub fn compute_macos_titlebar_offset(outer_logical_height: f64, css_viewport_height: f64) -> f64 {
+    if outer_logical_height <= 0.0 || css_viewport_height <= 0.0 {
+        return 0.0;
+    }
+    (outer_logical_height - css_viewport_height).clamp(0.0, 64.0)
 }
 
 #[derive(Default)]
@@ -47,13 +59,34 @@ impl EmbeddedBrowserState {
         let safe_w = req.width.max(1.0);
         let safe_h = req.height.max(1.0);
         let safe_x = req.x.max(0.0);
-        let safe_y = req.y.max(0.0);
+        let y_offset = {
+            #[cfg(target_os = "macos")]
+            {
+                if let (Some(win), Some(vp_h)) = (app.get_window("main"), req.viewport_height) {
+                    let scale = win.scale_factor().unwrap_or(1.0);
+                    let outer_h = win
+                        .outer_size()
+                        .map(|s| s.height as f64 / scale)
+                        .unwrap_or(vp_h);
+                    compute_macos_titlebar_offset(outer_h, vp_h)
+                } else {
+                    0.0
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                0.0
+            }
+        };
+        let safe_y = (req.y.max(0.0) + y_offset).max(0.0);
 
         #[cfg(desktop)]
         {
             if let Some(existing) = app.get_webview(EMBEDDED_BROWSER_LABEL) {
-                let _ = existing.set_position(LogicalPosition::new(safe_x, safe_y));
-                let _ = existing.set_size(LogicalSize::new(safe_w, safe_h));
+                let _ = existing.set_bounds(tauri::Rect {
+                    position: LogicalPosition::new(safe_x, safe_y).into(),
+                    size: LogicalSize::new(safe_w, safe_h).into(),
+                });
 
                 let should_navigate = {
                     let guard = self.last_url.lock().ok();
@@ -198,5 +231,21 @@ impl EmbeddedBrowserState {
             let _ = (app, action, script);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computes_exact_macos_titlebar_inset_and_clamps_fullscreen() {
+        // Normal macOS window: 800pt outer frame, 772pt CSS innerHeight -> 28pt titlebar
+        assert_eq!(compute_macos_titlebar_offset(800.0, 772.0), 28.0);
+        // Fullscreen macOS window: outer == innerHeight -> 0pt offset
+        assert_eq!(compute_macos_titlebar_offset(900.0, 900.0), 0.0);
+        // Guard invalid or negative values
+        assert_eq!(compute_macos_titlebar_offset(700.0, 720.0), 0.0);
+        assert_eq!(compute_macos_titlebar_offset(0.0, 772.0), 0.0);
     }
 }

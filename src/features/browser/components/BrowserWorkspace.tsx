@@ -105,10 +105,11 @@ export function BrowserWorkspace() {
       if (rect.width < 10 || rect.height < 10) return;
       void syncEmbeddedBrowser({
         url: currentUrl,
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        viewportHeight: window.innerHeight,
         forceNavigate,
       }).catch(() => {
         setNativeUnavailable(true);
@@ -138,6 +139,7 @@ export function BrowserWorkspace() {
     reloadNonce,
     deviceMode,
     isDevToolsOpen,
+    isLoading,
   ]);
 
   // Always hide native child webview when leaving Browser workspace
@@ -447,6 +449,7 @@ export function BrowserWorkspace() {
             aria-label="RPL Native Browser Viewport"
             className={cn(
               styles.iframe,
+              styles.nativeHost,
               deviceMode === 'tablet' && styles.iframeTablet,
               deviceMode === 'mobile' && styles.iframeMobile,
             )}
