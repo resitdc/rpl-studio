@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::core::error::{AppError, AppResult};
 use crate::features::fs_explorer::models::{
     CreateEntryRequest, DeleteEntryRequest, FsEntry, ImportFilesRequest, ImportFilesResponse,
-    ReadDirRequest, RenameEntryRequest,
+    PasteEntryRequest, ReadDirRequest, RenameEntryRequest,
 };
 
 fn validate_entry_name(name: &str) -> AppResult<&str> {
@@ -169,6 +169,129 @@ pub fn delete_entry(req: DeleteEntryRequest) -> AppResult<()> {
     Ok(())
 }
 
+fn unique_copy_destination(target_dir: &Path, src: &Path) -> PathBuf {
+    let file_name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "copy".into());
+    let candidate = target_dir.join(&file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+
+    let is_dir = src.is_dir();
+    let (stem, ext) = if is_dir {
+        (file_name.as_str(), None)
+    } else {
+        match file_name.rfind('.') {
+            Some(idx) if idx > 0 => (&file_name[..idx], Some(&file_name[idx..])),
+            _ => (file_name.as_str(), None),
+        }
+    };
+
+    for i in 1..=999 {
+        let suffix = if i == 1 {
+            " copy".to_string()
+        } else {
+            format!(" copy {i}")
+        };
+        let next_name = match ext {
+            Some(e) => format!("{stem}{suffix}{e}"),
+            None => format!("{stem}{suffix}"),
+        };
+        let next_path = target_dir.join(next_name);
+        if !next_path.exists() {
+            return next_path;
+        }
+    }
+    target_dir.join(format!("{file_name}_copy"))
+}
+
+fn is_same_or_descendant(src: &Path, dst_dir: &Path) -> bool {
+    let src_canon = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+    let dst_canon = fs::canonicalize(dst_dir).unwrap_or_else(|_| dst_dir.to_path_buf());
+    dst_canon == src_canon || dst_canon.starts_with(&src_canon)
+}
+
+pub fn copy_entry(req: PasteEntryRequest) -> AppResult<FsEntry> {
+    let src = PathBuf::from(&req.source_path);
+    let target_dir = PathBuf::from(&req.target_dir);
+    if !src.exists() {
+        return Err(AppError::InvalidInput(
+            "File atau folder asal tidak ditemukan.".into(),
+        ));
+    }
+    if !target_dir.is_dir() {
+        return Err(AppError::InvalidInput(
+            "Folder tujuan tempel tidak valid.".into(),
+        ));
+    }
+    let is_dir = src.is_dir();
+    if is_dir && is_same_or_descendant(&src, &target_dir) {
+        return Err(AppError::InvalidInput(
+            "Tidak dapat menyalin folder ke dalam dirinya sendiri.".into(),
+        ));
+    }
+
+    let dst = unique_copy_destination(&target_dir, &src);
+    if is_dir {
+        copy_dir_recursive(&src, &dst)?;
+    } else {
+        fs::copy(&src, &dst)?;
+    }
+    Ok(entry_from_path(&dst, is_dir))
+}
+
+pub fn move_entry(req: PasteEntryRequest) -> AppResult<FsEntry> {
+    let src = PathBuf::from(&req.source_path);
+    let target_dir = PathBuf::from(&req.target_dir);
+    if !src.exists() {
+        return Err(AppError::InvalidInput(
+            "File atau folder asal tidak ditemukan.".into(),
+        ));
+    }
+    if !target_dir.is_dir() {
+        return Err(AppError::InvalidInput(
+            "Folder tujuan tempel tidak valid.".into(),
+        ));
+    }
+    let is_dir = src.is_dir();
+    if is_dir && is_same_or_descendant(&src, &target_dir) {
+        return Err(AppError::InvalidInput(
+            "Tidak dapat memindahkan folder ke dalam dirinya sendiri.".into(),
+        ));
+    }
+
+    let file_name = src
+        .file_name()
+        .ok_or_else(|| AppError::InvalidInput("Nama file asal tidak valid.".into()))?;
+    let dst = target_dir.join(file_name);
+
+    let src_canon = fs::canonicalize(&src).unwrap_or_else(|_| src.clone());
+    let dst_parent_canon = fs::canonicalize(&target_dir).unwrap_or_else(|_| target_dir.clone());
+    if src_canon.parent() == Some(dst_parent_canon.as_path()) {
+        return Ok(entry_from_path(&src, is_dir));
+    }
+
+    if dst.exists() {
+        return Err(AppError::InvalidInput(format!(
+            "\"{}\" sudah ada di folder tujuan.",
+            file_name.to_string_lossy()
+        )));
+    }
+
+    if fs::rename(&src, &dst).is_err() {
+        if is_dir {
+            copy_dir_recursive(&src, &dst)?;
+            fs::remove_dir_all(&src)?;
+        } else {
+            fs::copy(&src, &dst)?;
+            fs::remove_file(&src)?;
+        }
+    }
+    Ok(entry_from_path(&dst, is_dir))
+}
+
 pub fn import_files(req: ImportFilesRequest) -> AppResult<ImportFilesResponse> {
     let target_dir = PathBuf::from(&req.target_dir);
     if !target_dir.is_dir() {
@@ -310,5 +433,42 @@ mod tests {
 
         fs::remove_dir_all(&src_dir).unwrap();
         fs::remove_dir_all(&dst_dir).unwrap();
+    }
+
+    #[test]
+    fn copy_and_move_entry_handle_duplicates_folders_and_self_guard() {
+        let root = make_temp_dir("copy_move");
+        let sub = root.join("sub");
+        fs::create_dir(&sub).unwrap();
+        let file = root.join("main.rpl");
+        fs::write(&file, "cetak \"hi\"").unwrap();
+
+        // Copy into same folder auto-generates `main copy.rpl`
+        let dup = copy_entry(PasteEntryRequest {
+            source_path: file.to_string_lossy().into_owned(),
+            target_dir: root.to_string_lossy().into_owned(),
+        })
+        .unwrap();
+        assert_eq!(dup.name, "main copy.rpl");
+        assert!(root.join("main copy.rpl").is_file());
+
+        // Move `main copy.rpl` into `sub`
+        let moved = move_entry(PasteEntryRequest {
+            source_path: dup.path,
+            target_dir: sub.to_string_lossy().into_owned(),
+        })
+        .unwrap();
+        assert_eq!(moved.name, "main copy.rpl");
+        assert!(!root.join("main copy.rpl").exists());
+        assert!(sub.join("main copy.rpl").is_file());
+
+        // Guard against copying folder into itself
+        assert!(copy_entry(PasteEntryRequest {
+            source_path: sub.to_string_lossy().into_owned(),
+            target_dir: sub.to_string_lossy().into_owned(),
+        })
+        .is_err());
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }
