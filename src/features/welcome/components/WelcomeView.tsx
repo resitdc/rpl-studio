@@ -61,10 +61,6 @@ export function WelcomeView() {
     }
   };
 
-  const showComingSoon = (featureName: string) => {
-    setNotice(`${featureName} akan segera hadir di tahap berikutnya.`);
-  };
-
   return (
     <div className={styles.page}>
       <div className={styles.container}>
@@ -104,7 +100,7 @@ export function WelcomeView() {
           <button
             type="button"
             className={cn(styles.actionCard, styles.cardYellow)}
-            onClick={() => showComingSoon('Pengelola Runtime')}
+            onClick={() => void commandRegistry.execute('runtime.openManager')}
           >
             <span className={styles.cardIcon}>
               <Cpu size={24} />

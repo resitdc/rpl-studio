@@ -1,0 +1,400 @@
+@use '@/styles/variables' as *;
+@use '@/styles/mixins' as *;
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 800;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--color-bg-base);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background-color: var(--color-bg-base);
+  color: var(--color-text-primary);
+}
+
+.appBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 16px;
+  background-color: var(--color-bg-toolbar);
+  flex-shrink: 0;
+}
+
+.backBtn,
+.refreshBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.08);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+}
+
+.appBarTitle {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  @include custom-scrollbar();
+}
+
+.inner {
+  max-width: 740px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sectionHeading {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.playStoreNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background-color: rgba(78, 201, 176, 0.1);
+  border: 1px solid rgba(78, 201, 176, 0.28);
+  color: #d7f8f0;
+  font-size: 12.5px;
+
+  p {
+    margin: 4px 0 0;
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 12px;
+  }
+}
+
+.noticeIcon {
+  color: #4ec9b0;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.card {
+  --rt-accent: #2568e7;
+
+  background-color: #1a1a20;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.accentNode {
+  --rt-accent: #68a063;
+}
+.accentPhp {
+  --rt-accent: #777bb4;
+}
+.accentPython {
+  --rt-accent: #3776ab;
+}
+.accentRuby {
+  --rt-accent: #cc342d;
+}
+.accentGo {
+  --rt-accent: #00add8;
+}
+.accentRust {
+  --rt-accent: #dea584;
+}
+.accentJava {
+  --rt-accent: #ed8b00;
+}
+.accentDefault {
+  --rt-accent: #2568e7;
+}
+
+.cardTop {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.iconBox {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background-color: color-mix(in srgb, var(--rt-accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--rt-accent) 20%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.runtimeIcon {
+  width: 28px;
+  height: 28px;
+}
+
+.fallbackIcon {
+  color: var(--rt-accent);
+}
+
+.cardMeta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.runtimeName {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: #ffffff;
+}
+
+.versionBadge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--rt-accent) 16%, transparent);
+  color: var(--rt-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sizeBadge {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background-color: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 11px;
+}
+
+.runtimeDesc {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.progressWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.progressRow {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.progressLabel {
+  font-family: $font-mono;
+}
+
+.progressBar {
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: 999px;
+  overflow: hidden;
+  appearance: none;
+  background-color: rgba(255, 255, 255, 0.1);
+
+  &::-webkit-progress-bar {
+    background-color: rgba(255, 255, 255, 0.1);
+    border-radius: 999px;
+  }
+
+  &::-webkit-progress-value {
+    background-color: var(--rt-accent);
+    border-radius: 999px;
+  }
+}
+
+.cardError {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger);
+  font-size: 12px;
+}
+
+.cardFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.compatLabel {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.cardActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.installedBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background-color: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.downloadBtn,
+.deleteBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: none;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+}
+
+.downloadBtn {
+  background-color: #2568e7;
+  color: #ffffff;
+
+  &:hover:not(:disabled) {
+    background-color: #1d57c8;
+  }
+}
+
+.deleteBtn {
+  background-color: rgba(239, 68, 68, 0.14);
+  color: #ff6b6b;
+
+  &:hover:not(:disabled) {
+    background-color: rgba(239, 68, 68, 0.24);
+  }
+}
+
+.centerState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 64px 20px;
+  text-align: center;
+}
+
+.errorIconBox {
+  width: 60px;
+  height: 60px;
+  border-radius: 16px;
+  background-color: rgba(239, 68, 68, 0.12);
+  color: #ff6b6b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.errorTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.mutedText {
+  margin: 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(37, 104, 231, 0.25);
+  border-top-color: #2568e7;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.modalText {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
