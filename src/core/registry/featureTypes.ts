@@ -9,6 +9,14 @@ export interface SidebarViewContribution {
   component: ComponentType;
 }
 
+export interface RightPanelContribution {
+  id: string;
+  title: string;
+  icon: ReactNode;
+  order?: number;
+  component: ComponentType;
+}
+
 export interface WorkspaceContribution {
   id: string;
   title: string;
@@ -73,6 +81,7 @@ export interface FeatureModule {
   name: string;
   welcomeScreen?: ComponentType;
   sidebarViews?: SidebarViewContribution[];
+  rightPanels?: RightPanelContribution[];
   workspaces?: WorkspaceContribution[];
   mainViews?: MainViewContribution[];
   mainSplitViews?: OverlayContribution[];

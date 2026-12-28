@@ -9,21 +9,44 @@ function extractFolderName(fullPath: string): string {
   return parts[parts.length - 1] || normalized;
 }
 
+const RIGHT_PANEL_WIDTH_KEY = 'rpl_studio_right_panel_width';
+const DEFAULT_RIGHT_PANEL_WIDTH = 360;
+
+function readInitialRightPanelWidth(): number {
+  try {
+    const raw = localStorage.getItem(RIGHT_PANEL_WIDTH_KEY);
+    if (raw) {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n >= 280 && n <= 680) return n;
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_RIGHT_PANEL_WIDTH;
+}
+
 interface LayoutState {
   activeScreen: AppScreen;
   projectPath: string | null;
   projectName: string | null;
   activeSidebarId: string | null;
+  activeRightPanelId: string | null;
   activeWorkspaceId: string | null;
   activeMainViewId: string | null;
   activePanelId: string | null;
   isSidebarOpen: boolean;
+  isRightPanelOpen: boolean;
+  rightPanelWidth: number;
   isPanelOpen: boolean;
   isExitConfirmOpen: boolean;
 
   enterProject: (path: string) => void;
   exitToWelcome: () => void;
   setActiveSidebar: (id: string) => void;
+  setActiveRightPanel: (id: string) => void;
+  toggleRightPanel: (id?: string) => void;
+  setRightPanelOpen: (open: boolean, id?: string) => void;
+  setRightPanelWidth: (width: number) => void;
   setActiveWorkspace: (id: string) => void;
   setActiveMainView: (id: string) => void;
   setActivePanel: (id: string) => void;
@@ -38,10 +61,13 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
   projectPath: null,
   projectName: null,
   activeSidebarId: 'explorer.tree',
+  activeRightPanelId: 'antigravity.panel',
   activeWorkspaceId: null,
   activeMainViewId: null,
   activePanelId: null,
   isSidebarOpen: true,
+  isRightPanelOpen: false,
+  rightPanelWidth: readInitialRightPanelWidth(),
   isPanelOpen: false,
   isExitConfirmOpen: false,
 
@@ -100,6 +126,34 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
 
   closeSidebar: () => set({ isSidebarOpen: false }),
 
+  setActiveRightPanel: (id) =>
+    set({ activeRightPanelId: id, isRightPanelOpen: true }),
+
+  toggleRightPanel: (id) => {
+    const current = get();
+    if (id && current.activeRightPanelId !== id) {
+      set({ activeRightPanelId: id, isRightPanelOpen: true });
+    } else {
+      set({ isRightPanelOpen: !current.isRightPanelOpen });
+    }
+  },
+
+  setRightPanelOpen: (open, id) =>
+    set((s) => ({
+      isRightPanelOpen: open,
+      activeRightPanelId: id ?? s.activeRightPanelId,
+    })),
+
+  setRightPanelWidth: (width) => {
+    const clamped = Math.max(280, Math.min(680, Math.round(width)));
+    set({ rightPanelWidth: clamped });
+    try {
+      localStorage.setItem(RIGHT_PANEL_WIDTH_KEY, String(clamped));
+    } catch {
+      // ignore
+    }
+  },
+
   toggleSidebar: () => set((s) => ({ isSidebarOpen: !s.isSidebarOpen })),
 
   togglePanel: () => set((s) => ({ isPanelOpen: !s.isPanelOpen })),
@@ -142,4 +196,12 @@ eventBus.on('browser:openUrl', () => {
 
 eventBus.on('database:openSqliteFile', () => {
   useLayoutStore.setState({ activeWorkspaceId: 'database.workspace' });
+});
+
+eventBus.on('rightPanel:toggle', (payload) => {
+  useLayoutStore.getState().toggleRightPanel(payload?.id);
+});
+
+eventBus.on('rightPanel:setOpen', ({ open, id }) => {
+  useLayoutStore.getState().setRightPanelOpen(open, id);
 });

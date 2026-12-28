@@ -1,4 +1,4 @@
-import { createElement, useEffect, type ReactNode } from 'react';
+import { createElement, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Search,
   Settings,
+  Sparkles,
   Webhook,
 } from 'lucide-react';
 import { Button, Modal } from '@/components/ui';
@@ -29,6 +30,7 @@ interface ActivityItem {
 export function WorkbenchLayout() {
   const welcomeScreen = useFeatureRegistry((s) => s.welcomeScreen);
   const sidebarViews = useFeatureRegistry((s) => s.sidebarViews);
+  const rightPanels = useFeatureRegistry((s) => s.rightPanels);
   const workspaces = useFeatureRegistry((s) => s.workspaces);
   const mainViews = useFeatureRegistry((s) => s.mainViews);
   const mainSplitViews = useFeatureRegistry((s) => s.mainSplitViews);
@@ -41,14 +43,20 @@ export function WorkbenchLayout() {
   const activeScreen = useLayoutStore((s) => s.activeScreen);
   const projectName = useLayoutStore((s) => s.projectName);
   const activeSidebarId = useLayoutStore((s) => s.activeSidebarId);
+  const activeRightPanelId = useLayoutStore((s) => s.activeRightPanelId);
   const activeWorkspaceId = useLayoutStore((s) => s.activeWorkspaceId);
   const activeMainViewId = useLayoutStore((s) => s.activeMainViewId);
   const activePanelId = useLayoutStore((s) => s.activePanelId);
   const isSidebarOpen = useLayoutStore((s) => s.isSidebarOpen);
+  const isRightPanelOpen = useLayoutStore((s) => s.isRightPanelOpen);
+  const rightPanelWidth = useLayoutStore((s) => s.rightPanelWidth);
   const isPanelOpen = useLayoutStore((s) => s.isPanelOpen);
   const isExitConfirmOpen = useLayoutStore((s) => s.isExitConfirmOpen);
 
   const setActiveSidebar = useLayoutStore((s) => s.setActiveSidebar);
+  const toggleRightPanel = useLayoutStore((s) => s.toggleRightPanel);
+  const setRightPanelOpen = useLayoutStore((s) => s.setRightPanelOpen);
+  const setRightPanelWidth = useLayoutStore((s) => s.setRightPanelWidth);
   const setActiveWorkspace = useLayoutStore((s) => s.setActiveWorkspace);
   const setActivePanel = useLayoutStore((s) => s.setActivePanel);
   const closeSidebar = useLayoutStore((s) => s.closeSidebar);
@@ -56,18 +64,54 @@ export function WorkbenchLayout() {
   const setExitConfirmOpen = useLayoutStore((s) => s.setExitConfirmOpen);
   const exitToWelcome = useLayoutStore((s) => s.exitToWelcome);
 
-  // Ctrl/Cmd+J toggles the integrated terminal dock (matching Flutter parity)
+  const rightPanelRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (rightPanelRef.current) {
+      rightPanelRef.current.style.setProperty(
+        '--right-panel-width',
+        `${rightPanelWidth}px`,
+      );
+    }
+  }, [rightPanelWidth, isRightPanelOpen]);
+
+  // Ctrl/Cmd+J toggles terminal dock; Ctrl/Cmd+L toggles Antigravity right panel
   useEffect(() => {
     if (activeScreen !== 'project') return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'j') {
         event.preventDefault();
         togglePanel();
+      } else if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'l' &&
+        rightPanels.length > 0
+      ) {
+        event.preventDefault();
+        toggleRightPanel();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeScreen, togglePanel]);
+  }, [activeScreen, togglePanel, toggleRightPanel, rightPanels.length]);
+
+  const handleRightResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = rightPanelWidth;
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = startX - ev.clientX;
+      setRightPanelWidth(startW + delta);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   if (activeScreen === 'welcome' && welcomeScreen) {
     return (
@@ -128,6 +172,8 @@ export function WorkbenchLayout() {
   ];
 
   const currentSidebar = activeSidebarId ? sidebarMap.get(activeSidebarId) : undefined;
+  const currentRightPanel =
+    rightPanels.find((p) => p.id === activeRightPanelId) ?? rightPanels[0];
   const currentWorkspace = activeWorkspaceId ? workspaceMap.get(activeWorkspaceId) : undefined;
   const currentMain = mainViews.find((v) => v.id === activeMainViewId) ?? mainViews[0];
   const currentPanel = bottomPanels.find((p) => p.id === activePanelId) ?? bottomPanels[0];
@@ -136,6 +182,7 @@ export function WorkbenchLayout() {
   const rightStatusItems = statusBarItems.filter((i) => i.alignment === 'right');
 
   const SidebarComponent = currentSidebar?.component;
+  const RightPanelComponent = currentRightPanel?.component;
   const WorkspaceComponent = currentWorkspace?.component;
   const MainComponent = currentMain?.component;
   const PanelComponent = currentPanel?.component;
@@ -163,6 +210,24 @@ export function WorkbenchLayout() {
                 return <ActionComp key={action.id} />;
               })
             : null}
+          {currentRightPanel ? (
+            <button
+              type="button"
+              className={cn(
+                styles.rightPanelToggleBtn,
+                isRightPanelOpen && styles.rightPanelToggleBtnActive,
+              )}
+              title={`${currentRightPanel.title} (Ctrl/Cmd+L)`}
+              aria-label={`Toggle ${currentRightPanel.title}`}
+              aria-pressed={isRightPanelOpen}
+              onClick={() => toggleRightPanel(currentRightPanel.id)}
+            >
+              {currentRightPanel.icon ?? <Sparkles size={14} />}
+              <span className={styles.rightPanelToggleLabel}>
+                {currentRightPanel.title}
+              </span>
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -326,6 +391,30 @@ export function WorkbenchLayout() {
             </div>
           </div>
         )}
+
+        {isRightPanelOpen && RightPanelComponent ? (
+          <>
+            <div
+              className={styles.mobileScrim}
+              role="presentation"
+              onClick={() => setRightPanelOpen(false)}
+            />
+            <div
+              className={styles.rightResizeHandle}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Ubah lebar panel kanan"
+              onPointerDown={handleRightResizeStart}
+            />
+            <aside
+              ref={rightPanelRef}
+              className={styles.rightPanel}
+              aria-label={currentRightPanel?.title ?? 'Antigravity'}
+            >
+              <RightPanelComponent />
+            </aside>
+          </>
+        ) : null}
       </div>
 
       <footer className={styles.statusBar}>
