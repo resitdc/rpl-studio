@@ -21,6 +21,30 @@ vi.mock('@/lib/monaco/setup-monaco', () => ({
   configureMonacoPerformanceMode: vi.fn(),
 }));
 
+vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({
+  default: 'mock-pdf-worker.mjs',
+}));
+
+vi.mock('pdfjs-dist', () => ({
+  GlobalWorkerOptions: { workerSrc: '' },
+  getDocument: vi.fn(() => ({
+    destroy: vi.fn(async () => undefined),
+    promise: Promise.resolve({
+      numPages: 3,
+      getPage: vi.fn(async () => ({
+        getViewport: ({ scale }: { scale: number }) => ({
+          width: 400 * scale,
+          height: 600 * scale,
+        }),
+        render: () => ({
+          cancel: vi.fn(),
+          promise: Promise.resolve(),
+        }),
+      })),
+    }),
+  })),
+}));
+
 interface MockModel {
   uri: { path: string; toString: () => string };
   value: string;
@@ -185,6 +209,13 @@ afterEach(() => {
   mockModelListeners = [];
   cleanup();
 });
+
+if (typeof HTMLCanvasElement !== 'undefined') {
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    value: vi.fn(() => ({})),
+  });
+}
 
 if (typeof window !== 'undefined' && !window.matchMedia) {
   Object.defineProperty(window, 'matchMedia', {

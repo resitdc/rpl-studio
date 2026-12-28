@@ -7,6 +7,7 @@ import { runtimeFeature } from '@/features/runtime';
 import { searchFeature } from '@/features/search';
 import { settingsFeature } from '@/features/settings';
 import { terminalFeature } from '@/features/terminal';
+import { viewersFeature } from '@/features/viewers';
 import { welcomeFeature } from '@/features/welcome';
 
 let bootstrapped = false;
@@ -29,6 +30,7 @@ export function bootstrapFeatures(): void {
     explorerFeature,
     searchFeature,
     editorFeature,
+    viewersFeature,
     terminalFeature,
     runtimeFeature,
     welcomeFeature,
