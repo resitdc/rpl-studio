@@ -11,12 +11,17 @@ import {
   Eye,
   FolderArchive,
   LogOut,
+  MessageSquare,
+  MessagesSquare,
+  MousePointer2,
   Paperclip,
   RefreshCw,
+  ScreenShare,
   Send,
   Users,
   X,
 } from 'lucide-react';
+import { ToggleSwitch } from '@/components/ui';
 import { cn } from '@/utils/cn';
 import {
   getClassroomAvatarUrl,
@@ -144,8 +149,21 @@ export function ClassroomPanel() {
   return (
     <div className={styles.panel}>
       <div className={styles.header}>
-        <span>ROOM</span>
-        <Users size={13} />
+        <div className={styles.headerTitleGroup}>
+          <MessagesSquare size={16} className={styles.headerIcon} />
+          <span className={styles.headerTitle}>Room</span>
+        </div>
+        {status === 'connected' ? (
+          <button
+            type="button"
+            className={styles.iconBtn}
+            title="Keluar Room"
+            aria-label="Keluar Room"
+            onClick={() => void disconnect()}
+          >
+            <LogOut size={15} />
+          </button>
+        ) : null}
       </div>
 
       {status !== 'connected' ? (
@@ -248,75 +266,67 @@ export function ClassroomPanel() {
           <div className={styles.activeHeader}>
             <div className={styles.roomCodeRow}>
               <div className={styles.roomCodeGroup}>
+                {isHost ? <span className={styles.hostBadge}>HOST</span> : null}
+                <span className={styles.roomHash}>#</span>
                 <span className={styles.roomCodeText} title={roomCode}>
                   {roomCode}
                 </span>
-                {isHost ? <span className={styles.hostBadge}>HOST</span> : null}
               </div>
 
-              <div className={styles.headerIconBtns}>
-                <button
-                  type="button"
-                  className={styles.iconBtn}
-                  title="Salin Kode Room"
-                  aria-label="Salin Kode Room"
-                  onClick={() => void copyRoomCode()}
-                >
-                  <Copy size={14} />
-                </button>
-                <button
-                  type="button"
-                  className={cn(styles.iconBtn, styles.logoutBtn)}
-                  title="Keluar Room"
-                  aria-label="Keluar Room"
-                  onClick={() => void disconnect()}
-                >
-                  <LogOut size={14} />
-                </button>
-              </div>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                title="Salin Kode Room"
+                aria-label="Salin Kode Room"
+                onClick={() => void copyRoomCode()}
+              >
+                <Copy size={15} />
+              </button>
             </div>
 
             {isHost ? (
               <>
-                <div className={styles.liveCodeSwitchRow}>
-                  <label className={styles.switchLabel}>
-                    <input
-                      type="checkbox"
-                      className={styles.switchInput}
+                <div className={styles.toggleSection}>
+                  <div className={styles.liveCodeSwitchRow}>
+                    <div className={styles.toggleLabelGroup}>
+                      <ScreenShare size={14} className={styles.toggleIcon} />
+                      <span>Live Code</span>
+                    </div>
+                    <ToggleSwitch
                       checked={isLiveCodeSharingEnabled}
-                      onChange={(e) => void toggleLiveCodeSharing(e.target.checked)}
+                      onChange={(val) => void toggleLiveCodeSharing(val)}
+                      label="Live Code"
                     />
-                    <span>Live Code</span>
-                  </label>
-                  <span>{isLiveCodeSharingEnabled ? 'Aktif' : 'Nonaktif'}</span>
-                </div>
+                  </div>
 
-                <div className={styles.liveCodeSwitchRow}>
-                  <label className={styles.switchLabel}>
-                    <input
-                      type="checkbox"
-                      className={styles.switchInput}
+                  <div className={styles.liveCodeSwitchRow}>
+                    <div className={styles.toggleLabelGroup}>
+                      <MousePointer2 size={14} className={styles.toggleIcon} />
+                      <span>Multi-Kursor</span>
+                    </div>
+                    <ToggleSwitch
                       checked={isCollaborativeMode}
-                      onChange={(e) => void toggleCollaborativeMode(e.target.checked)}
+                      onChange={(val) => void toggleCollaborativeMode(val)}
+                      label="Multi-Kursor"
                     />
-                    <span>Multi-Kursor</span>
-                  </label>
-                  <span>{isCollaborativeMode ? 'Aktif' : 'Nonaktif'}</span>
+                  </div>
                 </div>
 
-                <button
-                  type="button"
-                  className={styles.syncProjectBtn}
-                  disabled={isSyncingProject}
-                  onClick={() => void broadcastStarterProject()}
-                >
-                  <FolderArchive size={13} />
-                  <span>
-                    {isSyncingProject
-                      ? 'Mengirim Proyek...'
-                      : 'Kirim Starter Project'}
-                  </span>
-                </button>
+                <div className={styles.syncProjectWrap}>
+                  <button
+                    type="button"
+                    className={styles.syncProjectBtn}
+                    disabled={isSyncingProject}
+                    onClick={() => void broadcastStarterProject()}
+                  >
+                    <FolderArchive size={13} />
+                    <span>
+                      {isSyncingProject
+                        ? 'Mengirim Proyek...'
+                        : 'Kirim Starter Project'}
+                    </span>
+                  </button>
+                </div>
               </>
             ) : null}
 
@@ -380,6 +390,7 @@ export function ClassroomPanel() {
               )}
               onClick={() => setActiveTab('students')}
             >
+              <Users size={13} />
               <span>Siswa ({students.length})</span>
             </button>
             <button
@@ -392,6 +403,7 @@ export function ClassroomPanel() {
               )}
               onClick={() => setActiveTab('chat')}
             >
+              <MessageSquare size={13} />
               <span>Chat ({messages.length})</span>
               {unreadChatCount > 0 ? (
                 <span className={styles.unreadBadge}>{unreadChatCount}</span>

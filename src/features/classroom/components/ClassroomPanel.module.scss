@@ -16,14 +16,27 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 32px;
-  padding: 0 $space-3;
+  height: 44px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--color-border);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  color: var(--color-text-muted);
+  background-color: var(--color-bg-base);
   flex-shrink: 0;
+}
+
+.headerTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.headerIcon {
+  color: var(--color-text-secondary);
+}
+
+.headerTitle {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text-primary);
 }
 
 .lobby {
@@ -149,13 +162,11 @@
   line-height: 1;
 }
 
-/* Active Room Header */
+/* Active Room Header — Flutter Parity Layout */
 .activeHeader {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  background-color: var(--color-bg-elevated);
+  background-color: var(--color-bg-base);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
 }
@@ -164,41 +175,41 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
+  padding: 10px 12px;
 }
 
 .roomCodeGroup {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
+}
+
+.roomHash {
+  font-family: $font-mono;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-subtle);
 }
 
 .roomCodeText {
   font-family: $font-mono;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   color: #69f0ae;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.6px;
   @include truncate;
 }
 
 .hostBadge {
-  padding: 1px 5px;
-  border-radius: $radius-xs;
-  background-color: rgba(37, 104, 231, 0.25);
-  border: 1px solid #2568e7;
-  color: #9cdcfe;
-  font-size: 9px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background-color: rgba(245, 197, 24, 0.14);
+  color: #f5c518;
+  font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.6px;
-  flex-shrink: 0;
-}
-
-.headerIconBtns {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  letter-spacing: 0.5px;
   flex-shrink: 0;
 }
 
@@ -220,33 +231,36 @@
   }
 }
 
-.logoutBtn {
-  color: #ff6b6b;
-
-  &:hover {
-    background-color: rgba(229, 57, 53, 0.16);
-    color: #ff6b6b;
-  }
+.toggleSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--color-border);
 }
 
 .liveCodeSwitchRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  gap: 8px;
+  font-size: 12.5px;
   color: var(--color-text-secondary);
 }
 
-.switchLabel {
+.toggleLabelGroup {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  cursor: pointer;
+  gap: 8px;
 }
 
-.switchInput {
-  accent-color: #4ec9b0;
-  cursor: pointer;
+.toggleIcon {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.syncProjectWrap {
+  padding: 0 12px 10px;
 }
 
 .syncProjectBtn {
@@ -254,17 +268,18 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  width: 100%;
   height: 28px;
-  border: 1px solid rgba(78, 201, 176, 0.4);
+  border: 1px solid rgba(37, 104, 231, 0.45);
   border-radius: $radius-xs;
-  background-color: rgba(78, 201, 176, 0.12);
-  color: #4ec9b0;
-  font-size: 11px;
+  background-color: rgba(37, 104, 231, 0.14);
+  color: #9cdcfe;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
 
   &:hover:not(:disabled) {
-    background-color: rgba(78, 201, 176, 0.22);
+    background-color: rgba(37, 104, 231, 0.24);
   }
 
   &:disabled {
@@ -358,7 +373,8 @@
 
 .roomTabActive {
   color: var(--color-text-primary);
-  border-bottom-color: #4ec9b0;
+  font-weight: 600;
+  border-bottom-color: var(--color-accent);
 }
 
 .unreadBadge {
