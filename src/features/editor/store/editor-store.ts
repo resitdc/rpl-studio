@@ -255,6 +255,37 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
+  reloadCleanTabs: async (paths) => {
+    const pathSet = new Set(paths);
+    const targets = get().tabs.filter((t) => pathSet.has(t.path) && !t.isModified);
+    if (targets.length === 0) return;
+
+    const reloaded = await Promise.all(
+      targets.map(async (tab) => {
+        try {
+          const res = await readFileContent(tab.path);
+          return [tab.path, res.content] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    const contentByPath = new Map<string, string>();
+    for (const item of reloaded) {
+      if (item) contentByPath.set(item[0], item[1]);
+    }
+    if (contentByPath.size === 0) return;
+
+    set((state) => ({
+      tabs: state.tabs.map((tab) => {
+        const nextContent = contentByPath.get(tab.path);
+        if (nextContent === undefined || tab.isModified) return tab;
+        return { ...tab, content: nextContent, savedContent: nextContent };
+      }),
+    }));
+  },
+
   zoomIn: () =>
     set((state) => ({
       fontSize: Math.min(MAX_FONT_SIZE, state.fontSize + 1),
