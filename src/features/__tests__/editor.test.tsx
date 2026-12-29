@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/app';
+import { handleGlobalSelectAll } from '@/app/select-all';
 import { useLayoutStore } from '@/components/layouts';
 import { eventBus } from '@/core/events';
 import * as editorIpc from '@/features/editor/services/editor-ipc';
+import * as monacoBridge from '@/features/editor/services/monaco-bridge';
 import { useEditorStore } from '@/features/editor/store/editor-store';
 
 describe('Editor Feature (Multi-Tab, Dirty State, Save & EventBus)', () => {
@@ -138,5 +140,62 @@ describe('Editor Feature (Multi-Tab, Dirty State, Save & EventBus)', () => {
     });
     window.dispatchEvent(winSelectAll);
     expect(winSelectAll.defaultPrevented).toBe(true);
+  });
+
+  it('routes macOS native menu Select All to Monaco editor, regular inputs, and terminal accurately', async () => {
+    vi.spyOn(editorIpc, 'readFileContent').mockResolvedValue({
+      path: '/demo/select.rpl',
+      fileName: 'select.rpl',
+      content: 'baris 1\nbaris 2',
+      sizeBytes: 15,
+    });
+    const selectAllSpy = vi.spyOn(monacoBridge, 'triggerMonacoSelectAll');
+
+    render(<App />);
+
+    act(() => {
+      eventBus.emit('file:openRequested', { path: '/demo/select.rpl' });
+    });
+
+    await screen.findByTestId('monaco-editor-mock');
+
+    // 1. Focus inside Monaco hidden .inputarea -> triggers Monaco Select All
+    const monacoWrap = document.createElement('div');
+    monacoWrap.className = 'monaco-editor';
+    const monacoArea = document.createElement('textarea');
+    monacoArea.className = 'inputarea';
+    monacoWrap.appendChild(monacoArea);
+    document.body.appendChild(monacoWrap);
+    monacoArea.focus();
+
+    handleGlobalSelectAll(false);
+    expect(selectAllSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Focus inside Monaco Find widget textarea (not .inputarea) -> selects the input, NOT editor
+    const findInput = document.createElement('textarea');
+    findInput.className = 'input';
+    findInput.value = 'cari ini';
+    monacoWrap.appendChild(findInput);
+    const inputSelectSpy = vi.spyOn(findInput, 'select');
+    findInput.focus();
+
+    handleGlobalSelectAll(false);
+    expect(inputSelectSpy).toHaveBeenCalledTimes(1);
+    expect(selectAllSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Focus inside xterm -> emits terminal:selectAll
+    const terminalListener = vi.fn();
+    const unsub = eventBus.on('terminal:selectAll', terminalListener);
+    const xtermArea = document.createElement('textarea');
+    xtermArea.className = 'xterm-helper-textarea';
+    document.body.appendChild(xtermArea);
+    xtermArea.focus();
+
+    handleGlobalSelectAll(false);
+    expect(terminalListener).toHaveBeenCalledTimes(1);
+
+    unsub();
+    monacoWrap.remove();
+    xtermArea.remove();
   });
 });

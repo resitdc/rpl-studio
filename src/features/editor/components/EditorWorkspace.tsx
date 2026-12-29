@@ -74,9 +74,12 @@ export function EditorWorkspace() {
         }
       } else if (!event.altKey && !event.shiftKey && (event.code === 'KeyA' || key === 'a')) {
         const target = event.target instanceof Element ? event.target : null;
-        const isMonacoInput = Boolean(target?.closest('.monaco-editor'));
+        const isMonacoCodeArea =
+          target instanceof HTMLTextAreaElement &&
+          target.classList.contains('inputarea') &&
+          Boolean(target.closest('.monaco-editor'));
         const isOtherEditable =
-          !isMonacoInput &&
+          !isMonacoCodeArea &&
           Boolean(
             target &&
               (target.tagName === 'INPUT' ||
@@ -103,7 +106,19 @@ export function EditorWorkspace() {
     };
 
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const unsubSelectAll = eventBus.on('editor:selectAll', () => {
+      const state = useEditorStore.getState();
+      const currentTab = state.activePath
+        ? state.tabs.find((t) => t.path === state.activePath)
+        : null;
+      if (currentTab && !currentTab.viewerId) {
+        triggerMonacoSelectAll();
+      }
+    });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      unsubSelectAll();
+    };
   }, [requestCloseActiveTab, saveActiveTab, zoomIn, zoomOut]);
 
   return (

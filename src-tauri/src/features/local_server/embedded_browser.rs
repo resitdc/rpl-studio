@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::Deserialize;
@@ -273,13 +274,19 @@ pub fn compute_macos_titlebar_offset(outer_logical_height: f64, css_viewport_hei
 #[derive(Default)]
 pub struct EmbeddedBrowserState {
     last_url: Mutex<Option<String>>,
+    visible: AtomicBool,
 }
 
 impl EmbeddedBrowserState {
     pub fn new() -> Self {
         Self {
             last_url: Mutex::new(None),
+            visible: AtomicBool::new(false),
         }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible.load(Ordering::Relaxed)
     }
 
     pub fn sync(&self, app: &AppHandle, req: &EmbeddedBrowserSyncRequest) -> AppResult<()> {
@@ -342,6 +349,7 @@ impl EmbeddedBrowserState {
                 }
 
                 let _ = existing.show();
+                self.visible.store(true, Ordering::Relaxed);
                 if !should_navigate {
                     let _ = existing.eval(
                         "window.__rplDevTools && window.__rplDevTools.requestSnapshot()",
@@ -408,6 +416,7 @@ impl EmbeddedBrowserState {
             if let Ok(mut guard) = self.last_url.lock() {
                 *guard = Some(req.url.clone());
             }
+            self.visible.store(true, Ordering::Relaxed);
             Ok(())
         }
 
@@ -421,6 +430,7 @@ impl EmbeddedBrowserState {
     }
 
     pub fn hide(&self, app: &AppHandle) -> AppResult<()> {
+        self.visible.store(false, Ordering::Relaxed);
         #[cfg(desktop)]
         {
             if let Some(wv) = app.get_webview(EMBEDDED_BROWSER_LABEL) {
@@ -435,6 +445,7 @@ impl EmbeddedBrowserState {
     }
 
     pub fn close(&self, app: &AppHandle) {
+        self.visible.store(false, Ordering::Relaxed);
         #[cfg(desktop)]
         {
             if let Some(wv) = app.get_webview(EMBEDDED_BROWSER_LABEL) {

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
+import { eventBus } from '@/core/events';
 import { attachXtermHandle } from '../services/xterm-bridge';
 import { useTerminalStore } from '../store/terminal-store';
 import styles from './TerminalPanel.module.scss';
@@ -98,7 +99,12 @@ export default function XtermPane({ fontSize, isLowEndMode }: XtermPaneProps) {
         : null;
     observer?.observe(container);
 
+    const unsubSelectAll = eventBus.on('terminal:selectAll', () => {
+      term.selectAll();
+    });
+
     return () => {
+      unsubSelectAll();
       observer?.disconnect();
       container.removeEventListener('focusin', onFocusIn);
       container.removeEventListener('focusout', onFocusOut);

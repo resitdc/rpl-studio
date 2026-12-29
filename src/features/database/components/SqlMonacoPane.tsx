@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import MonacoEditor, { type OnMount } from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
+import { eventBus } from '@/core/events';
 import { ensureMonacoSetup } from '@/lib/monaco/setup-monaco';
 import styles from './DatabaseWorkspace.module.scss';
 
@@ -20,13 +21,41 @@ export default function SqlMonacoPane({
   onRun,
 }: SqlMonacoPaneProps) {
   const onRunRef = useRef(onRun);
+  const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+
   useEffect(() => {
     onRunRef.current = onRun;
   }, [onRun]);
 
+  useEffect(() => {
+    return eventBus.on('editor:selectAll', () => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const model = editor.getModel?.();
+      if (model && typeof model.getFullModelRange === 'function') {
+        editor.focus();
+        editor.setSelection(model.getFullModelRange());
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      editorRef.current = null;
+    };
+  }, []);
+
   const handleMount: OnMount = (editor: Monaco.editor.IStandaloneCodeEditor, monaco) => {
+    editorRef.current = editor;
     editor.addCommand?.(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
       onRunRef.current();
+    });
+    editor.addCommand?.(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyA, () => {
+      const model = editor.getModel?.();
+      if (model && typeof model.getFullModelRange === 'function') {
+        editor.focus();
+        editor.setSelection(model.getFullModelRange());
+      }
     });
   };
 

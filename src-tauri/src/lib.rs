@@ -19,7 +19,7 @@ use crate::features::terminal::service::TerminalState;
 /// - Only register plugins, shared state, and feature Tauri commands.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
@@ -40,7 +40,14 @@ pub fn run() {
                 let _ = window.state::<LocalServerState>().stop();
                 let _ = window.state::<TerminalState>().kill(None);
             }
-        })
+        });
+
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(core::menu::build_macos_menu)
+        .on_menu_event(core::menu::handle_menu_event);
+
+    builder
         .invoke_handler(tauri::generate_handler![
             features::antigravity::commands::agy_get_status,
             features::antigravity::commands::agy_install_binary,
