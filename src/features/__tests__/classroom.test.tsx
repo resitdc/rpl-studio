@@ -69,8 +69,10 @@ describe('Classroom & Live Share Feature', () => {
 
     render(<App />);
 
-    // Default lobby mode is Join; switch to Buat Room (Host)
-    fireEvent.click(screen.getByRole('tab', { name: 'Buat Room' }));
+    // Default lobby mode is Join; switch to Buat Room (Host) via bottom text button
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Saya seorang Guru, buat room' }),
+    );
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Buat Room Baru' }));
     });

@@ -19,6 +19,7 @@ import {
   ScreenShare,
   Send,
   Users,
+  Wifi,
   X,
 } from 'lucide-react';
 import { ToggleSwitch } from '@/components/ui';
@@ -168,41 +169,18 @@ export function ClassroomPanel() {
 
       {status !== 'connected' ? (
         <div className={styles.lobby}>
-          <div className={styles.modeTabs} role="tablist" aria-label="Mode Room">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={lobbyMode === 'join'}
-              className={cn(
-                styles.modeTab,
-                lobbyMode === 'join' && styles.modeTabActive,
-              )}
-              onClick={() => setLobbyMode('join')}
-            >
-              Gabung
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={lobbyMode === 'host'}
-              className={cn(
-                styles.modeTab,
-                lobbyMode === 'host' && styles.modeTabActive,
-              )}
-              onClick={() => setLobbyMode('host')}
-            >
-              Buat Room
-            </button>
-          </div>
+          <Wifi size={48} className={styles.lobbyWifiIcon} aria-hidden="true" />
+          <h3 className={styles.lobbyTitle}>Kolaborasi Jaringan Lokal</h3>
+          <p className={styles.lobbySubtitle}>
+            Chat dengan rekan satu WiFi tanpa internet.
+          </p>
 
           {lobbyMode === 'join' ? (
             <form className={styles.lobbyForm} onSubmit={handleJoinSubmit}>
-              <label className={styles.fieldLabel} htmlFor="classroom-join-code">
-                Kode Room
-              </label>
               <input
                 id="classroom-join-code"
                 type="text"
+                aria-label="Kode Room"
                 className={styles.input}
                 placeholder="Masukkan Kode Room..."
                 value={joinCodeInput}
@@ -215,19 +193,13 @@ export function ClassroomPanel() {
               >
                 {status === 'connecting' ? 'Menghubungkan...' : 'Gabung ke Room'}
               </button>
-              <p className={styles.hintText}>
-                Kompatibel dengan RPL Studio (Desktop/Android) dan ekstensi
-                Rakoda Room di VS Code dalam jaringan Wi-Fi/LAN yang sama.
-              </p>
             </form>
           ) : (
             <form className={styles.lobbyForm} onSubmit={handleHostSubmit}>
-              <label className={styles.fieldLabel} htmlFor="classroom-host-name">
-                Nama Room (Opsional)
-              </label>
               <input
                 id="classroom-host-name"
                 type="text"
+                aria-label="Nama Room (Opsional)"
                 className={styles.input}
                 placeholder="Nama Room (Opsional)"
                 value={customRoomInput}
@@ -235,15 +207,11 @@ export function ClassroomPanel() {
               />
               <button
                 type="submit"
-                className={styles.primaryBtn}
+                className={cn(styles.primaryBtn, styles.hostBtn)}
                 disabled={status === 'connecting'}
               >
                 {status === 'connecting' ? 'Membuat Room...' : 'Buat Room Baru'}
               </button>
-              <p className={styles.hintText}>
-                Kosongkan untuk generate kode Base32 otomatis dari IP lokal, atau
-                isi nama kustom untuk discovery UDP lokal (port 45222).
-              </p>
             </form>
           )}
 
@@ -260,6 +228,20 @@ export function ClassroomPanel() {
               </button>
             </div>
           ) : null}
+
+          <div className={styles.lobbyDivider} aria-hidden="true" />
+
+          <button
+            type="button"
+            className={styles.modeSwitchBtn}
+            onClick={() =>
+              setLobbyMode(lobbyMode === 'join' ? 'host' : 'join')
+            }
+          >
+            {lobbyMode === 'join'
+              ? 'Saya seorang Guru, buat room'
+              : 'Saya seorang Siswa, gabung room'}
+          </button>
         </div>
       ) : (
         <>
