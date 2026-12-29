@@ -122,10 +122,8 @@ pub fn load_chat_history(project_path: &str, room_code: &str) -> AppResult<Vec<C
         .map_err(|e| AppError::Internal(format!("Gagal membaca baris chat: {e}")))?;
 
     let mut messages = Vec::new();
-    for item in rows {
-        if let Ok(msg) = item {
-            messages.push(msg);
-        }
+    for msg in rows.flatten() {
+        messages.push(msg);
     }
     Ok(messages)
 }

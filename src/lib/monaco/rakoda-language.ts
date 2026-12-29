@@ -151,8 +151,16 @@ export function formatRakodaCode(source: string): string {
   const out: string[] = [];
   let indent = 0;
   let consecutiveBlanks = 0;
+  let inBacktickString = false;
 
   for (const rawLine of rawLines) {
+    if (inBacktickString) {
+      out.push(rawLine.replace(/[ \t]+$/, ''));
+      const ticks = (rawLine.match(/`/g) ?? []).length;
+      if (ticks % 2 === 1) inBacktickString = false;
+      continue;
+    }
+
     const trimmed = rawLine.trim();
     if (trimmed.length === 0) {
       consecutiveBlanks += 1;
@@ -173,9 +181,18 @@ export function formatRakodaCode(source: string): string {
 
     out.push(`${'  '.repeat(indent)}${trimmed}`);
 
+    const ticks = (trimmed.match(/`/g) ?? []).length;
+    if (ticks % 2 === 1) {
+      inBacktickString = true;
+      continue;
+    }
+
     const opensBrace = trimmed.endsWith('{');
+    const singleLineBraceBlock = trimmed.includes('{') && trimmed.endsWith('}');
     const opensKeyword =
-      INDENT_OPEN_RE.test(trimmed) && !/\bselesai\b/.test(trimmed);
+      INDENT_OPEN_RE.test(trimmed) &&
+      !/\bselesai\b/.test(trimmed) &&
+      !singleLineBraceBlock;
 
     if (opensBrace || opensKeyword || isMidKeyword) {
       indent += 1;

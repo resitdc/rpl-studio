@@ -424,10 +424,8 @@ pub async fn list_tables(
                     .query_map([], |r| r.get::<_, String>(0))
                     .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
                 let mut tables = Vec::new();
-                for t in rows {
-                    if let Ok(name) = t {
-                        tables.push(name);
-                    }
+                for name in rows.flatten() {
+                    tables.push(name);
                 }
                 Ok::<Vec<String>, AppError>(tables)
             })
@@ -547,10 +545,8 @@ pub async fn get_table_structure(
                     .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
 
                 let mut result = Vec::new();
-                for col in rows {
-                    if let Ok(c) = col {
-                        result.push(c);
-                    }
+                for c in rows.flatten() {
+                    result.push(c);
                 }
                 Ok::<Vec<ColumnInfo>, AppError>(result)
             })

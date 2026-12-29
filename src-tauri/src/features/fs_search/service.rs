@@ -54,7 +54,7 @@ fn read_searchable_text(path: &Path) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-fn collect_text_files(root: &Path, current: &Path, out: &mut Vec<PathBuf>) {
+fn collect_text_files(_root: &Path, current: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(current) else {
         return;
     };
@@ -80,7 +80,7 @@ fn collect_text_files(root: &Path, current: &Path, out: &mut Vec<PathBuf>) {
     files.sort();
     out.extend(files);
     for dir in dirs {
-        collect_text_files(root, &dir, out);
+        collect_text_files(_root, &dir, out);
     }
 }
 

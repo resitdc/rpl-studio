@@ -1,5 +1,5 @@
 import { open } from '@tauri-apps/plugin-dialog';
-import { invokeCommand } from '@/core/ipc';
+import { invokeCommand, isTauriRuntime } from '@/core/ipc';
 import type {
   CreateProjectRequest,
   CreateProjectResponse,
@@ -37,6 +37,7 @@ export function createProjectFromTemplate(
 }
 
 export async function pickParentFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
   const selected = await open({
     directory: true,
     multiple: false,

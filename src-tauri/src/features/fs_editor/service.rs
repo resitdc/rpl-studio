@@ -208,16 +208,17 @@ fn walk_workspace_files(
 
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        if name == ".DS_Store" {
             continue;
         }
         let path = entry.path();
         if let Ok(ft) = entry.file_type() {
             if ft.is_dir() {
-                if !SKIP_DIRS.contains(&name.as_str()) {
+                if !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_str()) {
                     dirs.push(path);
                 }
             } else if ft.is_file() {
+                // Include dotfiles like .env, .gitignore, .htaccess in Quick Open
                 files.push((path, name));
             }
         }

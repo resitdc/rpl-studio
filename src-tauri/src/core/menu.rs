@@ -191,7 +191,7 @@ pub fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let child_browser_visible = app.state::<EmbeddedBrowserState>().is_visible();
     if child_browser_visible {
         if let Some(child) = app.get_webview(EMBEDDED_BROWSER_LABEL) {
-            let _ = child.eval(&format!("if (document.hasFocus()) {{ {exec_cmd} }}"));
+            let _ = child.eval(format!("if (document.hasFocus()) {{ {exec_cmd} }}"));
         }
     }
 

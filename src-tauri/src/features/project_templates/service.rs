@@ -88,8 +88,7 @@ fn has_runtime_binary(entry: &Path, language: &str) -> bool {
 fn escape_string_literal(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('"', "\\\"")
-        .replace('\n', " ")
-        .replace('\r', " ")
+        .replace(['\n', '\r'], " ")
 }
 
 fn escape_html_text(s: &str) -> String {
