@@ -3,7 +3,9 @@ import { eventBus } from '@/core/events';
 import {
   broadcastProjectZipIpc,
   broadcastTerminalIpc,
+  disableOnlineTunnelIpc,
   disconnectRoomIpc,
+  enableOnlineTunnelIpc,
   extractProjectZipIpc,
   hostRoomIpc,
   joinRoomIpc,
@@ -90,6 +92,11 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
   customRoomInput: '',
   localIp: '',
   port: 0,
+  isOnlineRoom: false,
+  onlineCode: null,
+  onlinePublicUrl: null,
+  isOnlineTunnelBusy: false,
+  onlineTunnelStatus: null,
 
   projectPath: '',
   identity: readInitialIdentity(),
@@ -158,6 +165,11 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
         roomCode: info.roomCode,
         localIp: info.localIp,
         port: info.port,
+        isOnlineRoom: false,
+        onlineCode: null,
+        onlinePublicUrl: null,
+        isOnlineTunnelBusy: false,
+        onlineTunnelStatus: null,
         students: [],
         messages: history,
         unreadChatCount: 0,
@@ -204,6 +216,11 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
         roomCode: info.roomCode,
         localIp: info.localIp,
         port: info.port,
+        isOnlineRoom: Boolean(info.isOnline),
+        onlineCode: info.onlineCode ?? null,
+        onlinePublicUrl: info.publicUrl ?? null,
+        isOnlineTunnelBusy: false,
+        onlineTunnelStatus: null,
         students: [],
         messages: history,
         unreadChatCount: 0,
@@ -215,13 +232,65 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
       });
 
       syncEditorStreamSubscription(false, get);
-      showTransientToast(set, `Terhubung ke room ${info.roomCode}`);
+      showTransientToast(
+        set,
+        info.isOnline
+          ? `Terhubung online ke ${info.roomCode}`
+          : `Terhubung ke room ${info.roomCode}`,
+      );
     } catch (err) {
       set({
         status: 'disconnected',
         errorMessage: err instanceof Error ? err.message : String(err),
       });
     }
+  },
+
+  enableOnlineTunnel: async () => {
+    const state = get();
+    if (!state.isHost || state.status !== 'connected' || state.isOnlineTunnelBusy) {
+      return;
+    }
+    set({
+      isOnlineTunnelBusy: true,
+      onlineTunnelStatus: 'Menyiapkan Cloudflare Quick Tunnel...',
+      errorMessage: null,
+    });
+    try {
+      const info = await enableOnlineTunnelIpc();
+      set({
+        isOnlineRoom: true,
+        onlineCode: info.onlineCode,
+        onlinePublicUrl: info.publicUrl,
+        isOnlineTunnelBusy: false,
+        onlineTunnelStatus: null,
+      });
+      showTransientToast(set, `Room Online aktif: ${info.onlineCode}`);
+    } catch (err) {
+      set({
+        isOnlineTunnelBusy: false,
+        onlineTunnelStatus: null,
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  disableOnlineTunnel: async () => {
+    const state = get();
+    if (!state.isHost) return;
+    try {
+      await disableOnlineTunnelIpc();
+    } catch {
+      // Best-effort stop
+    }
+    set({
+      isOnlineRoom: false,
+      onlineCode: null,
+      onlinePublicUrl: null,
+      isOnlineTunnelBusy: false,
+      onlineTunnelStatus: null,
+    });
+    showTransientToast(set, 'Mode Online (Cloudflare) dimatikan');
   },
 
   disconnect: async () => {
@@ -241,6 +310,11 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
       roomCode: '',
       localIp: '',
       port: 0,
+      isOnlineRoom: false,
+      onlineCode: null,
+      onlinePublicUrl: null,
+      isOnlineTunnelBusy: false,
+      onlineTunnelStatus: null,
       students: [],
       messages: [],
       unreadChatCount: 0,
@@ -443,6 +517,27 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
       showTransientToast(set, 'Kode room disalin');
     } catch {
       // Ignore clipboard failure
+    }
+  },
+
+  copyOnlineCode: async () => {
+    const code = get().onlineCode;
+    if (!code) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+      }
+      showTransientToast(set, `Kode online ${code} disalin`);
+    } catch {
+      // Ignore clipboard failure
+    }
+  },
+
+  handleTunnelStatusEvent: (stage, message) => {
+    if (stage === 'ready' || stage === 'error') {
+      set({ onlineTunnelStatus: null });
+    } else {
+      set({ onlineTunnelStatus: message });
     }
   },
 

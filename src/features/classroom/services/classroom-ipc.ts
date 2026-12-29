@@ -2,6 +2,7 @@ import { invokeCommand } from '@/core/ipc';
 import type {
   ClassroomPacket,
   IdentityInfo,
+  OnlineTunnelInfo,
   RoomSessionInfo,
 } from '../types/classroom.types';
 
@@ -135,4 +136,12 @@ export function sendPeerCursorIpc(payload: LiveCodeIpcPayload): Promise<void> {
     'classroom_send_peer_cursor',
     { payload },
   );
+}
+
+export function enableOnlineTunnelIpc(): Promise<OnlineTunnelInfo> {
+  return invokeCommand<OnlineTunnelInfo>('classroom_enable_online_tunnel');
+}
+
+export function disableOnlineTunnelIpc(): Promise<void> {
+  return invokeCommand<void>('classroom_disable_online_tunnel');
 }

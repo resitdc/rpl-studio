@@ -59,6 +59,12 @@ pub struct RoomSessionInfo {
     pub is_host: bool,
     pub local_ip: String,
     pub port: u16,
+    #[serde(default)]
+    pub is_online: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub online_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

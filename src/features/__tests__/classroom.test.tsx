@@ -293,4 +293,54 @@ describe('Classroom & Live Share Feature', () => {
     expect(disconnectSpy).toHaveBeenCalled();
     expect(useClassroomStore.getState().status).toBe('disconnected');
   });
+
+  it('enables and disables Cloudflare Quick Tunnel online mode as Host and joins online room as Student', async () => {
+    vi.spyOn(classroomIpc, 'hostRoomIpc').mockResolvedValue({
+      roomCode: '60N00-GM7WG',
+      isHost: true,
+      localIp: '192.168.1.10',
+      port: 8080,
+      isOnline: false,
+    });
+    vi.spyOn(classroomIpc, 'loadChatHistoryIpc').mockResolvedValue([]);
+    const enableSpy = vi
+      .spyOn(classroomIpc, 'enableOnlineTunnelIpc')
+      .mockResolvedValue({
+        onlineCode: 'CF-solar-tiger-river',
+        publicUrl: 'https://solar-tiger-river.trycloudflare.com',
+      });
+    const disableSpy = vi
+      .spyOn(classroomIpc, 'disableOnlineTunnelIpc')
+      .mockResolvedValue(undefined);
+    vi.spyOn(classroomIpc, 'disconnectRoomIpc').mockResolvedValue(undefined);
+
+    render(<App />);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Saya seorang Guru, buat room' }),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Buat Room Baru' }));
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Online (Cloudflare)')).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Aktifkan' }));
+    });
+    await waitFor(() => {
+      expect(enableSpy).toHaveBeenCalled();
+      expect(screen.getByText('CF-solar-tiger-river')).toBeInTheDocument();
+      expect(screen.getByText('ONLINE')).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Matikan' }));
+    });
+    await waitFor(() => {
+      expect(disableSpy).toHaveBeenCalled();
+      expect(screen.queryByText('CF-solar-tiger-river')).not.toBeInTheDocument();
+    });
+  });
 });

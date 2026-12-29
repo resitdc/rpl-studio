@@ -80,6 +80,17 @@ export const classroomFeature: FeatureModule = {
       }).then((unlisten) => {
         disposers.push(unlisten);
       });
+
+      void listen<{ stage: string; message: string }>(
+        'classroom:tunnel-status',
+        (ev) => {
+          useClassroomStore
+            .getState()
+            .handleTunnelStatusEvent(ev.payload.stage, ev.payload.message);
+        },
+      ).then((unlisten) => {
+        disposers.push(unlisten);
+      });
     }
   },
   onDispose: () => {

@@ -7,10 +7,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
+use futures_util::{SinkExt, StreamExt};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use crate::core::error::{AppError, AppResult};
 use crate::features::classroom::chat_db::{
@@ -25,6 +28,9 @@ use crate::features::classroom::project_sync::{
 };
 use crate::features::classroom::room_code::{
     decode_room_code, detect_best_local_ipv4, encode_room_code,
+};
+use crate::features::classroom::tunnel::{
+    parse_online_room_code, start_quick_tunnel, CloudflareTunnelHandle, OnlineTunnelInfo,
 };
 
 pub const UDP_DISCOVERY_PORT: u16 = 45222;
@@ -75,18 +81,28 @@ async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
 struct ActiveSession {
     is_host: bool,
     room_code: String,
+    ws_port: u16,
     identity: IdentityPayload,
     project_path: String,
     is_live_code_sharing_enabled: Arc<AtomicBool>,
     is_collaborative_mode: Arc<AtomicBool>,
     is_broadcasting_to_host: Arc<AtomicBool>,
     watching_student_uuid: Arc<Mutex<Option<String>>>,
-    /// Host side: client_id -> ClientEntry
+    /// Host side: client_id -> ClientEntry (shared across BOTH LAN TCP & Cloudflare WebSocket peers!)
     clients: Arc<Mutex<HashMap<u64, ClientEntry>>>,
-    /// Student side: swappable outbound TCP line sender (supports transparent auto-reconnect)
+    /// Host side: optional Cloudflare Quick Tunnel handle
+    tunnel: Arc<Mutex<Option<CloudflareTunnelHandle>>>,
+    /// Student side: swappable outbound line sender (supports transparent auto-reconnect)
     outbound_tx: Option<Arc<Mutex<mpsc::UnboundedSender<String>>>>,
-    /// Shutdown signal for all spawned TCP/UDP background tasks
+    /// Shutdown signal for all spawned TCP/WS/UDP background tasks
     shutdown_tx: watch::Sender<bool>,
+}
+
+fn classroom_ws_config() -> WebSocketConfig {
+    let mut cfg = WebSocketConfig::default();
+    cfg.max_message_size = Some(MAX_CLASSROOM_LINE_BYTES);
+    cfg.max_frame_size = Some(MAX_CLASSROOM_LINE_BYTES);
+    cfg
 }
 
 pub struct ClassroomState {
@@ -109,6 +125,11 @@ impl ClassroomState {
     pub fn disconnect(&self) {
         if let Ok(mut guard) = self.session.lock() {
             if let Some(active) = guard.take() {
+                if let Ok(mut tunnel_guard) = active.tunnel.lock() {
+                    if let Some(handle) = tunnel_guard.take() {
+                        handle.stop();
+                    }
+                }
                 let _ = active.shutdown_tx.send(true);
                 if let Ok(mut clients) = active.clients.lock() {
                     clients.clear();
@@ -134,6 +155,15 @@ impl ClassroomState {
         let port = listener
             .local_addr()
             .map_err(|e| AppError::InvalidInput(format!("Gagal membaca port TCP: {e}")))?
+            .port();
+
+        // Bind a companion loopback WebSocket listener for Cloudflare Quick Tunnel online peers.
+        let ws_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| AppError::InvalidInput(format!("Gagal membuka server WebSocket room: {e}")))?;
+        let ws_port = ws_listener
+            .local_addr()
+            .map_err(|e| AppError::InvalidInput(format!("Gagal membaca port WebSocket: {e}")))?
             .port();
 
         let local_ip = detect_best_local_ipv4();
@@ -168,6 +198,7 @@ impl ClassroomState {
         let project_path_for_accept = project_path.clone();
         let mut accept_shutdown = shutdown_rx.clone();
         let next_client_id = Arc::new(AtomicU64::new(1));
+        let next_client_id_ws = Arc::clone(&next_client_id);
 
         tauri::async_runtime::spawn(async move {
             loop {
@@ -198,9 +229,46 @@ impl ClassroomState {
             }
         });
 
+        // Spawn WebSocket accept loop (for Cloudflare Quick Tunnel online students)
+        let clients_for_ws = Arc::clone(&clients);
+        let app_for_ws = app.clone();
+        let room_code_for_ws = room_code.clone();
+        let project_path_for_ws = project_path.clone();
+        let mut ws_shutdown = shutdown_rx.clone();
+
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ws_shutdown.changed() => {
+                        if *ws_shutdown.borrow() {
+                            break;
+                        }
+                    }
+                    accepted = ws_listener.accept() => {
+                        match accepted {
+                            Ok((stream, _addr)) => {
+                                let client_id = next_client_id_ws.fetch_add(1, Ordering::Relaxed);
+                                spawn_host_ws_client_handler(
+                                    client_id,
+                                    stream,
+                                    Arc::clone(&clients_for_ws),
+                                    app_for_ws.clone(),
+                                    room_code_for_ws.clone(),
+                                    project_path_for_ws.clone(),
+                                    ws_shutdown.clone(),
+                                );
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
+        });
+
         let session = ActiveSession {
             is_host: true,
             room_code: room_code.clone(),
+            ws_port,
             identity,
             project_path,
             is_live_code_sharing_enabled,
@@ -208,12 +276,18 @@ impl ClassroomState {
             is_broadcasting_to_host,
             watching_student_uuid,
             clients,
+            tunnel: Arc::new(Mutex::new(None)),
             outbound_tx: None,
             shutdown_tx,
         };
 
         if let Ok(mut guard) = self.session.lock() {
             if let Some(prev) = guard.replace(session) {
+                if let Ok(mut tg) = prev.tunnel.lock() {
+                    if let Some(h) = tg.take() {
+                        h.stop();
+                    }
+                }
                 let _ = prev.shutdown_tx.send(true);
                 if let Ok(mut c) = prev.clients.lock() {
                     c.clear();
@@ -226,7 +300,77 @@ impl ClassroomState {
             is_host: true,
             local_ip: local_ip.to_string(),
             port,
+            is_online: false,
+            online_code: None,
+            public_url: None,
         })
+    }
+
+    pub async fn enable_online_tunnel(&self, app: AppHandle) -> AppResult<OnlineTunnelInfo> {
+        let (ws_port, tunnel_arc) = {
+            let guard = self
+                .session
+                .lock()
+                .map_err(|_| AppError::Internal("Classroom state lock error".into()))?;
+            let active = guard
+                .as_ref()
+                .ok_or_else(|| AppError::InvalidInput("Buat room terlebih dahulu sebelum mengaktifkan Mode Online.".into()))?;
+            if !active.is_host {
+                return Err(AppError::InvalidInput(
+                    "Hanya Host (Guru) yang dapat mengaktifkan Mode Online.".into(),
+                ));
+            }
+            if let Ok(tguard) = active.tunnel.lock() {
+                if let Some(existing) = tguard.as_ref() {
+                    return Ok(existing.info.clone());
+                }
+            }
+            (active.ws_port, Arc::clone(&active.tunnel))
+        };
+
+        let handle = start_quick_tunnel(&app, ws_port).await?;
+        let info = handle.info.clone();
+
+        // Ensure the session is still the same active host session before attaching the handle.
+        let attached = {
+            let guard = self
+                .session
+                .lock()
+                .map_err(|_| AppError::Internal("Classroom state lock error".into()))?;
+            if let Some(active) = guard.as_ref() {
+                if Arc::ptr_eq(&active.tunnel, &tunnel_arc) {
+                    if let Ok(mut tguard) = active.tunnel.lock() {
+                        *tguard = Some(handle);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+
+        if !attached {
+            return Err(AppError::InvalidInput("Room telah ditutup.".into()));
+        }
+
+        Ok(info)
+    }
+
+    pub fn disable_online_tunnel(&self) -> AppResult<()> {
+        if let Ok(guard) = self.session.lock() {
+            if let Some(active) = guard.as_ref() {
+                if let Ok(mut tguard) = active.tunnel.lock() {
+                    if let Some(handle) = tguard.take() {
+                        handle.stop();
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub async fn join_room(
@@ -244,6 +388,84 @@ impl ClassroomState {
         }
 
         self.disconnect();
+
+        // Online Cloudflare Quick Tunnel join path (works on Desktop AND Android!)
+        if let Some((canonical_code, ws_url)) = parse_online_room_code(&trimmed_code) {
+            let ws_stream = connect_online_ws_with_retry(&ws_url).await.map_err(|e| {
+                AppError::InvalidInput(format!(
+                    "Gagal terhubung ke Room Online {canonical_code}. Pastikan Host masih aktif & koneksi internet stabil ({e})."
+                ))
+            })?;
+
+            let (shutdown_tx, shutdown_rx) = watch::channel(false);
+            let (initial_tx, initial_rx) = mpsc::unbounded_channel::<String>();
+            let shared_outbound = Arc::new(Mutex::new(initial_tx));
+            let is_broadcasting_to_host = Arc::new(AtomicBool::new(false));
+            let is_live_code_sharing_enabled = Arc::new(AtomicBool::new(false));
+            let is_collaborative_mode = Arc::new(AtomicBool::new(false));
+            let watching_student_uuid = Arc::new(Mutex::new(None));
+            let clients = Arc::new(Mutex::new(HashMap::new()));
+
+            let join_wire = make_join_wire(&identity);
+            if let Ok(tx) = shared_outbound.lock() {
+                let _ = tx.send(join_wire.clone());
+            }
+
+            spawn_student_ws_connection_loop(
+                ws_stream,
+                initial_rx,
+                ws_url.clone(),
+                join_wire,
+                Arc::clone(&shared_outbound),
+                shutdown_rx,
+                app.clone(),
+                identity.uuid.clone(),
+                Arc::clone(&is_broadcasting_to_host),
+                canonical_code.clone(),
+                project_path.clone(),
+            );
+
+            let public_url = ws_url.replacen("wss://", "https://", 1);
+            let session = ActiveSession {
+                is_host: false,
+                room_code: canonical_code.clone(),
+                ws_port: 0,
+                identity,
+                project_path,
+                is_live_code_sharing_enabled,
+                is_collaborative_mode,
+                is_broadcasting_to_host,
+                watching_student_uuid,
+                clients,
+                tunnel: Arc::new(Mutex::new(None)),
+                outbound_tx: Some(shared_outbound),
+                shutdown_tx,
+            };
+
+            if let Ok(mut guard) = self.session.lock() {
+                if let Some(prev) = guard.replace(session) {
+                    if let Ok(mut tg) = prev.tunnel.lock() {
+                        if let Some(h) = tg.take() {
+                            h.stop();
+                        }
+                    }
+                    let _ = prev.shutdown_tx.send(true);
+                    if let Ok(mut c) = prev.clients.lock() {
+                        c.clear();
+                    }
+                }
+            }
+
+            return Ok(RoomSessionInfo {
+                room_code: canonical_code.clone(),
+                is_host: false,
+                local_ip: "cloudflare".to_string(),
+                port: 443,
+                is_online: true,
+                online_code: Some(canonical_code),
+                public_url: Some(public_url),
+            });
+        }
 
         let (target_ip, target_port) = match decode_room_code(&trimmed_code) {
             Some((ip, port)) => (IpAddr::V4(ip), port),
@@ -293,6 +515,7 @@ impl ClassroomState {
         let session = ActiveSession {
             is_host: false,
             room_code: trimmed_code.clone(),
+            ws_port: 0,
             identity,
             project_path,
             is_live_code_sharing_enabled,
@@ -300,12 +523,18 @@ impl ClassroomState {
             is_broadcasting_to_host,
             watching_student_uuid,
             clients,
+            tunnel: Arc::new(Mutex::new(None)),
             outbound_tx: Some(shared_outbound),
             shutdown_tx,
         };
 
         if let Ok(mut guard) = self.session.lock() {
             if let Some(prev) = guard.replace(session) {
+                if let Ok(mut tg) = prev.tunnel.lock() {
+                    if let Some(h) = tg.take() {
+                        h.stop();
+                    }
+                }
                 let _ = prev.shutdown_tx.send(true);
                 if let Ok(mut c) = prev.clients.lock() {
                     c.clear();
@@ -318,6 +547,9 @@ impl ClassroomState {
             is_host: false,
             local_ip: target_ip.to_string(),
             port: target_port,
+            is_online: false,
+            online_code: None,
+            public_url: None,
         })
     }
 
@@ -801,6 +1033,396 @@ fn spawn_host_heartbeat(
                 }
             }
         }
+    });
+}
+
+type OnlineWsStream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+async fn connect_online_ws_with_retry(ws_url: &str) -> Result<OnlineWsStream, String> {
+    let mut last_err = String::from("koneksi gagal");
+    for attempt in 0..2 {
+        match tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio_tungstenite::connect_async_with_config(
+                ws_url,
+                Some(classroom_ws_config()),
+                false,
+            ),
+        )
+        .await
+        {
+            Ok(Ok((stream, _))) => return Ok(stream),
+            Ok(Err(e)) => {
+                last_err = e.to_string();
+            }
+            Err(_) => {
+                last_err = "timeout 10 detik".to_string();
+            }
+        }
+        if attempt == 0 {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+        }
+    }
+    Err(last_err)
+}
+
+fn handle_student_incoming_line(
+    line: &str,
+    shared_outbound: &Arc<Mutex<mpsc::UnboundedSender<String>>>,
+    app: &AppHandle,
+    my_uuid: &str,
+    bcast_flag: &Arc<AtomicBool>,
+    room_code: &str,
+    project_path: &str,
+) {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Ok(mut pkt) = serde_json::from_str::<ClassroomPacket>(trimmed) else {
+        return;
+    };
+    if pkt.event_type == "ping" {
+        if let Ok(tx) = shared_outbound.lock() {
+            let _ = tx.send(
+                "{\"eventType\":\"pong\",\"uuid\":\"\",\"name\":\"\",\"avatar\":\"\",\"text\":\"\",\"isMine\":true}\n"
+                    .into(),
+            );
+        }
+        return;
+    }
+    if pkt.event_type == "pong" {
+        return;
+    }
+
+    pkt.is_mine = false;
+    match pkt.event_type.as_str() {
+        "students_list" => {
+            if let Some(list) = pkt.students {
+                let _ = app.emit("classroom:students", list);
+            }
+        }
+        "request_code_stream" => {
+            if pkt.uuid == my_uuid {
+                let should_stream = pkt.text == "true";
+                bcast_flag.store(should_stream, Ordering::Relaxed);
+            }
+            let _ = app.emit("classroom:event", pkt);
+        }
+        "chat" => {
+            if pkt.timestamp.is_none() {
+                pkt.timestamp = Some(current_epoch_ms());
+            }
+            let _ = save_chat_message(project_path, room_code, &pkt);
+            let _ = app.emit("classroom:event", pkt);
+        }
+        _ => {
+            let _ = app.emit("classroom:event", pkt);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_student_ws_connection_loop(
+    initial_stream: OnlineWsStream,
+    initial_rx: mpsc::UnboundedReceiver<String>,
+    ws_url: String,
+    join_wire: String,
+    shared_outbound: Arc<Mutex<mpsc::UnboundedSender<String>>>,
+    mut shutdown_rx: watch::Receiver<bool>,
+    app: AppHandle,
+    my_uuid: String,
+    bcast_flag: Arc<AtomicBool>,
+    room_code: String,
+    project_path: String,
+) {
+    tauri::async_runtime::spawn(async move {
+        let mut current_stream = Some(initial_stream);
+        let mut current_rx = Some(initial_rx);
+        let backoff_ms = [1500u64, 3000, 5000];
+
+        loop {
+            let ws_stream = match current_stream.take() {
+                Some(s) => s,
+                None => {
+                    let mut reconnected = None;
+                    for (idx, delay) in backoff_ms.iter().enumerate() {
+                        if *shutdown_rx.borrow() {
+                            return;
+                        }
+                        let _ = app.emit("classroom:reconnecting", idx + 1);
+                        tokio::select! {
+                            _ = shutdown_rx.changed() => {
+                                if *shutdown_rx.borrow() {
+                                    return;
+                                }
+                            }
+                            _ = tokio::time::sleep(Duration::from_millis(*delay)) => {}
+                        }
+                        if let Ok(s) = connect_online_ws_with_retry(&ws_url).await {
+                            reconnected = Some(s);
+                            break;
+                        }
+                    }
+
+                    match reconnected {
+                        Some(s) => {
+                            let (new_tx, new_rx) = mpsc::unbounded_channel::<String>();
+                            let _ = new_tx.send(join_wire.clone());
+                            if let Ok(mut guard) = shared_outbound.lock() {
+                                *guard = new_tx;
+                            }
+                            current_rx = Some(new_rx);
+                            let _ = app.emit("classroom:reconnected", ());
+                            s
+                        }
+                        None => {
+                            let _ = app.emit("classroom:disconnected", ());
+                            return;
+                        }
+                    }
+                }
+            };
+
+            let mut outbound_rx = match current_rx.take() {
+                Some(rx) => rx,
+                None => return,
+            };
+
+            let (mut ws_write, mut ws_read) = ws_stream.split();
+            let (conn_stop_tx, mut conn_stop_rx) = watch::channel(false);
+            let mut write_shutdown = shutdown_rx.clone();
+
+            let writer_task = tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = write_shutdown.changed() => {
+                            if *write_shutdown.borrow() {
+                                break;
+                            }
+                        }
+                        _ = conn_stop_rx.changed() => {
+                            if *conn_stop_rx.borrow() {
+                                break;
+                            }
+                        }
+                        maybe_line = outbound_rx.recv() => {
+                            match maybe_line {
+                                Some(line) => {
+                                    if ws_write.send(WsMessage::Text(line.into())).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                None => break,
+                            }
+                        }
+                    }
+                }
+            });
+
+            let mut ended_by_shutdown = false;
+            loop {
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            ended_by_shutdown = true;
+                            break;
+                        }
+                    }
+                    res = tokio::time::timeout(
+                        Duration::from_secs(PEER_IDLE_TIMEOUT_SECS),
+                        ws_read.next(),
+                    ) => {
+                        match res {
+                            Ok(Some(Ok(WsMessage::Text(text)))) => {
+                                handle_student_incoming_line(
+                                    text.as_str(),
+                                    &shared_outbound,
+                                    &app,
+                                    &my_uuid,
+                                    &bcast_flag,
+                                    &room_code,
+                                    &project_path,
+                                );
+                            }
+                            Ok(Some(Ok(WsMessage::Ping(_)))) | Ok(Some(Ok(WsMessage::Pong(_)))) => {}
+                            _ => break,
+                        }
+                    }
+                }
+            }
+
+            let _ = conn_stop_tx.send(true);
+            writer_task.abort();
+
+            if ended_by_shutdown {
+                return;
+            }
+        }
+    });
+}
+
+fn handle_host_incoming_line(
+    client_id: u64,
+    line: &str,
+    clients: &Arc<Mutex<HashMap<u64, ClientEntry>>>,
+    app: &AppHandle,
+    room_code: &str,
+    project_path: &str,
+) {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Ok(mut pkt) = serde_json::from_str::<ClassroomPacket>(trimmed) else {
+        return;
+    };
+
+    if pkt.event_type == "ping" || pkt.event_type == "pong" {
+        return;
+    }
+
+    if pkt.event_type == "join" {
+        let student = ConnectedStudent {
+            uuid: pkt.uuid.clone(),
+            name: if pkt.name.is_empty() {
+                "Unknown".into()
+            } else {
+                pkt.name.clone()
+            },
+            avatar: if pkt.avatar.is_empty() {
+                "🐼".into()
+            } else {
+                pkt.avatar.clone()
+            },
+        };
+        if let Ok(mut guard) = clients.lock() {
+            if let Some(entry) = guard.get_mut(&client_id) {
+                entry.student = Some(student);
+            }
+        }
+        broadcast_students_list(clients, app);
+        return;
+    }
+
+    // Ignore host-privileged event types if spoofed by a student peer
+    if matches!(
+        pkt.event_type.as_str(),
+        "live_code"
+            | "hide_live_code"
+            | "terminal_output"
+            | "project_bundle"
+            | "collaborative_mode"
+            | "request_code_stream"
+            | "students_list"
+    ) {
+        return;
+    }
+
+    pkt.is_mine = false;
+    if pkt.event_type == "chat" {
+        if pkt.timestamp.is_none() {
+            pkt.timestamp = Some(current_epoch_ms());
+        }
+        let _ = save_chat_message(project_path, room_code, &pkt);
+        broadcast_to_clients(clients, &format!("{trimmed}\n"), Some(client_id));
+    } else if pkt.event_type == "peer_cursor" {
+        broadcast_to_clients(clients, &format!("{trimmed}\n"), Some(client_id));
+    }
+
+    let _ = app.emit("classroom:event", pkt);
+}
+
+fn spawn_host_ws_client_handler(
+    client_id: u64,
+    stream: TcpStream,
+    clients: Arc<Mutex<HashMap<u64, ClientEntry>>>,
+    app: AppHandle,
+    room_code: String,
+    project_path: String,
+    shutdown_rx: watch::Receiver<bool>,
+) {
+    tauri::async_runtime::spawn(async move {
+        let Ok(ws_stream) =
+            tokio_tungstenite::accept_async_with_config(stream, Some(classroom_ws_config())).await
+        else {
+            return;
+        };
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<Arc<String>>();
+        if let Ok(mut guard) = clients.lock() {
+            guard.insert(client_id, ClientEntry { tx, student: None });
+        }
+
+        let (mut ws_write, mut ws_read) = ws_stream.split();
+        let (peer_closed_tx, mut peer_closed_rx) = watch::channel(false);
+
+        let mut write_shutdown = shutdown_rx.clone();
+        let peer_closed_for_writer = peer_closed_tx.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = write_shutdown.changed() => {
+                        if *write_shutdown.borrow() {
+                            break;
+                        }
+                    }
+                    msg = rx.recv() => {
+                        match msg {
+                            Some(wire) => {
+                                if ws_write.send(WsMessage::Text(wire.as_str().into())).await.is_err() {
+                                    let _ = peer_closed_for_writer.send(true);
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                }
+            }
+        });
+
+        let mut read_shutdown = shutdown_rx;
+        loop {
+            tokio::select! {
+                _ = read_shutdown.changed() => {
+                    if *read_shutdown.borrow() {
+                        break;
+                    }
+                }
+                _ = peer_closed_rx.changed() => {
+                    if *peer_closed_rx.borrow() {
+                        break;
+                    }
+                }
+                res = tokio::time::timeout(
+                    Duration::from_secs(PEER_IDLE_TIMEOUT_SECS),
+                    ws_read.next(),
+                ) => {
+                    match res {
+                        Ok(Some(Ok(WsMessage::Text(text)))) => {
+                            handle_host_incoming_line(
+                                client_id,
+                                text.as_str(),
+                                &clients,
+                                &app,
+                                &room_code,
+                                &project_path,
+                            );
+                        }
+                        Ok(Some(Ok(WsMessage::Ping(_)))) | Ok(Some(Ok(WsMessage::Pong(_)))) => {}
+                        _ => break,
+                    }
+                }
+            }
+        }
+
+        let _ = peer_closed_tx.send(true);
+        if let Ok(mut guard) = clients.lock() {
+            guard.remove(&client_id);
+        }
+        broadcast_students_list(&clients, &app);
     });
 }
 

@@ -10,6 +10,7 @@ import {
   Download,
   Eye,
   FolderArchive,
+  Globe,
   LogOut,
   MessageSquare,
   MessagesSquare,
@@ -51,6 +52,10 @@ export function ClassroomPanel() {
   const activeTab = useClassroomStore((s) => s.activeTab);
   const isHost = useClassroomStore((s) => s.isHost);
   const roomCode = useClassroomStore((s) => s.roomCode);
+  const isOnlineRoom = useClassroomStore((s) => s.isOnlineRoom);
+  const onlineCode = useClassroomStore((s) => s.onlineCode);
+  const isOnlineTunnelBusy = useClassroomStore((s) => s.isOnlineTunnelBusy);
+  const onlineTunnelStatus = useClassroomStore((s) => s.onlineTunnelStatus);
   const joinCodeInput = useClassroomStore((s) => s.joinCodeInput);
   const customRoomInput = useClassroomStore((s) => s.customRoomInput);
   const students = useClassroomStore((s) => s.students);
@@ -78,6 +83,8 @@ export function ClassroomPanel() {
   const clearError = useClassroomStore((s) => s.clearError);
   const hostRoom = useClassroomStore((s) => s.hostRoom);
   const joinRoom = useClassroomStore((s) => s.joinRoom);
+  const enableOnlineTunnel = useClassroomStore((s) => s.enableOnlineTunnel);
+  const disableOnlineTunnel = useClassroomStore((s) => s.disableOnlineTunnel);
   const disconnect = useClassroomStore((s) => s.disconnect);
   const sendChat = useClassroomStore((s) => s.sendChat);
   const downloadAttachment = useClassroomStore((s) => s.downloadAttachment);
@@ -96,6 +103,11 @@ export function ClassroomPanel() {
   );
   const watchStudent = useClassroomStore((s) => s.watchStudent);
   const copyRoomCode = useClassroomStore((s) => s.copyRoomCode);
+  const copyOnlineCode = useClassroomStore((s) => s.copyOnlineCode);
+
+  const isMobilePlatform =
+    typeof navigator !== 'undefined' &&
+    /android|iphone|ipad|ipod/i.test(navigator.userAgent);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -170,9 +182,9 @@ export function ClassroomPanel() {
       {status !== 'connected' ? (
         <div className={styles.lobby}>
           <Wifi size={48} className={styles.lobbyWifiIcon} aria-hidden="true" />
-          <h3 className={styles.lobbyTitle}>Kolaborasi Jaringan Lokal</h3>
+          <h3 className={styles.lobbyTitle}>Kolaborasi &amp; Live Share</h3>
           <p className={styles.lobbySubtitle}>
-            Chat dengan rekan satu WiFi tanpa internet.
+            Satu WiFi tanpa internet, atau online lewat Cloudflare (kode CF-...).
           </p>
 
           {lobbyMode === 'join' ? (
@@ -182,7 +194,7 @@ export function ClassroomPanel() {
                 type="text"
                 aria-label="Kode Room"
                 className={styles.input}
-                placeholder="Masukkan Kode Room..."
+                placeholder="Masukkan Kode Room (LAN / CF-...)"
                 value={joinCodeInput}
                 onChange={(e) => setJoinCodeInput(e.target.value)}
               />
@@ -249,6 +261,9 @@ export function ClassroomPanel() {
             <div className={styles.roomCodeRow}>
               <div className={styles.roomCodeGroup}>
                 {isHost ? <span className={styles.hostBadge}>HOST</span> : null}
+                {!isHost && isOnlineRoom ? (
+                  <span className={styles.onlineBadge}>ONLINE</span>
+                ) : null}
                 <span className={styles.roomHash}>#</span>
                 <span className={styles.roomCodeText} title={roomCode}>
                   {roomCode}
@@ -265,6 +280,75 @@ export function ClassroomPanel() {
                 <Copy size={15} />
               </button>
             </div>
+
+            {isHost && !isMobilePlatform ? (
+              <div className={styles.onlineTunnelCard}>
+                <div className={styles.onlineTunnelHeader}>
+                  <div className={styles.toggleLabelGroup}>
+                    <Globe size={13} className={styles.onlineGlobeIcon} />
+                    <span className={styles.onlineTitle}>
+                      Online (Cloudflare)
+                    </span>
+                  </div>
+                  {onlineCode ? (
+                    <button
+                      type="button"
+                      className={styles.onlineStopBtn}
+                      onClick={() => void disableOnlineTunnel()}
+                    >
+                      Matikan
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={styles.onlineStartBtn}
+                      disabled={isOnlineTunnelBusy}
+                      onClick={() => void enableOnlineTunnel()}
+                    >
+                      {isOnlineTunnelBusy ? 'Membuka...' : 'Aktifkan'}
+                    </button>
+                  )}
+                </div>
+
+                {onlineTunnelStatus ? (
+                  <div className={styles.onlineStatusText} role="status">
+                    {onlineTunnelStatus}
+                  </div>
+                ) : null}
+
+                {onlineCode ? (
+                  <div className={styles.onlineCodeRow}>
+                    <span className={styles.onlineBadge}>ONLINE</span>
+                    <span className={styles.onlineCodeText} title={onlineCode}>
+                      {onlineCode}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.iconBtn}
+                      title="Salin Kode Online"
+                      aria-label="Salin Kode Online"
+                      onClick={() => void copyOnlineCode()}
+                    >
+                      <Copy size={14} />
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {errorMessage ? (
+              <div className={styles.activeErrorBox} role="alert">
+                <span>{errorMessage}</span>
+                <button
+                  type="button"
+                  className={styles.errorDismiss}
+                  aria-label="Tutup error"
+                  onClick={clearError}
+                >
+                  ×
+                </button>
+              </div>
+            ) : null}
 
             {isHost ? (
               <>

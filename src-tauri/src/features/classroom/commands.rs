@@ -5,6 +5,7 @@ use crate::features::classroom::models::{
     ClassroomPacket, IdentityPayload, LiveCodePayload, RoomSessionInfo, SavedAttachmentResult,
 };
 use crate::features::classroom::service::ClassroomState;
+use crate::features::classroom::tunnel::OnlineTunnelInfo;
 
 #[tauri::command]
 pub async fn classroom_host_room(
@@ -130,4 +131,17 @@ pub fn classroom_send_peer_cursor(
     payload: LiveCodePayload,
 ) -> AppResult<()> {
     state.send_peer_cursor(payload)
+}
+
+#[tauri::command]
+pub async fn classroom_enable_online_tunnel(
+    app: AppHandle,
+    state: State<'_, ClassroomState>,
+) -> AppResult<OnlineTunnelInfo> {
+    state.enable_online_tunnel(app).await
+}
+
+#[tauri::command]
+pub fn classroom_disable_online_tunnel(state: State<'_, ClassroomState>) -> AppResult<()> {
+    state.disable_online_tunnel()
 }

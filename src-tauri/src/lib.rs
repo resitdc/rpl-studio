@@ -78,6 +78,8 @@ pub fn run() {
             features::classroom::commands::classroom_extract_project_zip,
             features::classroom::commands::classroom_set_collaborative_mode,
             features::classroom::commands::classroom_send_peer_cursor,
+            features::classroom::commands::classroom_enable_online_tunnel,
+            features::classroom::commands::classroom_disable_online_tunnel,
             features::database::commands::db_load_connections,
             features::database::commands::db_save_connections,
             features::database::commands::db_load_query_history,

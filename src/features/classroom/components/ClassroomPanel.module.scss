@@ -669,3 +669,118 @@
   text-align: center;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
 }
+
+/* Cloudflare Quick Tunnel Online Room */
+.onlineBadge {
+  padding: 2px 5px;
+  border-radius: 3px;
+  background-color: rgba(74, 222, 128, 0.16);
+  color: #4ade80;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  flex-shrink: 0;
+}
+
+.onlineTunnelCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--color-border);
+  background-color: rgba(37, 104, 231, 0.06);
+}
+
+.onlineTunnelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.onlineGlobeIcon {
+  color: #4ec9b0;
+  flex-shrink: 0;
+}
+
+.onlineTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.onlineStartBtn,
+.onlineStopBtn {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+.onlineStartBtn {
+  border: 1px solid rgba(78, 201, 176, 0.45);
+  background-color: rgba(78, 201, 176, 0.14);
+  color: #4ec9b0;
+
+  &:hover:not(:disabled) {
+    background-color: rgba(78, 201, 176, 0.24);
+  }
+}
+
+.onlineStopBtn {
+  border: 1px solid rgba(244, 135, 113, 0.4);
+  background-color: rgba(244, 135, 113, 0.12);
+  color: #f48771;
+
+  &:hover {
+    background-color: rgba(244, 135, 113, 0.22);
+  }
+}
+
+.onlineStatusText {
+  font-size: 10.5px;
+  color: #9cdcfe;
+  line-height: 1.35;
+}
+
+.onlineCodeRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: $radius-xs;
+  border: 1px solid rgba(74, 222, 128, 0.25);
+  background-color: var(--color-bg-base);
+}
+
+.onlineCodeText {
+  flex: 1;
+  min-width: 0;
+  font-family: $font-mono;
+  font-size: 11px;
+  font-weight: 600;
+  color: #4ade80;
+  @include truncate;
+}
+
+.activeErrorBox {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0 10px 8px;
+  padding: 6px 8px;
+  border-radius: $radius-xs;
+  background-color: rgba(244, 135, 113, 0.14);
+  border: 1px solid rgba(244, 135, 113, 0.35);
+  color: #f48771;
+  font-size: 11px;
+}

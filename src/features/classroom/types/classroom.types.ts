@@ -32,6 +32,14 @@ export interface RoomSessionInfo {
   isHost: boolean;
   localIp: string;
   port: number;
+  isOnline?: boolean;
+  onlineCode?: string;
+  publicUrl?: string;
+}
+
+export interface OnlineTunnelInfo {
+  onlineCode: string;
+  publicUrl: string;
 }
 
 export interface LiveCodeViewState {
@@ -87,6 +95,11 @@ export interface ClassroomState {
   customRoomInput: string;
   localIp: string;
   port: number;
+  isOnlineRoom: boolean;
+  onlineCode: string | null;
+  onlinePublicUrl: string | null;
+  isOnlineTunnelBusy: boolean;
+  onlineTunnelStatus: string | null;
 
   projectPath: string;
   identity: IdentityInfo;
@@ -122,6 +135,8 @@ export interface ClassroomState {
 
   hostRoom: () => Promise<void>;
   joinRoom: () => Promise<void>;
+  enableOnlineTunnel: () => Promise<void>;
+  disableOnlineTunnel: () => Promise<void>;
   disconnect: () => Promise<void>;
   sendChat: () => Promise<void>;
   downloadAttachment: (fileName: string, fileBase64: string) => Promise<void>;
@@ -136,6 +151,8 @@ export interface ClassroomState {
   setLiveCodeMinimized: (minimized: boolean) => void;
   closeLiveCodePane: () => void;
   copyRoomCode: () => Promise<void>;
+  copyOnlineCode: () => Promise<void>;
+  handleTunnelStatusEvent: (stage: string, message: string) => void;
 
   handleIncomingPacket: (packet: ClassroomPacket) => void;
   handleStudentsUpdated: (students: ConnectedStudent[]) => void;
