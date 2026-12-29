@@ -782,7 +782,7 @@ impl AntigravityState {
                     "params": {
                         "protocolVersion": 1,
                         "clientCapabilities": {},
-                        "clientInfo": { "name": "rpl-studio", "version": "6.0.0" }
+                        "clientInfo": { "name": "rpl-studio", "version": env!("CARGO_PKG_VERSION") }
                     }
                 }))
                 .await;
