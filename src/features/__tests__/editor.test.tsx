@@ -281,4 +281,49 @@ describe('Editor Feature (Multi-Tab, Dirty State, Save & EventBus)', () => {
 
     monacoWrap.remove();
   });
+
+  it('closes only the active tab on Cmd/Ctrl+W and tab:closeActive without closing the app', async () => {
+    vi.spyOn(editorIpc, 'readFileContent').mockImplementation(async (p) => ({
+      path: p,
+      fileName: p.split('/').pop() ?? 'file.rpl',
+      content: 'cetak "ok"',
+      sizeBytes: 10,
+    }));
+
+    render(<App />);
+
+    act(() => {
+      eventBus.emit('file:openRequested', { path: '/demo/a.rpl' });
+    });
+    await screen.findByRole('tab', { name: /a\.rpl/i });
+
+    act(() => {
+      eventBus.emit('file:openRequested', { path: '/demo/b.rpl' });
+    });
+    await screen.findByRole('tab', { name: /b\.rpl/i });
+    expect(useEditorStore.getState().tabs).toHaveLength(2);
+
+    // Triggering tab:closeActive (macOS Cmd+W native menu bridge) closes only b.rpl
+    act(() => {
+      eventBus.emit('tab:closeActive');
+    });
+    expect(useEditorStore.getState().tabs).toHaveLength(1);
+    expect(useEditorStore.getState().activePath).toBe('/demo/a.rpl');
+
+    // Ctrl+W (Windows/Linux) or Cmd+W prevents default and closes a.rpl
+    const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
+    const closeKeyEvent = new KeyboardEvent('keydown', {
+      key: 'w',
+      code: 'KeyW',
+      metaKey: isMac,
+      ctrlKey: !isMac,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(closeKeyEvent);
+    });
+    expect(closeKeyEvent.defaultPrevented).toBe(true);
+    expect(useEditorStore.getState().tabs).toHaveLength(0);
+  });
 });

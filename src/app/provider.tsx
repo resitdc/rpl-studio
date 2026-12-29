@@ -1,7 +1,8 @@
 import { Suspense, useEffect, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { AppErrorBoundary } from '@/components/errors/main';
-import { isTauriRuntime } from '@/core/ipc';
+import { eventBus } from '@/core/events';
+import { invokeCommand, isTauriRuntime } from '@/core/ipc';
 import { bootstrapFeatures } from './bootstrap';
 import { handleGlobalEditAction, type NativeEditAction } from './select-all';
 
@@ -14,6 +15,11 @@ interface AppProviderProps {
 interface NativeEditActionPayload {
   action: NativeEditAction;
   childBrowserVisible?: boolean;
+}
+
+function isMacPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /mac/i.test(navigator.platform || navigator.userAgent);
 }
 
 export function AppProvider({ children }: AppProviderProps) {
@@ -29,30 +35,76 @@ export function AppProvider({ children }: AppProviderProps) {
     };
   }, []);
 
-  // Bridge macOS native Edit menu accelerators (Cmd+Z, Cmd+Shift+Z, Cmd+A) into the IDE.
+  // Cross-OS window/tab lifecycle shortcuts:
+  // - Cmd+W (macOS) / Ctrl+W (Windows & Linux): close active tab, NEVER close the whole app
+  // - Cmd+Q (macOS native menu + fallback) / Ctrl+Q (Windows & Linux): quit app
+  useEffect(() => {
+    const onGlobalKeyDown = (event: KeyboardEvent) => {
+      const mac = isMacPlatform();
+      const primaryMod = mac
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
+      if (!primaryMod || event.altKey || event.shiftKey) return;
+
+      const key = event.key.toLowerCase();
+      if (event.code === 'KeyW' || key === 'w') {
+        event.preventDefault();
+        eventBus.emit('tab:closeActive');
+        return;
+      }
+
+      if (event.code === 'KeyQ' || key === 'q') {
+        if (isTauriRuntime()) {
+          event.preventDefault();
+          void invokeCommand('app_quit');
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onGlobalKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', onGlobalKeyDown, { capture: true });
+    };
+  }, []);
+
+  // Bridge macOS native menu accelerators (Cmd+W, Cmd+Z, Cmd+Shift+Z, Cmd+A) into the IDE.
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let disposed = false;
-    let unlisten: (() => void) | null = null;
-    void listen<NativeEditActionPayload>('rpl:edit-action', (event) => {
-      const payload = event.payload;
-      if (payload?.action) {
-        handleGlobalEditAction(payload.action, Boolean(payload.childBrowserVisible));
-      }
-    })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
+    const unlisteners: Array<() => void> = [];
+
+    const register = (promise: Promise<() => void>) => {
+      void promise
+        .then((fn) => {
+          if (disposed) {
+            fn();
+          } else {
+            unlisteners.push(fn);
+          }
+        })
+        .catch(() => {
+          // Ignore outside Tauri runtime
+        });
+    };
+
+    register(
+      listen<NativeEditActionPayload>('rpl:edit-action', (event) => {
+        const payload = event.payload;
+        if (payload?.action) {
+          handleGlobalEditAction(payload.action, Boolean(payload.childBrowserVisible));
         }
-      })
-      .catch(() => {
-        // Ignore outside Tauri runtime
-      });
+      }),
+    );
+
+    register(
+      listen('rpl:close-tab', () => {
+        eventBus.emit('tab:closeActive');
+      }),
+    );
+
     return () => {
       disposed = true;
-      unlisten?.();
+      for (const unlisten of unlisteners) unlisten();
     };
   }, []);
 

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   Code2,
   Columns3,
@@ -10,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui';
+import { eventBus } from '@/core/events';
 import { cn } from '@/utils/cn';
 import { useDatabaseStore } from '../store/database-store';
 import type { DbTabKind } from '../types/database.types';
@@ -49,6 +51,15 @@ export function DatabaseWorkspace() {
   const openConnectionModal = useDatabaseStore((s) => s.openConnectionModal);
   const openSqlEditorTab = useDatabaseStore((s) => s.openSqlEditorTab);
   const openQueryHistoryTab = useDatabaseStore((s) => s.openQueryHistoryTab);
+
+  useEffect(() => {
+    return eventBus.on('tab:closeActive', () => {
+      const currentTabId = useDatabaseStore.getState().activeTabId;
+      if (currentTabId) {
+        closeTab(currentTabId);
+      }
+    });
+  }, [closeTab]);
 
   const activeTab = activeTabId
     ? tabs.find((t) => t.id === activeTabId) ?? null

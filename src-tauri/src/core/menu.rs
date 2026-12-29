@@ -9,10 +9,13 @@ use crate::features::local_server::embedded_browser::{
     EmbeddedBrowserState, EMBEDDED_BROWSER_LABEL,
 };
 
+pub const MENU_CLOSE_TAB_ID: &str = "rpl-file-close-tab";
+pub const MENU_CLOSE_WINDOW_ID: &str = "rpl-file-close-window";
 pub const MENU_UNDO_ID: &str = "rpl-edit-undo";
 pub const MENU_REDO_ID: &str = "rpl-edit-redo";
 pub const MENU_SELECT_ALL_ID: &str = "rpl-edit-select-all";
 pub const EVENT_EDIT_ACTION: &str = "rpl:edit-action";
+pub const EVENT_CLOSE_TAB: &str = "rpl:close-tab";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,12 +26,11 @@ pub struct EditActionPayload {
 
 /// Builds the macOS native application menu.
 ///
-/// Replaces `PredefinedMenuItem::undo`, `redo`, and `select_all` with custom `MenuItem`s
-/// bound to `Cmd+Z`, `Cmd+Shift+Z`, and `Cmd+A`.
-/// On macOS, those predefined items invoke AppKit's native `undo:` / `redo:` / `selectAll:`
-/// selectors before WKWebView dispatches JavaScript `keydown` events, which breaks Monaco
-/// Editor because Monaco maintains its own PieceTree buffer and undo/redo stack instead of
-/// relying on its tiny hidden `<textarea class="inputarea">`.
+/// 1. Replaces `PredefinedMenuItem::close_window` (`Cmd+W`) with `Close Tab` (`Cmd+W`) and
+///    `Close Window` (`Cmd+Shift+W`) so pressing `Cmd+W` closes the active IDE tab instead of
+///    closing the entire application (quitting the app remains `Cmd+Q`).
+/// 2. Replaces `PredefinedMenuItem::undo`, `redo`, and `select_all` with custom `MenuItem`s
+///    bound to `Cmd+Z`, `Cmd+Shift+Z`, and `Cmd+A` so Monaco Editor receives them reliably.
 pub fn build_macos_menu<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let pkg_info = app_handle.package_info();
     let config = app_handle.config();
@@ -39,6 +41,21 @@ pub fn build_macos_menu<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<
         authors: config.bundle.publisher.clone().map(|p| vec![p]),
         ..Default::default()
     };
+
+    let close_tab_item = MenuItem::with_id(
+        app_handle,
+        MENU_CLOSE_TAB_ID,
+        "Close Tab",
+        true,
+        Some("CmdOrCtrl+W"),
+    )?;
+    let close_window_item = MenuItem::with_id(
+        app_handle,
+        MENU_CLOSE_WINDOW_ID,
+        "Close Window",
+        true,
+        Some("CmdOrCtrl+Shift+W"),
+    )?;
 
     let undo_item = MenuItem::with_id(
         app_handle,
@@ -70,8 +87,6 @@ pub fn build_macos_menu<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<
         &[
             &PredefinedMenuItem::minimize(app_handle, None)?,
             &PredefinedMenuItem::maximize(app_handle, None)?,
-            &PredefinedMenuItem::separator(app_handle)?,
-            &PredefinedMenuItem::close_window(app_handle, None)?,
         ],
     )?;
 
@@ -99,7 +114,7 @@ pub fn build_macos_menu<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<
                 app_handle,
                 "File",
                 true,
-                &[&PredefinedMenuItem::close_window(app_handle, None)?],
+                &[&close_tab_item, &close_window_item],
             )?,
             &Submenu::with_items(
                 app_handle,
@@ -128,6 +143,34 @@ pub fn build_macos_menu<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<
 }
 
 pub fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+    match event.id().as_ref() {
+        MENU_CLOSE_TAB_ID => {
+            // If a standalone preview popup window is focused, close that popup window only.
+            for (label, win) in app.webview_windows() {
+                if label != "main" && win.is_focused().unwrap_or(false) {
+                    let _ = win.close();
+                    return;
+                }
+            }
+            // Otherwise ask the main IDE to close its active tab (never closes the app).
+            let _ = app.emit_to("main", EVENT_CLOSE_TAB, ());
+            return;
+        }
+        MENU_CLOSE_WINDOW_ID => {
+            for (label, win) in app.webview_windows() {
+                if label != "main" && win.is_focused().unwrap_or(false) {
+                    let _ = win.close();
+                    return;
+                }
+            }
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.close();
+            }
+            return;
+        }
+        _ => {}
+    }
+
     let action = match event.id().as_ref() {
         MENU_UNDO_ID => "undo",
         MENU_REDO_ID => "redo",

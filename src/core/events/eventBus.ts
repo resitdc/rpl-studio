@@ -56,6 +56,7 @@ export interface StudioEventMap {
   'editor:selectAll': undefined;
   'editor:undo': undefined;
   'editor:redo': undefined;
+  'tab:closeActive': undefined;
   'editor:activeFileChanged': {
     path: string | null;
     fileName: string | null;

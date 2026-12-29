@@ -99,11 +99,6 @@ export function EditorWorkspace() {
       if (key === 's') {
         event.preventDefault();
         void saveActiveTab();
-      } else if (key === 'w') {
-        if (useEditorStore.getState().activePath) {
-          event.preventDefault();
-          requestCloseActiveTab();
-        }
       } else if (!event.altKey && !event.shiftKey && (event.code === 'KeyA' || key === 'a')) {
         if (isOtherEditableTarget(event)) return;
         if (hasActiveTextEditor()) {
@@ -151,11 +146,17 @@ export function EditorWorkspace() {
         triggerMonacoRedo();
       }
     });
+    const unsubCloseTab = eventBus.on('tab:closeActive', () => {
+      if (useEditorStore.getState().activePath) {
+        requestCloseActiveTab();
+      }
+    });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       unsubSelectAll();
       unsubUndo();
       unsubRedo();
+      unsubCloseTab();
     };
   }, [requestCloseActiveTab, saveActiveTab, zoomIn, zoomOut]);
 

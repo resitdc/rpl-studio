@@ -62,6 +62,7 @@ pub fn run() {
             features::antigravity::commands::agy_stop_run,
             features::antigravity::commands::agy_respond_permission,
             features::app_info::commands::app_get_info,
+            features::app_info::commands::app_quit,
             features::classroom::commands::classroom_host_room,
             features::classroom::commands::classroom_join_room,
             features::classroom::commands::classroom_disconnect,
