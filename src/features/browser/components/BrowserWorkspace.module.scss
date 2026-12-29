@@ -302,3 +302,9 @@
     background-color: rgba(78, 201, 176, 0.22);
   }
 }
+
+.nativeWindowBtn {
+  @include mobile {
+    display: none;
+  }
+}

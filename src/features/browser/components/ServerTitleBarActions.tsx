@@ -71,6 +71,10 @@ export function ServerTitleBarActions() {
     Boolean(activeEditorFile?.toLowerCase().endsWith('.php')) ||
     serverStatus.isRunning;
 
+  const isMobilePlatform =
+    typeof navigator !== 'undefined' &&
+    /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+
   if (!workspaceRoot || !isWebContext) return null;
 
   return (
@@ -87,16 +91,18 @@ export function ServerTitleBarActions() {
             >
               <ServerCog size={14} />
             </button>
-            <button
-              type="button"
-              className={styles.startBtn}
-              title="Jalankan Local Web Server"
-              aria-label="Jalankan Web Server"
-              disabled={isServerBusy}
-              onClick={() => void startLocalServer()}
-            >
-              <Globe size={14} />
-            </button>
+            {!isMobilePlatform ? (
+              <button
+                type="button"
+                className={styles.startBtn}
+                title="Jalankan Local Web Server"
+                aria-label="Jalankan Web Server"
+                disabled={isServerBusy}
+                onClick={() => void startLocalServer()}
+              >
+                <Globe size={14} />
+              </button>
+            ) : null}
           </>
         ) : (
           <button

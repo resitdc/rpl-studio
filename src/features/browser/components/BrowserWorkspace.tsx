@@ -397,16 +397,21 @@ export function BrowserWorkspace() {
           <Zap size={14} />
         </button>
 
-        <button
-          type="button"
-          className={styles.navBtn}
-          title="Buka di Jendela Browser Native"
-          aria-label="Buka di Jendela Native"
-          disabled={isStartPage}
-          onClick={() => void handleOpenNativeWindow()}
-        >
-          <AppWindow size={15} />
-        </button>
+        {!(
+          typeof navigator !== 'undefined' &&
+          /android|iphone|ipad|ipod/i.test(navigator.userAgent)
+        ) ? (
+          <button
+            type="button"
+            className={`${styles.navBtn} ${styles.nativeWindowBtn}`}
+            title="Buka di Jendela Browser Native"
+            aria-label="Buka di Jendela Native"
+            disabled={isStartPage}
+            onClick={() => void handleOpenNativeWindow()}
+          >
+            <AppWindow size={15} />
+          </button>
+        ) : null}
 
         <button
           type="button"

@@ -1,3 +1,5 @@
+@use '@/styles/mixins' as *;
+
 .actions {
   display: inline-flex;
   align-items: center;
@@ -38,6 +40,10 @@
 
   &:hover:not(:disabled) {
     background-color: rgba(78, 201, 176, 0.14);
+  }
+
+  @include mobile {
+    display: none;
   }
 }
 
