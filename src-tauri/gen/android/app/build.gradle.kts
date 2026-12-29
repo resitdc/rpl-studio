@@ -66,6 +66,12 @@ android {
             }
         }
         getByName("release") {
+            if (!hasReleaseKeystore) {
+                logger.warn("WARNING: key.properties not found; falling back to debug signingConfig for release build.")
+                if (project.hasProperty("requireReleaseSigning")) {
+                    throw GradleException("Release signing keystore (key.properties) is required when -PrequireReleaseSigning is set.")
+                }
+            }
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {

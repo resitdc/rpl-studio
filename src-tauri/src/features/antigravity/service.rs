@@ -568,6 +568,22 @@ impl AntigravityState {
         false
     }
 
+    pub fn stop_all_runs(&self) {
+        let runs: Vec<Arc<ActiveAcpRun>> = self
+            .acp_runs
+            .lock()
+            .ok()
+            .map(|mut map| map.drain().map(|(_, v)| v).collect())
+            .unwrap_or_default();
+        for run in runs {
+            if let Ok(mut tx) = run.kill_tx.lock() {
+                if let Some(sender) = tx.take() {
+                    let _ = sender.send(());
+                }
+            }
+        }
+    }
+
     pub async fn send_message(
         &self,
         app: AppHandle,
@@ -707,23 +723,53 @@ impl AntigravityState {
 
             let mut reader = BufReader::new(stdout).lines();
 
-            // Helper closure to read JSON-RPC lines until response matching target_id
+            // Helper to always kill+reap child and remove run_id from acp_runs on every exit path
+            async fn cleanup_acp_run(
+                app: &AppHandle,
+                run_id: &str,
+                child: &mut tokio::process::Child,
+            ) {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                if let Some(state) = tauri::Manager::try_state::<AntigravityState>(app) {
+                    if let Ok(mut map) = state.acp_runs.lock() {
+                        map.remove(run_id);
+                    }
+                }
+            }
+
+            // Helper to read JSON-RPC lines until target_id with 30s timeout and Stop cancellation
             async fn read_until_id(
                 reader: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
                 target_id: i64,
+                kill_rx: &mut tokio::sync::oneshot::Receiver<()>,
             ) -> Result<Value, String> {
-                while let Ok(Some(line)) = reader.next_line().await {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+                loop {
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if remaining.is_zero() {
+                        return Err("Timeout menunggu respons handshake agy acp (30 detik).".into());
                     }
-                    if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-                        if val.get("id").and_then(|v| v.as_i64()) == Some(target_id) {
-                            return Ok(val);
+                    tokio::select! {
+                        _ = &mut *kill_rx => {
+                            return Err("Dibatalkan oleh pengguna.".into());
+                        }
+                        line_res = tokio::time::timeout(remaining, reader.next_line()) => {
+                            let Ok(Ok(Some(line))) = line_res else {
+                                return Err("Koneksi ke agy acp terputus sebelum merespons.".into());
+                            };
+                            let trimmed = line.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                                if val.get("id").and_then(|v| v.as_i64()) == Some(target_id) {
+                                    return Ok(val);
+                                }
+                            }
                         }
                     }
                 }
-                Err("Koneksi ke agy acp terputus sebelum merespons.".into())
             }
 
             // 1. Initialize ACP
@@ -743,11 +789,11 @@ impl AntigravityState {
             if let Err(e) = init_ok {
                 emit(json!({ "event": "error", "runId": run_id, "projectPath": project_path, "error": e.to_string() }));
                 emit(json!({ "event": "done", "runId": run_id, "projectPath": project_path, "status": "error" }));
-                let _ = child.kill().await;
+                cleanup_acp_run(&app_for_task, &run_id, &mut child).await;
                 return;
             }
 
-            if let Err(e) = read_until_id(&mut reader, 1).await {
+            if let Err(e) = read_until_id(&mut reader, 1, &mut kill_rx).await {
                 let err_detail = stderr_buf
                     .lock()
                     .ok()
@@ -756,7 +802,7 @@ impl AntigravityState {
                     .unwrap_or(e);
                 emit(json!({ "event": "error", "runId": run_id, "projectPath": project_path, "error": format!("ACP initialize gagal: {err_detail}") }));
                 emit(json!({ "event": "done", "runId": run_id, "projectPath": project_path, "status": "error" }));
-                let _ = child.kill().await;
+                cleanup_acp_run(&app_for_task, &run_id, &mut child).await;
                 return;
             }
 
@@ -777,7 +823,7 @@ impl AntigravityState {
                     .await
                     .is_ok()
                 {
-                    if let Ok(res) = read_until_id(&mut reader, 2).await {
+                    if let Ok(res) = read_until_id(&mut reader, 2, &mut kill_rx).await {
                         if let Some(sid) = res
                             .get("result")
                             .and_then(|r| r.get("sessionId"))
@@ -801,7 +847,7 @@ impl AntigravityState {
                         }
                     }))
                     .await;
-                match read_until_id(&mut reader, 20).await {
+                match read_until_id(&mut reader, 20, &mut kill_rx).await {
                     Ok(res) => {
                         if let Some(sid) = res
                             .get("result")
@@ -816,14 +862,14 @@ impl AntigravityState {
                         {
                             emit(json!({ "event": "error", "runId": run_id, "projectPath": project_path, "error": err_msg }));
                             emit(json!({ "event": "done", "runId": run_id, "projectPath": project_path, "status": "error" }));
-                            let _ = child.kill().await;
+                            cleanup_acp_run(&app_for_task, &run_id, &mut child).await;
                             return;
                         }
                     }
                     Err(e) => {
                         emit(json!({ "event": "error", "runId": run_id, "projectPath": project_path, "error": format!("ACP session/new gagal: {e}") }));
                         emit(json!({ "event": "done", "runId": run_id, "projectPath": project_path, "status": "error" }));
-                        let _ = child.kill().await;
+                        cleanup_acp_run(&app_for_task, &run_id, &mut child).await;
                         return;
                     }
                 }
@@ -832,7 +878,7 @@ impl AntigravityState {
             if session_id.is_empty() {
                 emit(json!({ "event": "error", "runId": run_id, "projectPath": project_path, "error": "Gagal mendapatkan sessionId dari agy acp (pastikan sudah login Google)." }));
                 emit(json!({ "event": "done", "runId": run_id, "projectPath": project_path, "status": "error" }));
-                let _ = child.kill().await;
+                cleanup_acp_run(&app_for_task, &run_id, &mut child).await;
                 return;
             }
 
@@ -849,7 +895,7 @@ impl AntigravityState {
                     "params": { "sessionId": session_id, "modeId": mode_val }
                 }))
                 .await;
-            let _ = read_until_id(&mut reader, 3).await;
+            let _ = read_until_id(&mut reader, 3, &mut kill_rx).await;
 
             if !requested_model.is_empty() {
                 let _ = run_for_task
@@ -860,7 +906,7 @@ impl AntigravityState {
                         "params": { "sessionId": session_id, "modelId": requested_model }
                     }))
                     .await;
-                let _ = read_until_id(&mut reader, 4).await;
+                let _ = read_until_id(&mut reader, 4, &mut kill_rx).await;
             }
 
             emit(json!({
@@ -888,7 +934,7 @@ impl AntigravityState {
             {
                 emit(json!({ "event": "error", "runId": run_id, "projectPath": project_path, "error": e.to_string() }));
                 emit(json!({ "event": "done", "runId": run_id, "projectPath": project_path, "conversationId": session_id, "status": "error" }));
-                let _ = child.kill().await;
+                cleanup_acp_run(&app_for_task, &run_id, &mut child).await;
                 return;
             }
 
@@ -903,10 +949,13 @@ impl AntigravityState {
             let mut edited_files: Vec<AgyEditedFile> = Vec::new();
             let mut final_usage: Option<AgyUsageSummary> = None;
             let mut final_status = "done".to_string();
+            let mut prompt_completed = false;
+            let mut stopped_by_user = false;
 
             loop {
                 tokio::select! {
                     _ = &mut kill_rx => {
+                        stopped_by_user = true;
                         final_status = "stopped".to_string();
                         let _ = child.kill().await;
                         break;
@@ -927,6 +976,7 @@ impl AntigravityState {
 
                         // Prompt completed?
                         if env_val.get("id").and_then(|v| v.as_i64()) == Some(5) && method.is_empty() {
+                            prompt_completed = true;
                             if let Some(err_obj) = env_val.get("error") {
                                 final_status = "error".to_string();
                                 let msg = err_obj
@@ -1246,15 +1296,26 @@ impl AntigravityState {
                 }
             }
 
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-
-            // Remove run from active state
-            if let Some(state) = tauri::Manager::try_state::<AntigravityState>(&app_for_task) {
-                if let Ok(mut map) = state.acp_runs.lock() {
-                    map.remove(&run_id);
-                }
+            if !prompt_completed && !stopped_by_user && final_status == "done" {
+                final_status = "error".to_string();
+                let stderr_detail = stderr_buf
+                    .lock()
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let msg = stderr_detail.unwrap_or_else(|| {
+                    "Proses Antigravity CLI berhenti tiba-tiba sebelum menyelesaikan jawaban."
+                        .to_string()
+                });
+                emit(json!({
+                    "event": "error",
+                    "runId": run_id,
+                    "projectPath": project_path,
+                    "error": msg
+                }));
             }
+
+            cleanup_acp_run(&app_for_task, &run_id, &mut child).await;
 
             let dur_sec = started_at.elapsed().as_secs_f64();
             let tools: Vec<AgyToolStep> = tool_order

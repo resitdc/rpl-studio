@@ -78,15 +78,17 @@ jobs:
         working-directory: src-tauri/gen/android
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > upload-keystore.jks
-            cat <<EOF > key.properties
-          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
-          keyPassword=${{ secrets.KEYSTORE_PASSWORD }}
-          keyAlias=${{ secrets.KEY_ALIAS }}
-          storeFile=upload-keystore.jks
-          EOF
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > upload-keystore.jks
+            {
+              printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
+              printf 'keyPassword=%s\n' "$KEYSTORE_PASSWORD"
+              printf 'keyAlias=%s\n' "$KEY_ALIAS"
+              printf 'storeFile=upload-keystore.jks\n'
+            } > key.properties
           fi
 
       - name: Stage Antigravity Android binary (libagy.so)
@@ -110,21 +112,31 @@ jobs:
           mkdir -p release-assets
           if [ "${{ inputs.build_playstore_aab }}" = "true" ]; then
             AAB_FILE=$(find src-tauri/gen/android/app/build/outputs/bundle -name "*.aab" | head -n 1)
+            test -n "$AAB_FILE" || { echo "No .aab found"; exit 1; }
             cp "$AAB_FILE" "release-assets/RPL-Studio-v${APP_VERSION}-playstore.aab"
           else
             APK_FILE=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release src-tauri/gen/android/app/build/outputs/apk/arm64/release -name "*.apk" 2>/dev/null | head -n 1)
             if [ -z "$APK_FILE" ]; then
               APK_FILE=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
             fi
+            test -n "$APK_FILE" || { echo "No .apk found"; exit 1; }
             cp "$APK_FILE" "release-assets/RPL-Studio-v${APP_VERSION}-android-arm64.apk"
           fi
           ls -lh release-assets
+
+      - name: Ensure GitHub Release exists
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes || true
 
       - name: Upload APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
+          fail_on_unmatched_files: true
 
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4

@@ -162,38 +162,49 @@ export async function openExternalUrlIpc(url: string): Promise<void> {
 
 export async function pickAttachmentFilesIpc(): Promise<AgyAttachment[]> {
   if (!isTauriRuntime()) return [];
-  const selected = await openFileDialog({
-    multiple: true,
-    filters: [
-      {
-        name: 'Media & Kode',
-        extensions: [
-          'png',
-          'jpg',
-          'jpeg',
-          'webp',
-          'gif',
-          'mp4',
-          'webm',
-          'rpl',
-          'ts',
-          'tsx',
-          'js',
-          'jsx',
-          'html',
-          'css',
-          'json',
-          'py',
-          'php',
-          'sql',
-          'md',
-          'txt',
-        ],
-      },
-    ],
-  });
+  let selected: string | string[] | null = null;
+  try {
+    selected = await openFileDialog({
+      multiple: true,
+      filters: [
+        {
+          name: 'Media & Kode',
+          extensions: [
+            'png',
+            'jpg',
+            'jpeg',
+            'webp',
+            'gif',
+            'mp4',
+            'webm',
+            'rpl',
+            'ts',
+            'tsx',
+            'js',
+            'jsx',
+            'html',
+            'css',
+            'json',
+            'py',
+            'php',
+            'sql',
+            'md',
+            'txt',
+          ],
+        },
+      ],
+    });
+  } catch {
+    return [];
+  }
   if (!selected) return [];
-  const paths = Array.isArray(selected) ? selected : [selected];
+  const rawPaths = Array.isArray(selected) ? selected : [selected];
+  const paths = rawPaths.filter((p) => !/^content:\/\//i.test(p.trim()));
+  if (paths.length === 0 && rawPaths.length > 0) {
+    throw new Error(
+      'Lampiran berbasis URI content:// Android belum didukung langsung oleh Antigravity. Gunakan tombol "+File" dari editor atau simpan file di dalam folder proyek.',
+    );
+  }
   return paths.map((p, idx) => {
     const name = p.split(/[\\/]/).pop() ?? p;
     const isImage = /\.(png|jpe?g|webp|gif|heic)$/i.test(name);

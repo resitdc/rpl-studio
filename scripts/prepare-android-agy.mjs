@@ -46,6 +46,7 @@ function isAcceptedBinaryName(rawName) {
 /**
  * Streams a `.tar.gz` Buffer and extracts the first matching Antigravity binary
  * directly to `destPath` without buffering the uncompressed ~280 MB ELF in RAM.
+ * Supports USTAR prefix, GNU LongLink ('L'), PAX extended headers ('x'), and write backpressure.
  */
 async function extractBinaryFromTarGz(archiveBuffer, destPath) {
   return new Promise((resolve, reject) => {
@@ -53,7 +54,10 @@ async function extractBinaryFromTarGz(archiveBuffer, destPath) {
     const source = Readable.from(archiveBuffer);
 
     let headerBuf = Buffer.alloc(0);
-    let mode = 'header'; // 'header' | 'file' | 'skip' | 'done'
+    let mode = 'header'; // 'header' | 'file' | 'meta' | 'skip' | 'done'
+    let metaKind = ''; // 'gnu' | 'pax'
+    let metaChunks = [];
+    let pendingLongName = null;
     let remaining = 0;
     let padBytes = 0;
     let extracted = false;
@@ -78,6 +82,19 @@ async function extractBinaryFromTarGz(archiveBuffer, destPath) {
       resolve(true);
     };
 
+    const parsePaxPath = (buf) => {
+      const text = buf.toString('utf8');
+      for (const line of text.split('\n')) {
+        const sp = line.indexOf(' ');
+        if (sp === -1) continue;
+        const kv = line.slice(sp + 1);
+        if (kv.startsWith('path=')) {
+          return kv.slice(5);
+        }
+      }
+      return null;
+    };
+
     const processChunk = (chunk) => {
       let offset = 0;
       while (offset < chunk.length && mode !== 'done') {
@@ -89,7 +106,6 @@ async function extractBinaryFromTarGz(archiveBuffer, destPath) {
 
           if (headerBuf.length < 512) break;
 
-          // Two consecutive zero blocks mark end of tar archive
           let allZero = true;
           for (let i = 0; i < 512; i += 1) {
             if (headerBuf[i] !== 0) {
@@ -102,7 +118,9 @@ async function extractBinaryFromTarGz(archiveBuffer, destPath) {
             break;
           }
 
-          const nameRaw = headerBuf.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+          const baseNameRaw = headerBuf.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+          const prefixRaw = headerBuf.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+          const ustarName = prefixRaw ? `${prefixRaw}/${baseNameRaw}` : baseNameRaw;
           const sizeRaw = headerBuf.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim();
           const typeFlag = headerBuf[156];
           const size = sizeRaw ? parseInt(sizeRaw, 8) : 0;
@@ -113,22 +131,42 @@ async function extractBinaryFromTarGz(archiveBuffer, destPath) {
             return;
           }
 
-          const isRegularFile = typeFlag === 0 || typeFlag === 48; // '\0' or '0'
           padBytes = (512 - (size % 512)) % 512;
           remaining = size;
 
-          if (isRegularFile && !extracted && isAcceptedBinaryName(nameRaw)) {
+          if (typeFlag === 76 || typeFlag === 120) {
+            // GNU LongLink ('L') or PAX extended header ('x')
+            metaKind = typeFlag === 76 ? 'gnu' : 'pax';
+            metaChunks = [];
+            mode = 'meta';
+            continue;
+          }
+
+          const effectiveName = pendingLongName ?? ustarName;
+          pendingLongName = null;
+
+          const isRegularFile = typeFlag === 0 || typeFlag === 48; // '\0' or '0'
+          if (isRegularFile && !extracted && isAcceptedBinaryName(effectiveName)) {
             outStream = fs.createWriteStream(destPath, { mode: 0o755 });
             outStream.on('error', fail);
             mode = 'file';
           } else {
             mode = 'skip';
           }
-        } else if (mode === 'file' || mode === 'skip') {
+        } else if (mode === 'file' || mode === 'meta' || mode === 'skip') {
           if (remaining > 0) {
             const take = Math.min(remaining, chunk.length - offset);
+            const slice = chunk.subarray(offset, offset + take);
             if (mode === 'file' && outStream) {
-              outStream.write(chunk.subarray(offset, offset + take));
+              const canContinue = outStream.write(slice);
+              if (!canContinue) {
+                gunzip.pause();
+                outStream.once('drain', () => {
+                  if (!settled) gunzip.resume();
+                });
+              }
+            } else if (mode === 'meta') {
+              metaChunks.push(Buffer.from(slice));
             }
             offset += take;
             remaining -= take;
@@ -142,6 +180,16 @@ async function extractBinaryFromTarGz(archiveBuffer, destPath) {
               mode = 'done';
               closing.end(() => finishSuccess());
               return;
+            }
+            if (mode === 'meta') {
+              const metaBuf = Buffer.concat(metaChunks);
+              metaChunks = [];
+              if (metaKind === 'gnu') {
+                pendingLongName = metaBuf.toString('utf8').replace(/\0.*$/, '');
+              } else if (metaKind === 'pax') {
+                const paxPath = parsePaxPath(metaBuf);
+                if (paxPath) pendingLongName = paxPath;
+              }
             }
             if (padBytes > 0) {
               const skipPad = Math.min(padBytes, chunk.length - offset);
