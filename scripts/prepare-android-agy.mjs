@@ -270,13 +270,14 @@ async function main() {
   }
   const archiveBuffer = Buffer.from(await archiveRes.arrayBuffer());
 
-  if (sha512) {
-    const actualHash = createHash('sha512').update(archiveBuffer).digest('hex');
-    if (actualHash.toLowerCase() !== sha512.trim().toLowerCase()) {
-      throw new Error('SHA-512 checksum mismatch for android_arm64 Antigravity archive.');
-    }
-    console.log('[android-agy] SHA-512 verified.');
+  if (!sha512 || !String(sha512).trim()) {
+    throw new Error('Missing SHA-512 checksum in android_arm64 Antigravity manifest.');
   }
+  const actualHash = createHash('sha512').update(archiveBuffer).digest('hex');
+  if (actualHash.toLowerCase() !== String(sha512).trim().toLowerCase()) {
+    throw new Error('SHA-512 checksum mismatch for android_arm64 Antigravity archive.');
+  }
+  console.log('[android-agy] SHA-512 verified.');
 
   fs.mkdirSync(JNI_ARM64_DIR, { recursive: true });
   const tempSo = `${TARGET_SO}.tmp`;

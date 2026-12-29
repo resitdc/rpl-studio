@@ -89,7 +89,7 @@ export function findDenyOptionId(options: AgyPermissionOption[]): string {
       (o) =>
         o.kind?.startsWith('reject') || o.name.toLowerCase().includes('deny'),
     );
-  return hit?.optionId ?? 'deny';
+  return hit?.optionId ?? 'cancelled';
 }
 
 interface SessionGrant {
@@ -759,6 +759,15 @@ export const useAntigravityStore = create<AntigravityState>((set, get) => ({
     if (ev.projectPath && state.projectPath && ev.projectPath !== state.projectPath) {
       return;
     }
+    if (
+      ev.event !== 'run_started' &&
+      ev.runId &&
+      state.activeRunId &&
+      ev.runId !== state.activeRunId
+    ) {
+      // Ignore late events from an older superseded run
+      return;
+    }
     const targetId = state.streamingAssistantId;
 
     const patchAssistant = (
@@ -849,7 +858,16 @@ export const useAntigravityStore = create<AntigravityState>((set, get) => ({
             permReq.runId,
             permReq.permId,
             findAllowOptionId(permReq.options),
-          ).catch(() => {});
+          ).catch(() => {
+            // Fall back to manual approval card if auto-grant IPC failed so the run never deadlocks
+            set((s) => ({
+              pendingPerms: s.pendingPerms.some(
+                (p) => p.permId === permReq.permId,
+              )
+                ? s.pendingPerms
+                : [...s.pendingPerms, permReq],
+            }));
+          });
         } else {
           set((s) => ({
             pendingPerms: s.pendingPerms.some(

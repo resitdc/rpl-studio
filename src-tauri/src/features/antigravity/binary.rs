@@ -40,8 +40,12 @@ pub fn current_agy_platform() -> &'static str {
     } else if cfg!(target_os = "android") {
         if cfg!(target_arch = "aarch64") {
             "android_arm64"
-        } else {
+        } else if cfg!(target_arch = "x86_64") {
             "android_amd64"
+        } else if cfg!(target_arch = "arm") {
+            "android_armv7"
+        } else {
+            "android_arm64"
         }
     } else if cfg!(target_arch = "aarch64") {
         "linux_arm64"
@@ -345,10 +349,16 @@ pub async fn install_agy_binary(app: &AppHandle) -> AppResult<PathBuf> {
 
     emit_progress(app, "verifying", "Memverifikasi integritas SHA-512...", 70);
 
+    let expected_sha = manifest.sha512.trim();
+    if expected_sha.is_empty() {
+        return Err(AppError::ExecutionFailed(
+            "Manifest Antigravity tidak menyertakan checksum SHA-512 yang valid.".into(),
+        ));
+    }
     let mut hasher = Sha512::new();
     hasher.update(&archive_bytes);
     let actual_hash = hex_encode(&hasher.finalize());
-    if !manifest.sha512.is_empty() && !actual_hash.eq_ignore_ascii_case(manifest.sha512.trim()) {
+    if !actual_hash.eq_ignore_ascii_case(expected_sha) {
         return Err(AppError::ExecutionFailed(
             "Verifikasi SHA-512 gagal. File unduhan mungkin rusak, silakan coba lagi.".into(),
         ));

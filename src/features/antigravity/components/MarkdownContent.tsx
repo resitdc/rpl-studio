@@ -1,6 +1,7 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { Check, Code2, Copy } from 'lucide-react';
 import { eventBus } from '@/core/events';
+import { openExternalUrlIpc } from '../services/antigravity-ipc';
 import styles from './AntigravityPanel.module.scss';
 
 interface CodeBlockProps {
@@ -103,6 +104,12 @@ function renderInline(text: string): ReactNode[] {
               target="_blank"
               rel="noreferrer"
               className={styles.mdLink}
+              onClick={(e) => {
+                if (/^https?:\/\//i.test(href)) {
+                  e.preventDefault();
+                  void openExternalUrlIpc(href);
+                }
+              }}
             >
               {label}
             </a>,

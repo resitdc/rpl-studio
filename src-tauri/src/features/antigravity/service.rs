@@ -411,12 +411,9 @@ impl AntigravityState {
                 }
             }
 
-            {
+            if let Some(url) = discovered_url {
                 let mut guard = self.pending_login.lock().await;
                 *guard = Some(PendingCodeLogin { child, stdin });
-            }
-
-            if let Some(url) = discovered_url {
                 return Ok(AgyLoginStartResult {
                     mode: "code".into(),
                     message: "Buka halaman login Google di browser, lalu salin kode otorisasi ke kolom di bawah.".into(),
@@ -424,6 +421,9 @@ impl AntigravityState {
                 });
             }
 
+            // Kill & reap timed-out login process so no orphan CLI remains
+            let _ = child.kill().await;
+            let _ = child.wait().await;
             return Err(AppError::ExecutionFailed(format!(
                 "Tidak dapat menemukan URL login Google dari agy CLI. {}",
                 collected.trim()
@@ -628,12 +628,13 @@ impl AntigravityState {
 
         let mut args = vec!["acp".to_string()];
         // Grant read access to directories of any attachments outside the workspace
+        let project_root_path = Path::new(&project_path);
         let mut added_dirs: Vec<String> = Vec::new();
         for att in &req.attachments {
             if let Some(parent) = Path::new(&att.path).parent() {
                 let p_str = parent.to_string_lossy().to_string();
                 if !p_str.is_empty()
-                    && !p_str.starts_with(&project_path)
+                    && !parent.starts_with(project_root_path)
                     && !added_dirs.contains(&p_str)
                 {
                     added_dirs.push(p_str.clone());
@@ -808,8 +809,8 @@ impl AntigravityState {
 
             // 2. Resume or Create session (strictly 1 persistent conversation per project!)
             let mut session_id = String::new();
-            if !existing_conv_id.is_empty() {
-                if run_for_task
+            if !existing_conv_id.is_empty()
+                && run_for_task
                     .send_json(&json!({
                         "jsonrpc": "2.0",
                         "id": 2,
@@ -822,15 +823,14 @@ impl AntigravityState {
                     }))
                     .await
                     .is_ok()
-                {
-                    if let Ok(res) = read_until_id(&mut reader, 2, &mut kill_rx).await {
-                        if let Some(sid) = res
-                            .get("result")
-                            .and_then(|r| r.get("sessionId"))
-                            .and_then(|s| s.as_str())
-                        {
-                            session_id = sid.to_string();
-                        }
+            {
+                if let Ok(res) = read_until_id(&mut reader, 2, &mut kill_rx).await {
+                    if let Some(sid) = res
+                        .get("result")
+                        .and_then(|r| r.get("sessionId"))
+                        .and_then(|s| s.as_str())
+                    {
+                        session_id = sid.to_string();
                     }
                 }
             }
@@ -943,6 +943,8 @@ impl AntigravityState {
             let mut tool_map: HashMap<String, AgyToolStep> = HashMap::new();
             let mut tool_order: Vec<String> = Vec::new();
             let mut tool_start: HashMap<String, Instant> = HashMap::new();
+            let mut ignored_tool_ids: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
             let mut current_steps: Vec<AgyPlanStep> = Vec::new();
             let mut current_focus = String::new();
             let mut edited_file_idx: HashMap<String, usize> = HashMap::new();
@@ -1099,7 +1101,7 @@ impl AntigravityState {
                                     .and_then(|v| v.as_str())
                                     .unwrap_or("")
                                     .to_string();
-                                if tc_id.is_empty() {
+                                if tc_id.is_empty() || ignored_tool_ids.contains(&tc_id) {
                                     continue;
                                 }
                                 let name = u
@@ -1127,6 +1129,7 @@ impl AntigravityState {
 
                                 // Intercept Antigravity native checklist & focus tools
                                 if name == "update_steps" {
+                                    ignored_tool_ids.insert(tc_id.clone());
                                     if let Some(arr) = args_val
                                         .as_ref()
                                         .and_then(|a| a.get("steps"))
@@ -1165,6 +1168,7 @@ impl AntigravityState {
                                 }
 
                                 if name == "update_focus" {
+                                    ignored_tool_ids.insert(tc_id.clone());
                                     if let Some(f) = args_val
                                         .as_ref()
                                         .and_then(|a| a.get("focus"))
@@ -1439,7 +1443,7 @@ pub fn save_project_transcript(
     }
     let data = serde_json::to_string_pretty(transcript)
         .map_err(|e| AppError::Internal(format!("Gagal serialize transkrip chat: {e}")))?;
-    let tmp = path.with_extension("json.tmp");
+    let tmp = path.with_file_name(format!("agy_chat.{}.tmp", next_uid("save")));
     fs::write(&tmp, data)?;
     fs::rename(&tmp, &path)?;
     Ok(())
@@ -1579,8 +1583,29 @@ pub fn parse_models_output(raw: &str) -> Vec<AgyModel> {
     models
 }
 
+fn strip_ansi_escapes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for nc in chars.by_ref() {
+                    if nc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn extract_https_url(line: &str) -> Option<String> {
-    for token in line.split_whitespace() {
+    let cleaned = strip_ansi_escapes(line);
+    for token in cleaned.split_whitespace() {
         let clean = token.trim_matches(|c: char| matches!(c, '"' | '\'' | '(' | ')' | ',' | '.'));
         if clean.starts_with("https://") || clean.starts_with("http://") {
             return Some(clean.to_string());
