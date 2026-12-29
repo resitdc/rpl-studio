@@ -47,7 +47,7 @@ add_action('wp_head', function() {
 /// (both Static HTML and proxied PHP/WordPress/Laravel) so RPL Studio's 4-tab
 /// DevTools work live on Windows, macOS, Linux, and Android.
 const DEVTOOLS_BRIDGE_SCRIPT: &str = r#"<script data-rpl-devtools="1">(function(){
-if(window.__RPL_DEVTOOLS_INSTALLED__)return;window.__RPL_DEVTOOLS_INSTALLED__=true;
+if(window.__RPL_DEVTOOLS_INSTALLED__||window.__rplDevTools)return;window.__RPL_DEVTOOLS_INSTALLED__=true;
 function post(kind,payload){try{window.parent.postMessage({source:'rpl-devtools',kind:kind,payload:payload},'*');}catch(_){}}
 function fmt(a){try{if(typeof a==='string')return a;return JSON.stringify(a);}catch(_){return String(a);}}
 ['log','warn','error','info'].forEach(function(lvl){
@@ -698,17 +698,18 @@ async fn handle_php_proxy_connection(
     }
 
     let safe_headers = strip_frame_blocking_headers(&raw_headers);
+    let has_cache_control = safe_headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("cache-control"));
     let mut header_out = format!("HTTP/1.1 {status_code} {reason}\r\n");
     for (k, v) in safe_headers {
         header_out.push_str(&format!("{k}: {v}\r\n"));
     }
-    header_out.push_str(&format!(
-        "Content-Length: {}\r\n\
-         Access-Control-Allow-Origin: *\r\n\
-         Cache-Control: no-cache, no-store, must-revalidate\r\n\
-         Connection: close\r\n\r\n",
-        resp_body.len()
-    ));
+    header_out.push_str(&format!("Content-Length: {}\r\n", resp_body.len()));
+    if !has_cache_control {
+        header_out.push_str("Cache-Control: no-cache, no-store, must-revalidate\r\n");
+    }
+    header_out.push_str("Connection: close\r\n\r\n");
 
     stream.write_all(header_out.as_bytes()).await?;
     if method_str != "HEAD" {

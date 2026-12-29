@@ -69,8 +69,11 @@ export function BrowserWorkspace() {
 
   const isStartPage = currentUrl === BROWSER_START_URL;
   const isLocal = isLocalServerUrl(currentUrl);
+  // Use the real native child WebView (WKWebView / WebView2 / WebKitGTK) for BOTH local
+  // servers (WordPress, PHP, Laravel, HTML) and external sites on Desktop so first-party
+  // cookies, sessions, auth, localStorage, and Web APIs work exactly like a real browser.
   const useEmbeddedNative =
-    isTauriRuntime() && !isStartPage && !isLocal && !nativeUnavailable;
+    isTauriRuntime() && !isStartPage && !nativeUnavailable;
   const showExternalHint =
     !isStartPage &&
     !isLocal &&

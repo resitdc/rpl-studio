@@ -17,6 +17,7 @@ const DEVTOOLS_TITLE_PREFIX: &str = "__RPL_DT__:";
 const NATIVE_DEVTOOLS_BRIDGE_SCRIPT: &str = r#"
 (function () {
   if (window.__rplDevTools) return;
+  window.__RPL_DEVTOOLS_INSTALLED__ = true;
 
   var PREFIX = '__RPL_DT__:';
   var queue = [];
@@ -191,6 +192,63 @@ const NATIVE_DEVTOOLS_BRIDGE_SCRIPT: &str = r#"
     };
   }
 
+  if (typeof window.XMLHttpRequest === 'function') {
+    var origOpen = XMLHttpRequest.prototype.open;
+    var origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this.__rplMethod = String(method || 'GET').toUpperCase();
+      this.__rplUrl = String(url || '');
+      return origOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      var xhr = this;
+      var id = 'nat-xhr-' + (++netSeq) + '-' + Date.now();
+      var method = xhr.__rplMethod || 'GET';
+      var url = xhr.__rplUrl || '';
+      var started = Date.now();
+      var payloadStr = body ? String(body).slice(0, 4000) : '';
+      send('network', {
+        id: id,
+        url: url,
+        method: method,
+        status: 'Pending',
+        statusCode: 0,
+        contentType: 'xhr',
+        payload: payloadStr,
+        response: '',
+        requestHeaders: {},
+        responseHeaders: {},
+        durationMs: 0,
+        resourceType: 'xhr'
+      });
+      xhr.addEventListener('loadend', function () {
+        var ct = '';
+        try { ct = xhr.getResponseHeader('content-type') || ''; } catch (_) {}
+        var bodyText = '';
+        try {
+          if (!xhr.responseType || xhr.responseType === 'text') {
+            bodyText = String(xhr.responseText || '').slice(0, 12000);
+          }
+        } catch (_) {}
+        send('network', {
+          id: id,
+          url: url,
+          method: method,
+          status: xhr.status ? (xhr.status + ' ' + (xhr.statusText || '')) : 'Failed',
+          statusCode: xhr.status || 0,
+          contentType: ct,
+          payload: payloadStr,
+          response: bodyText,
+          requestHeaders: {},
+          responseHeaders: {},
+          durationMs: Date.now() - started,
+          resourceType: 'xhr'
+        });
+      });
+      return origSend.apply(this, arguments);
+    };
+  }
+
   function evalCode(code) {
     try {
       var res = (0, eval)(code);
@@ -325,6 +383,8 @@ impl EmbeddedBrowserState {
         };
         let safe_y = (req.y.max(0.0) + y_offset).max(0.0);
 
+        let canonical_url = parsed.as_str().to_string();
+
         #[cfg(desktop)]
         {
             if let Some(existing) = app.get_webview(EMBEDDED_BROWSER_LABEL) {
@@ -336,7 +396,8 @@ impl EmbeddedBrowserState {
                 let should_navigate = {
                     let guard = self.last_url.lock().ok();
                     req.force_navigate
-                        || guard.as_deref().and_then(|o| o.as_deref()) != Some(req.url.as_str())
+                        || guard.as_deref().and_then(|o| o.as_deref())
+                            != Some(canonical_url.as_str())
                 };
 
                 if should_navigate {
@@ -344,7 +405,7 @@ impl EmbeddedBrowserState {
                         AppError::ExecutionFailed(format!("Gagal navigasi browser native: {e}"))
                     })?;
                     if let Ok(mut guard) = self.last_url.lock() {
-                        *guard = Some(req.url.clone());
+                        *guard = Some(canonical_url);
                     }
                 }
 
@@ -422,7 +483,7 @@ impl EmbeddedBrowserState {
                 })?;
 
             if let Ok(mut guard) = self.last_url.lock() {
-                *guard = Some(req.url.clone());
+                *guard = Some(canonical_url);
             }
             self.visible.store(true, Ordering::Relaxed);
             Ok(())
@@ -430,7 +491,7 @@ impl EmbeddedBrowserState {
 
         #[cfg(not(desktop))]
         {
-            let _ = (app, safe_x, safe_y, safe_w, safe_h, parsed);
+            let _ = (app, safe_x, safe_y, safe_w, safe_h, parsed, canonical_url);
             Err(AppError::NotSupported(
                 "Embedded child webview tersedia pada versi Desktop.".into(),
             ))
