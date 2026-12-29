@@ -419,6 +419,7 @@ impl EmbeddedBrowserState {
                 let _ = existing.show();
                 self.visible.store(true, Ordering::Relaxed);
                 if !should_navigate {
+                    let _ = app.emit("browser:native:loading", false);
                     let _ = existing.eval(
                         "window.__rplDevTools && window.__rplDevTools.requestSnapshot()",
                     );

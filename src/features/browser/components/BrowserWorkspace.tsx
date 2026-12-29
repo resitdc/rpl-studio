@@ -82,16 +82,43 @@ export function BrowserWorkspace() {
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < history.length - 1;
 
-  // Hide native child webview whenever an app modal (e.g. Exit Confirm) opens
-  // or when the user switches away from the persistent Browser workspace.
+  // Hide native child webview whenever ANY modal/dialog/overlay is open in the DOM
+  // (ref-counted via DOM observation so overlapping modals never prematurely re-show
+  // the OS child webview) or when switching away from the persistent Browser workspace.
   useEffect(() => {
+    const syncModalBlocking = () => {
+      const hasModal = Boolean(
+        document.querySelector('[role="dialog"][aria-modal="true"]'),
+      );
+      setIsModalBlocking(hasModal);
+    };
+
+    syncModalBlocking();
+
+    const observer =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(syncModalBlocking)
+        : null;
+    observer?.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['role', 'aria-modal'],
+    });
+
     const offModal = eventBus.on('ui:modalVisibilityChanged', ({ open }) => {
-      setIsModalBlocking(open);
+      if (open) {
+        setIsModalBlocking(true);
+      } else {
+        // Re-check actual DOM so closing one modal doesn't uncover another open dialog.
+        window.requestAnimationFrame(syncModalBlocking);
+      }
     });
     const offVisibility = eventBus.on('browser:visibilityChanged', ({ visible }) => {
       setIsWorkspaceVisible(visible);
     });
     return () => {
+      observer?.disconnect();
       offModal();
       offVisibility();
     };
@@ -152,7 +179,6 @@ export function BrowserWorkspace() {
     reloadNonce,
     deviceMode,
     isDevToolsOpen,
-    isLoading,
   ]);
 
   // Always hide native child webview when leaving Browser workspace
@@ -235,9 +261,6 @@ export function BrowserWorkspace() {
 
   const handleReload = () => {
     reload();
-    if (useEmbeddedNative) {
-      void runEmbeddedBrowserAction('reload').catch(() => {});
-    }
   };
 
   const handleOpenExternal = () => {

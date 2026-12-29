@@ -37,6 +37,15 @@ function toRelativeWebPath(filePath: string, rootPath: string): string {
   return encodeURIComponent(base);
 }
 
+function canonicalCompareUrl(raw: string): string {
+  if (raw === BROWSER_START_URL) return raw;
+  try {
+    return new URL(raw).toString();
+  } catch {
+    return raw;
+  }
+}
+
 let logCounter = 0;
 
 export const useBrowserStore = create<BrowserState>((set, get) => ({
@@ -71,7 +80,8 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
     const resolved = resolveBrowserUrl(rawInput);
     set((state) => {
       const nextHistory = state.history.slice(0, state.historyIndex + 1);
-      if (nextHistory[nextHistory.length - 1] !== resolved) {
+      const lastEntry = nextHistory[nextHistory.length - 1];
+      if (!lastEntry || canonicalCompareUrl(lastEntry) !== canonicalCompareUrl(resolved)) {
         nextHistory.push(resolved);
       }
       return {
@@ -92,8 +102,20 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
       if (state.currentUrl === url && state.addressInput === url) {
         return state;
       }
+      // If the native WebView merely canonicalized the current URL (e.g. added a trailing
+      // slash), update the active history slot in place without duplicating or wiping forward history.
+      if (canonicalCompareUrl(state.currentUrl) === canonicalCompareUrl(url)) {
+        const updatedHistory = [...state.history];
+        updatedHistory[state.historyIndex] = url;
+        return {
+          currentUrl: url,
+          addressInput: url,
+          history: updatedHistory,
+        };
+      }
       const nextHistory = state.history.slice(0, state.historyIndex + 1);
-      if (nextHistory[nextHistory.length - 1] !== url) {
+      const lastEntry = nextHistory[nextHistory.length - 1];
+      if (!lastEntry || canonicalCompareUrl(lastEntry) !== canonicalCompareUrl(url)) {
         nextHistory.push(url);
       }
       return {

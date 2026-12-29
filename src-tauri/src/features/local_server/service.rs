@@ -837,8 +837,19 @@ async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::
     write_http_response(&mut stream, 200, "OK", content_type, &body, method == "HEAD").await
 }
 
+fn rfind_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() || h.len() < n.len() {
+        return None;
+    }
+    (0..=h.len() - n.len())
+        .rev()
+        .find(|&i| h[i..i + n.len()].eq_ignore_ascii_case(n))
+}
+
 fn inject_devtools_bridge(html: &str) -> String {
-    if let Some(pos) = html.to_lowercase().rfind("</body>") {
+    if let Some(pos) = rfind_ascii_case_insensitive(html, "</body>") {
         let mut out = String::with_capacity(html.len() + DEVTOOLS_BRIDGE_SCRIPT.len());
         out.push_str(&html[..pos]);
         out.push_str(DEVTOOLS_BRIDGE_SCRIPT);
@@ -1020,5 +1031,16 @@ mod tests {
 
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(html_root);
+    }
+
+    #[test]
+    fn inject_devtools_bridge_handles_non_ascii_utf8_html_without_panic() {
+        // Turkish dotted 'İ' expands from 2 to 3 bytes when lowercased;
+        // ASCII byte scanning must find </body> safely without corrupting UTF-8.
+        let html = "<html><body><h1>İstanbul İZMİR 🚀</h1></BODY></html>";
+        let injected = inject_devtools_bridge(html);
+        assert!(injected.contains("<h1>İstanbul İZMİR 🚀</h1>"));
+        assert!(injected.contains("data-rpl-devtools=\"1\""));
+        assert!(injected.ends_with("</BODY></html>"));
     }
 }

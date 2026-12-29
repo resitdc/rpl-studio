@@ -788,26 +788,45 @@ pub async fn execute_code(
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW — avoid flashing black CMD window
     }
 
-    let child = cmd
+    let mut child = cmd
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
         .spawn()
         .map_err(|e| {
             let _ = fs::remove_file(&temp_file);
             AppError::ExecutionFailed(format!("Gagal menjalankan {language}: {e}"))
         })?;
 
-    let wait_res =
-        tokio::time::timeout(Duration::from_secs(EXECUTION_TIMEOUT_SECS), child.wait_with_output())
-            .await;
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_task = tokio::spawn(async move {
+        use tokio::io::AsyncReadExt;
+        let mut buf = Vec::new();
+        if let Some(ref mut pipe) = stdout_pipe {
+            let _ = pipe.read_to_end(&mut buf).await;
+        }
+        buf
+    });
+    let stderr_task = tokio::spawn(async move {
+        use tokio::io::AsyncReadExt;
+        let mut buf = Vec::new();
+        if let Some(ref mut pipe) = stderr_pipe {
+            let _ = pipe.read_to_end(&mut buf).await;
+        }
+        buf
+    });
 
-    let _ = fs::remove_file(&temp_file);
+    let wait_res =
+        tokio::time::timeout(Duration::from_secs(EXECUTION_TIMEOUT_SECS), child.wait()).await;
 
     let (output, exit_code, timed_out) = match wait_res {
-        Ok(Ok(out)) => {
-            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-            let code = out.status.code().unwrap_or(1);
+        Ok(Ok(status)) => {
+            let stdout_bytes = stdout_task.await.unwrap_or_default();
+            let stderr_bytes = stderr_task.await.unwrap_or_default();
+            let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
+            let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
+            let code = status.code().unwrap_or(1);
             let combined = if code != 0 {
                 if stdout.is_empty() {
                     stderr
@@ -823,13 +842,28 @@ pub async fn execute_code(
             };
             (combined, code, false)
         }
-        Ok(Err(e)) => (format!("Gagal mengeksekusi kode: {e}"), 1, false),
-        Err(_) => (
-            "Eksekusi dibatalkan karena melebihi batas waktu (10 detik).".to_string(),
-            124,
-            true,
-        ),
+        Ok(Err(e)) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            stdout_task.abort();
+            stderr_task.abort();
+            (format!("Gagal mengeksekusi kode: {e}"), 1, false)
+        }
+        Err(_) => {
+            // Explicitly kill and reap timed-out child so no 100%-CPU orphan remains.
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            stdout_task.abort();
+            stderr_task.abort();
+            (
+                "Eksekusi dibatalkan karena melebihi batas waktu (10 detik).".to_string(),
+                124,
+                true,
+            )
+        }
     };
+
+    let _ = fs::remove_file(&temp_file);
 
     let generated_image = file_dir
         .as_deref()
