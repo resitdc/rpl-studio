@@ -7,7 +7,7 @@ use rusqlite::types::{Value as SqliteValue, ValueRef as SqliteValueRef};
 use rusqlite::{params_from_iter, Connection as SqliteConn};
 use serde_json::{Number, Value as JsonValue};
 use tokio_postgres::types::Type as PgType;
-use tokio_postgres::{Config as PgConfig, NoTls};
+use tokio_postgres::{Config as PgConfig, NoTls, SimpleQueryMessage};
 
 use crate::core::error::{AppError, AppResult};
 use crate::features::database::models::{
@@ -122,80 +122,130 @@ fn json_to_mysql_value(val: &JsonValue) -> MysqlValue {
     }
 }
 
-fn pg_cell_to_json(row: &tokio_postgres::Row, idx: usize) -> JsonValue {
-    let col_type = row.columns()[idx].type_();
-    match *col_type {
-        PgType::BOOL => row
-            .try_get::<_, Option<bool>>(idx)
-            .ok()
-            .flatten()
-            .map(JsonValue::Bool)
-            .unwrap_or(JsonValue::Null),
-        PgType::INT2 => row
-            .try_get::<_, Option<i16>>(idx)
-            .ok()
-            .flatten()
-            .map(|v| JsonValue::Number(Number::from(v)))
-            .unwrap_or(JsonValue::Null),
-        PgType::INT4 => row
-            .try_get::<_, Option<i32>>(idx)
-            .ok()
-            .flatten()
-            .map(|v| JsonValue::Number(Number::from(v)))
-            .unwrap_or(JsonValue::Null),
-        PgType::INT8 => row
-            .try_get::<_, Option<i64>>(idx)
-            .ok()
-            .flatten()
-            .map(|v| JsonValue::Number(Number::from(v)))
-            .unwrap_or(JsonValue::Null),
-        PgType::FLOAT4 => row
-            .try_get::<_, Option<f32>>(idx)
-            .ok()
-            .flatten()
-            .and_then(|v| Number::from_f64(v as f64))
-            .map(JsonValue::Number)
-            .unwrap_or(JsonValue::Null),
-        PgType::FLOAT8 => row
-            .try_get::<_, Option<f64>>(idx)
-            .ok()
-            .flatten()
-            .and_then(Number::from_f64)
-            .map(JsonValue::Number)
-            .unwrap_or(JsonValue::Null),
-        PgType::JSON | PgType::JSONB => row
-            .try_get::<_, Option<String>>(idx)
-            .ok()
-            .flatten()
-            .map(JsonValue::String)
-            .unwrap_or(JsonValue::Null),
-        PgType::BYTEA => row
-            .try_get::<_, Option<Vec<u8>>>(idx)
-            .ok()
-            .flatten()
-            .map(|b| JsonValue::String(format!("<BYTEA {} B>", b.len())))
-            .unwrap_or(JsonValue::Null),
-        _ => {
-            if let Ok(opt) = row.try_get::<_, Option<String>>(idx) {
-                opt.map(JsonValue::String).unwrap_or(JsonValue::Null)
-            } else if let Ok(opt) = row.try_get::<_, Option<i64>>(idx) {
-                opt.map(|v| JsonValue::Number(Number::from(v)))
-                    .unwrap_or(JsonValue::Null)
-            } else {
-                JsonValue::Null
-            }
+fn validate_data_type(raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return Err(AppError::InvalidInput("Tipe data kolom tidak valid.".into()));
+    }
+    if trimmed.contains("--") || trimmed.contains("/*") || trimmed.contains(';') {
+        return Err(AppError::InvalidInput(
+            "Tipe data mengandung karakter terlarang.".into(),
+        ));
+    }
+    let mut depth = 0i32;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '_' | ',') {
+            continue;
         }
+        if ch == '(' {
+            depth += 1;
+            if depth > 1 {
+                return Err(AppError::InvalidInput("Tipe data tidak valid.".into()));
+            }
+            continue;
+        }
+        if ch == ')' {
+            depth -= 1;
+            if depth < 0 {
+                return Err(AppError::InvalidInput("Tipe data tidak valid.".into()));
+            }
+            continue;
+        }
+        return Err(AppError::InvalidInput(format!(
+            "Tipe data tidak valid: karakter '{ch}' tidak diizinkan."
+        )));
+    }
+    if depth != 0 {
+        return Err(AppError::InvalidInput(
+            "Tanda kurung pada tipe data tidak seimbang.".into(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn sanitize_default_value(raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.contains('\0')
+        || trimmed.contains(';')
+        || trimmed.contains("--")
+        || trimmed.contains("/*")
+    {
+        return Err(AppError::InvalidInput(
+            "Nilai DEFAULT mengandung karakter terlarang.".into(),
+        ));
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "NULL"
+            | "TRUE"
+            | "FALSE"
+            | "CURRENT_TIMESTAMP"
+            | "CURRENT_DATE"
+            | "CURRENT_TIME"
+            | "NOW()"
+    ) {
+        return Ok(upper);
+    }
+    if trimmed.parse::<f64>().is_ok() {
+        return Ok(trimmed.to_string());
+    }
+    let inner = if trimmed.len() >= 2 && trimmed.starts_with('\'') && trimmed.ends_with('\'') {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    };
+    Ok(format!("'{}'", inner.replace('\'', "''")))
+}
+
+/// Parameterized PostgreSQL text-format parameter safe for ANY column type
+/// (`TEXT`, `INT`, `NUMERIC`, `DATE`, `TIMESTAMP`, `UUID`, `JSONB`, `BOOL`, etc.) via `$1..$N`.
+#[derive(Debug)]
+struct PgTextParam(String);
+
+impl tokio_postgres::types::ToSql for PgTextParam {
+    fn to_sql(
+        &self,
+        _ty: &PgType,
+        out: &mut tokio_postgres::types::private::BytesMut,
+    ) -> Result<tokio_postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        out.extend_from_slice(self.0.as_bytes());
+        Ok(tokio_postgres::types::IsNull::No)
+    }
+
+    fn accepts(_ty: &PgType) -> bool {
+        true
+    }
+
+    fn encode_format(&self, _ty: &PgType) -> tokio_postgres::types::Format {
+        tokio_postgres::types::Format::Text
+    }
+
+    tokio_postgres::types::to_sql_checked!();
+}
+
+fn json_to_pg_param(val: &JsonValue) -> Option<PgTextParam> {
+    match val {
+        JsonValue::Null => None,
+        JsonValue::Bool(b) => Some(PgTextParam(
+            if *b { "true" } else { "false" }.to_string(),
+        )),
+        JsonValue::Number(n) => Some(PgTextParam(n.to_string())),
+        JsonValue::String(s) => Some(PgTextParam(s.clone())),
+        other => Some(PgTextParam(other.to_string())),
     }
 }
 
-fn json_to_sql_literal_pg(val: &JsonValue) -> String {
-    match val {
-        JsonValue::Null => "NULL".to_string(),
-        JsonValue::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
-        JsonValue::Number(n) => n.to_string(),
-        JsonValue::String(s) => format!("'{}'", s.replace('\'', "''")),
-        other => format!("'{}'", other.to_string().replace('\'', "''")),
+fn pg_simple_cell_to_json(raw: Option<&str>) -> JsonValue {
+    let Some(s) = raw else {
+        return JsonValue::Null;
+    };
+    if let Some(hex) = s.strip_prefix("\\x") {
+        if hex.len() >= 128 && hex.len() % 2 == 0 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return JsonValue::String(format!("<BYTEA {} B>", hex.len() / 2));
+        }
     }
+    JsonValue::String(s.to_string())
 }
 
 async fn open_mysql_conn(cfg: &DbConnectionConfig, database: Option<&str>) -> AppResult<MysqlConn> {
@@ -738,25 +788,37 @@ pub async fn get_table_data(
                 .ok()
                 .map(|r| r.get::<_, i64>(0).max(0) as u64);
 
-            let raw_rows = client
-                .query(
-                    &format!("SELECT * FROM {qtable} LIMIT {} OFFSET {}", fetch_limit, offset),
-                    &[],
-                )
+            // Use simple_query so PostgreSQL returns every column type (DATE, TIMESTAMP,
+            // NUMERIC, UUID, JSONB, ENUM, ARRAY, etc.) in native text format without
+            // binary decoding failures turning non-string columns into NULL.
+            let select_sql = format!(
+                "SELECT * FROM {qtable} LIMIT {} OFFSET {}",
+                fetch_limit, offset
+            );
+            let messages = client
+                .simple_query(&select_sql)
                 .await
                 .map_err(|e| {
                     AppError::ExecutionFailed(format!("Gagal memuat data PostgreSQL: {e}"))
                 })?;
 
-            let columns: Vec<String> = raw_rows
-                .first()
-                .map(|r| r.columns().iter().map(|c| c.name().to_string()).collect())
-                .unwrap_or_default();
-
-            let mut rows_out: Vec<Vec<JsonValue>> = raw_rows
-                .iter()
-                .map(|r| (0..r.len()).map(|i| pg_cell_to_json(r, i)).collect())
-                .collect();
+            let mut columns: Vec<String> = Vec::new();
+            let mut rows_out: Vec<Vec<JsonValue>> = Vec::new();
+            for msg in messages {
+                if let SimpleQueryMessage::RowDescription(desc) = msg {
+                    if columns.is_empty() {
+                        columns = desc.iter().map(|c| c.name().to_string()).collect();
+                    }
+                } else if let SimpleQueryMessage::Row(row) = msg {
+                    if columns.is_empty() {
+                        columns = row.columns().iter().map(|c| c.name().to_string()).collect();
+                    }
+                    let vals = (0..row.len())
+                        .map(|i| pg_simple_cell_to_json(row.get(i)))
+                        .collect();
+                    rows_out.push(vals);
+                }
+            }
 
             let has_more = rows_out.len() > safe_limit as usize;
             if has_more {
@@ -834,18 +896,36 @@ pub async fn insert_row(
         }
         DbEngine::Postgres => {
             let client = open_pg_client(cfg, Some(database)).await?;
-            let target_schema = schema.filter(|s| !s.trim().is_empty()).unwrap_or("public");
-            let cols: Vec<String> = values.keys().map(|k| quote_double(k)).collect();
-            let literals: Vec<String> = values.values().map(json_to_sql_literal_pg).collect();
+            let target_schema = validate_identifier(
+                schema.filter(|s| !s.trim().is_empty()).unwrap_or("public"),
+                "Schema",
+            )?;
+            let mut cols = Vec::with_capacity(values.len());
+            let mut placeholders = Vec::with_capacity(values.len());
+            let mut owned_params: Vec<PgTextParam> = Vec::new();
+            for (k, v) in &values {
+                let col_name = validate_identifier(k, "Nama kolom")?;
+                cols.push(quote_double(&col_name));
+                if let Some(p) = json_to_pg_param(v) {
+                    owned_params.push(p);
+                    placeholders.push(format!("${}", owned_params.len()));
+                } else {
+                    placeholders.push("NULL".to_string());
+                }
+            }
+            let param_refs: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = owned_params
+                .iter()
+                .map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync))
+                .collect();
             let sql = format!(
                 "INSERT INTO {}.{} ({}) VALUES ({})",
-                quote_double(target_schema),
+                quote_double(&target_schema),
                 quote_double(&table_name),
                 cols.join(", "),
-                literals.join(", ")
+                placeholders.join(", ")
             );
             let affected = client
-                .execute(&sql, &[])
+                .execute(&sql, &param_refs)
                 .await
                 .map_err(|e| AppError::ExecutionFailed(format!("Gagal insert PostgreSQL: {e}")))?;
             Ok(affected)
@@ -950,30 +1030,46 @@ pub async fn update_row(
         }
         DbEngine::Postgres => {
             let client = open_pg_client(cfg, Some(database)).await?;
-            let target_schema = schema.filter(|s| !s.trim().is_empty()).unwrap_or("public");
-            let set_clauses: Vec<String> = values
+            let target_schema = validate_identifier(
+                schema.filter(|s| !s.trim().is_empty()).unwrap_or("public"),
+                "Schema",
+            )?;
+            let mut owned_params: Vec<PgTextParam> = Vec::new();
+            let mut set_clauses = Vec::with_capacity(values.len());
+            for (k, v) in &values {
+                let col_name = validate_identifier(k, "Nama kolom")?;
+                if let Some(p) = json_to_pg_param(v) {
+                    owned_params.push(p);
+                    set_clauses
+                        .push(format!("{} = ${}", quote_double(&col_name), owned_params.len()));
+                } else {
+                    set_clauses.push(format!("{} = NULL", quote_double(&col_name)));
+                }
+            }
+            let mut where_clauses = Vec::with_capacity(where_match.len());
+            for (k, v) in &where_match {
+                let col_name = validate_identifier(k, "Nama kolom")?;
+                if let Some(p) = json_to_pg_param(v) {
+                    owned_params.push(p);
+                    where_clauses
+                        .push(format!("{} = ${}", quote_double(&col_name), owned_params.len()));
+                } else {
+                    where_clauses.push(format!("{} IS NULL", quote_double(&col_name)));
+                }
+            }
+            let param_refs: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = owned_params
                 .iter()
-                .map(|(k, v)| format!("{} = {}", quote_double(k), json_to_sql_literal_pg(v)))
-                .collect();
-            let where_clauses: Vec<String> = where_match
-                .iter()
-                .map(|(k, v)| {
-                    if v.is_null() {
-                        format!("{} IS NULL", quote_double(k))
-                    } else {
-                        format!("{} = {}", quote_double(k), json_to_sql_literal_pg(v))
-                    }
-                })
+                .map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync))
                 .collect();
             let sql = format!(
                 "UPDATE {}.{} SET {} WHERE {}",
-                quote_double(target_schema),
+                quote_double(&target_schema),
                 quote_double(&table_name),
                 set_clauses.join(", "),
                 where_clauses.join(" AND ")
             );
             let affected = client
-                .execute(&sql, &[])
+                .execute(&sql, &param_refs)
                 .await
                 .map_err(|e| AppError::ExecutionFailed(format!("Gagal update PostgreSQL: {e}")))?;
             Ok(affected)
@@ -1053,25 +1149,34 @@ pub async fn delete_row(
         }
         DbEngine::Postgres => {
             let client = open_pg_client(cfg, Some(database)).await?;
-            let target_schema = schema.filter(|s| !s.trim().is_empty()).unwrap_or("public");
-            let where_clauses: Vec<String> = where_match
+            let target_schema = validate_identifier(
+                schema.filter(|s| !s.trim().is_empty()).unwrap_or("public"),
+                "Schema",
+            )?;
+            let mut owned_params: Vec<PgTextParam> = Vec::new();
+            let mut where_clauses = Vec::with_capacity(where_match.len());
+            for (k, v) in &where_match {
+                let col_name = validate_identifier(k, "Nama kolom")?;
+                if let Some(p) = json_to_pg_param(v) {
+                    owned_params.push(p);
+                    where_clauses
+                        .push(format!("{} = ${}", quote_double(&col_name), owned_params.len()));
+                } else {
+                    where_clauses.push(format!("{} IS NULL", quote_double(&col_name)));
+                }
+            }
+            let param_refs: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = owned_params
                 .iter()
-                .map(|(k, v)| {
-                    if v.is_null() {
-                        format!("{} IS NULL", quote_double(k))
-                    } else {
-                        format!("{} = {}", quote_double(k), json_to_sql_literal_pg(v))
-                    }
-                })
+                .map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync))
                 .collect();
             let sql = format!(
                 "DELETE FROM {}.{} WHERE {}",
-                quote_double(target_schema),
+                quote_double(&target_schema),
                 quote_double(&table_name),
                 where_clauses.join(" AND ")
             );
             let affected = client
-                .execute(&sql, &[])
+                .execute(&sql, &param_refs)
                 .await
                 .map_err(|e| {
                     AppError::ExecutionFailed(format!("Gagal hapus baris PostgreSQL: {e}"))
@@ -1102,7 +1207,7 @@ pub fn build_create_table_sql(
 
     for col in columns {
         let cname = validate_identifier(&col.name, "Nama kolom")?;
-        let dtype = validate_identifier(&col.data_type, "Tipe data")?;
+        let dtype = validate_data_type(&col.data_type)?;
 
         let mut parts = Vec::new();
         match engine {
@@ -1162,7 +1267,8 @@ pub fn build_create_table_sql(
         if let Some(ref def) = col.default_value {
             let trimmed = def.trim();
             if !trimmed.is_empty() {
-                parts.push(format!("DEFAULT {trimmed}"));
+                let safe_def = sanitize_default_value(trimmed)?;
+                parts.push(format!("DEFAULT {safe_def}"));
             }
         }
         defs.push(parts.join(" "));
@@ -1378,52 +1484,55 @@ pub async fn execute_query(
                     .batch_execute(&format!("SET search_path TO {}", quote_double(s)))
                     .await;
             }
-            let upper = trimmed.to_ascii_uppercase();
-            let looks_like_select = upper.starts_with("SELECT")
-                || upper.starts_with("SHOW")
-                || upper.starts_with("EXPLAIN")
-                || upper.starts_with("WITH")
-                || upper.contains("RETURNING");
+            let messages = client
+                .simple_query(trimmed)
+                .await
+                .map_err(|e| AppError::ExecutionFailed(format!("SQL Error: {e}")))?;
 
-            if looks_like_select {
-                let raw_rows = client
-                    .query(trimmed, &[])
-                    .await
-                    .map_err(|e| AppError::ExecutionFailed(format!("SQL Error: {e}")))?;
-                let columns: Vec<String> = raw_rows
-                    .first()
-                    .map(|r| r.columns().iter().map(|c| c.name().to_string()).collect())
-                    .unwrap_or_default();
-                let has_more = raw_rows.len() > cap;
-                let rows_out: Vec<Vec<JsonValue>> = raw_rows
-                    .iter()
-                    .take(cap)
-                    .map(|r| (0..r.len()).map(|i| pg_cell_to_json(r, i)).collect())
-                    .collect();
-                Ok(QueryResult {
-                    columns,
-                    rows: rows_out,
-                    affected_rows: 0,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    total_count: None,
-                    has_more,
-                    is_result_set: true,
-                })
-            } else {
-                let affected = client
-                    .execute(trimmed, &[])
-                    .await
-                    .map_err(|e| AppError::ExecutionFailed(format!("SQL Error: {e}")))?;
-                Ok(QueryResult {
-                    columns: Vec::new(),
-                    rows: Vec::new(),
-                    affected_rows: affected,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    total_count: None,
-                    has_more: false,
-                    is_result_set: false,
-                })
+            let mut columns: Vec<String> = Vec::new();
+            let mut rows_out: Vec<Vec<JsonValue>> = Vec::new();
+            let mut affected_rows = 0u64;
+            let mut has_result_set = false;
+            let mut has_more = false;
+
+            for msg in messages {
+                match msg {
+                    SimpleQueryMessage::RowDescription(desc) => {
+                        has_result_set = true;
+                        columns = desc.iter().map(|c| c.name().to_string()).collect();
+                        rows_out.clear();
+                        has_more = false;
+                    }
+                    SimpleQueryMessage::Row(row) => {
+                        has_result_set = true;
+                        if columns.is_empty() {
+                            columns = row.columns().iter().map(|c| c.name().to_string()).collect();
+                        }
+                        if rows_out.len() >= cap {
+                            has_more = true;
+                        } else {
+                            let vals = (0..row.len())
+                                .map(|i| pg_simple_cell_to_json(row.get(i)))
+                                .collect();
+                            rows_out.push(vals);
+                        }
+                    }
+                    SimpleQueryMessage::CommandComplete(n) => {
+                        affected_rows = n;
+                    }
+                    _ => {}
+                }
             }
+
+            Ok(QueryResult {
+                columns,
+                rows: rows_out,
+                affected_rows,
+                duration_ms: started.elapsed().as_millis() as u64,
+                total_count: None,
+                has_more,
+                is_result_set: has_result_set,
+            })
         }
     }
 }
@@ -1571,5 +1680,69 @@ mod tests {
         assert!(list_tables(&cfg, "main", None).await.unwrap().is_empty());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn create_table_rejects_sql_injection_in_data_type_and_default_value() {
+        let bad_type = build_create_table_sql(
+            &DbEngine::Sqlite,
+            None,
+            "users",
+            &[CreateColumnSpec {
+                name: "bio".into(),
+                data_type: "TEXT); DROP TABLE users; --".into(),
+                primary_key: false,
+                not_null: false,
+                auto_increment: false,
+                unique: false,
+                default_value: None,
+            }],
+        );
+        assert!(bad_type.is_err());
+
+        let bad_default = build_create_table_sql(
+            &DbEngine::Postgres,
+            Some("public"),
+            "users",
+            &[CreateColumnSpec {
+                name: "role".into(),
+                data_type: "VARCHAR(32)".into(),
+                primary_key: false,
+                not_null: false,
+                auto_increment: false,
+                unique: false,
+                default_value: Some("admin'); DROP TABLE users; --".into()),
+            }],
+        );
+        assert!(bad_default.is_err());
+
+        let good = build_create_table_sql(
+            &DbEngine::Postgres,
+            Some("public"),
+            "users",
+            &[
+                CreateColumnSpec {
+                    name: "role".into(),
+                    data_type: "VARCHAR(32)".into(),
+                    primary_key: false,
+                    not_null: true,
+                    auto_increment: false,
+                    unique: false,
+                    default_value: Some("student".into()),
+                },
+                CreateColumnSpec {
+                    name: "created_at".into(),
+                    data_type: "TIMESTAMP WITH TIME ZONE".into(),
+                    primary_key: false,
+                    not_null: false,
+                    auto_increment: false,
+                    unique: false,
+                    default_value: Some("CURRENT_TIMESTAMP".into()),
+                },
+            ],
+        )
+        .unwrap();
+        assert!(good.contains("DEFAULT 'student'"));
+        assert!(good.contains("DEFAULT CURRENT_TIMESTAMP"));
     }
 }

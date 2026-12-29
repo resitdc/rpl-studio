@@ -82,6 +82,8 @@ function coerceInputValue(raw: string, col: ColumnInfo): unknown {
   return raw;
 }
 
+const BINARY_PLACEHOLDER_RE = /^<(?:BLOB|BYTEA) \d+ B>$/;
+
 function buildWhereMatch(
   columns: ColumnInfo[],
   rowObj: Record<string, unknown>,
@@ -90,7 +92,10 @@ function buildWhereMatch(
   const keys = pks.length > 0 ? pks : columns;
   const whereMatch: Record<string, unknown> = {};
   for (const col of keys) {
-    whereMatch[col.name] = rowObj[col.name] ?? null;
+    const val = rowObj[col.name];
+    // Never match on binary display placeholders like "<BLOB 12 B>"
+    if (typeof val === 'string' && BINARY_PLACEHOLDER_RE.test(val)) continue;
+    whereMatch[col.name] = val ?? null;
   }
   return whereMatch;
 }
@@ -872,7 +877,24 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
         if (modal.mode === 'insert' && col.autoIncrement && raw.trim() === '') {
           continue;
         }
+        if (modal.mode === 'edit') {
+          const initialRaw = modal.initialValues[col.name] ?? '';
+          // Only include modified columns in UPDATE so untouched BLOB/BYTEA, DATE,
+          // TIMESTAMP, NUMERIC, UUID, and JSONB values are never overwritten.
+          if (raw === initialRaw) {
+            continue;
+          }
+          if (BINARY_PLACEHOLDER_RE.test(raw.trim())) {
+            continue;
+          }
+        }
         payload[col.name] = coerceInputValue(raw, col);
+      }
+
+      if (modal.mode === 'edit' && Object.keys(payload).length === 0) {
+        set({ rowModal: null });
+        showToast('Tidak ada perubahan');
+        return true;
       }
 
       try {

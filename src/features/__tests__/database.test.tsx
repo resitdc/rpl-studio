@@ -250,7 +250,7 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
       null,
       'users',
       { id: 21 },
-      { id: 21, name: 'Zara Updated' },
+      { name: 'Zara Updated' },
     );
 
     // Select row and confirm Delete Row modal

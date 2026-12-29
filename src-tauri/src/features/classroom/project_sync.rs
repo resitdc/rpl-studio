@@ -9,6 +9,9 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use crate::core::error::{AppError, AppResult};
 use crate::features::classroom::chat_db::MAX_ATTACHMENT_BYTES;
 
+const MAX_STARTER_FILES: usize = 2_000;
+const MAX_EXTRACTED_BYTES: u64 = 50 * 1024 * 1024; // 50 MB uncompressed cap against zip-bombs
+
 const SKIP_DIRS: &[&str] = &[
     ".git",
     ".rpl_studio",
@@ -38,6 +41,12 @@ fn add_dir_to_zip(
         if ft.is_dir() {
             add_dir_to_zip(root, &path, zip, total_bytes)?;
         } else if ft.is_file() {
+            let meta_len = fs::metadata(&path)?.len() as usize;
+            if meta_len > MAX_ATTACHMENT_BYTES || *total_bytes + meta_len > MAX_ATTACHMENT_BYTES {
+                return Err(AppError::InvalidInput(
+                    "Ukuran starter project melebihi batas maksimal 20 MB.".into(),
+                ));
+            }
             let rel = path
                 .strip_prefix(root)
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
@@ -90,7 +99,7 @@ pub fn zip_project_to_base64(project_path: &str) -> AppResult<(String, String, u
 }
 
 /// Safely extracts a base64-encoded starter project ZIP into `project_path`
-/// with strict Zip-Slip path traversal protection (`enclosed_name()`).
+/// with Zip-Slip, symlink-escape, entry-count, and uncompressed zip-bomb protection.
 pub fn extract_project_from_base64(project_path: &str, file_base64: &str) -> AppResult<usize> {
     let root = Path::new(project_path);
     if !root.is_dir() {
@@ -98,18 +107,34 @@ pub fn extract_project_from_base64(project_path: &str, file_base64: &str) -> App
             "Buka folder proyek terlebih dahulu untuk menerapkan starter project.".into(),
         ));
     }
+    let root_canon = fs::canonicalize(root)?;
+
+    let trimmed = file_base64.trim();
+    // Base64 expands bytes by ~4/3; cap raw encoded size before allocating decoded buffer.
+    if trimmed.len() > MAX_ATTACHMENT_BYTES * 2 {
+        return Err(AppError::InvalidInput(
+            "Data starter project melebihi batas ukuran maksimal.".into(),
+        ));
+    }
 
     let bytes = base64::engine::general_purpose::STANDARD
-        .decode(file_base64.trim())
+        .decode(trimmed)
         .map_err(|e| AppError::InvalidInput(format!("Data ZIP tidak valid: {e}")))?;
 
     let cursor = Cursor::new(bytes);
     let mut archive = ZipArchive::new(cursor)
         .map_err(|e| AppError::InvalidInput(format!("Arsip ZIP rusak: {e}")))?;
 
+    if archive.len() > MAX_STARTER_FILES {
+        return Err(AppError::InvalidInput(format!(
+            "Arsip starter project berisi terlalu banyak file (maks {MAX_STARTER_FILES})."
+        )));
+    }
+
     let mut extracted_count = 0usize;
+    let mut total_extracted_bytes = 0u64;
     for i in 0..archive.len() {
-        let mut file = archive
+        let file = archive
             .by_index(i)
             .map_err(|e| AppError::Internal(format!("Gagal membaca entri ZIP: {e}")))?;
 
@@ -118,15 +143,44 @@ pub fn extract_project_from_base64(project_path: &str, file_base64: &str) -> App
             continue;
         };
 
-        let out_path = root.join(&safe_rel);
+        let out_path = root_canon.join(&safe_rel);
+        // Reject symlinks anywhere along the target path to prevent symlink-escape writes.
+        if let Ok(meta) = out_path.symlink_metadata() {
+            if meta.file_type().is_symlink() {
+                return Err(AppError::InvalidInput(
+                    "Ekstraksi dibatalkan: ditemukan symlink pada jalur tujuan.".into(),
+                ));
+            }
+        }
+
         if file.is_dir() {
             fs::create_dir_all(&out_path)?;
+            let dir_canon = fs::canonicalize(&out_path)?;
+            if !dir_canon.starts_with(&root_canon) {
+                return Err(AppError::InvalidInput(
+                    "Ekstraksi dibatalkan: jalur tujuan keluar dari folder proyek.".into(),
+                ));
+            }
         } else {
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)?;
+                let parent_canon = fs::canonicalize(parent)?;
+                if !parent_canon.starts_with(&root_canon) {
+                    return Err(AppError::InvalidInput(
+                        "Ekstraksi dibatalkan: jalur file keluar dari folder proyek.".into(),
+                    ));
+                }
             }
+            let remaining = MAX_EXTRACTED_BYTES.saturating_sub(total_extracted_bytes);
             let mut content = Vec::new();
-            file.read_to_end(&mut content)?;
+            file.take(remaining.saturating_add(1))
+                .read_to_end(&mut content)?;
+            total_extracted_bytes = total_extracted_bytes.saturating_add(content.len() as u64);
+            if total_extracted_bytes > MAX_EXTRACTED_BYTES {
+                return Err(AppError::InvalidInput(
+                    "Arsip starter project melebihi batas ukuran ekstraksi maksimal (50 MB).".into(),
+                ));
+            }
             fs::write(&out_path, content)?;
             extracted_count += 1;
         }
@@ -170,6 +224,38 @@ mod tests {
         assert!(!dst_dir.join("node_modules/skip.js").exists());
 
         let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn extract_project_rejects_oversized_decompressed_zip_payload() {
+        use base64::Engine;
+        use std::io::Cursor;
+
+        // Build a highly-compressible zip bomb (~12 MB zeros compressed to ~12 KB)
+        // that exceeds MAX_EXTRACTED_BYTES when expanded across a few entries.
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            let chunk = vec![b'A'; 10 * 1024 * 1024]; // 10 MB per entry
+            for idx in 0..6 {
+                zip.start_file(format!("file_{idx}.txt"), opts).unwrap();
+                zip.write_all(&chunk).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        let b64 = base64::engine::general_purpose::STANDARD.encode(buf.into_inner());
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let dst_dir = env::temp_dir().join(format!("rpl_sync_bomb_{ts}"));
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let result = extract_project_from_base64(&dst_dir.to_string_lossy(), &b64);
+        assert!(result.is_err());
+
         let _ = fs::remove_dir_all(&dst_dir);
     }
 }
