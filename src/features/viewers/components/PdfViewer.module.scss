@@ -84,8 +84,10 @@
 }
 
 .canvas {
-  max-width: 100%;
-  height: auto;
+  width: var(--pdf-w, auto);
+  height: var(--pdf-h, auto);
+  flex-shrink: 0;
+  margin: 0 auto;
   background-color: #ffffff;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
 }

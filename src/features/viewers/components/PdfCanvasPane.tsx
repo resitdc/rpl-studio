@@ -74,15 +74,23 @@ export default function PdfCanvasPane({ path }: PdfCanvasPaneProps) {
 
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
+    let activePage: { cleanup?: () => boolean } | null = null;
 
     pdfDoc
       .getPage(pageNumber)
       .then((page) => {
-        if (cancelled) return;
+        if (cancelled) {
+          page.cleanup?.();
+          return;
+        }
+        activePage = page;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssViewport = page.getViewport({ scale: zoom });
         const viewport = page.getViewport({ scale: zoom * dpr });
         canvas.width = Math.floor(viewport.width);
         canvas.height = Math.floor(viewport.height);
+        canvas.style.setProperty('--pdf-w', `${Math.floor(cssViewport.width)}px`);
+        canvas.style.setProperty('--pdf-h', `${Math.floor(cssViewport.height)}px`);
 
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
@@ -101,6 +109,7 @@ export default function PdfCanvasPane({ path }: PdfCanvasPaneProps) {
     return () => {
       cancelled = true;
       renderTask?.cancel();
+      activePage?.cleanup?.();
     };
   }, [pdfDoc, pageNumber, zoom]);
 

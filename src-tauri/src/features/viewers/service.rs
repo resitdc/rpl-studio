@@ -122,14 +122,59 @@ fn read_excel_sheets(path: &Path) -> AppResult<Vec<SpreadsheetSheet>> {
         };
 
         let mut matrix: Vec<Vec<String>> = Vec::new();
-        for row in range.rows() {
+        let total_sheet_rows = range.rows().len();
+        // Stop materializing cells once we pass header + MAX_SPREADSHEET_ROWS_PER_SHEET + 1 sentinel
+        let cap_with_header = MAX_SPREADSHEET_ROWS_PER_SHEET + 2;
+        for row in range.rows().take(cap_with_header) {
             let cells = row.iter().map(format_calamine_cell).collect();
             matrix.push(cells);
         }
-        sheets.push(matrix_to_sheet(name, matrix));
+        let mut sheet = matrix_to_sheet(name, matrix);
+        let actual_data_rows = total_sheet_rows.saturating_sub(1);
+        if actual_data_rows > sheet.total_rows {
+            sheet.total_rows = actual_data_rows;
+            sheet.truncated = actual_data_rows > MAX_SPREADSHEET_ROWS_PER_SHEET;
+        }
+        sheets.push(sheet);
     }
 
     Ok(sheets)
+}
+
+fn excel_serial_to_iso(serial: f64) -> String {
+    if !serial.is_finite() || serial < 0.0 {
+        return serial.to_string();
+    }
+    let whole_days = serial.floor() as i64;
+    let frac = serial - serial.floor();
+    // Excel 1900 epoch (with Lotus 1-2-3 leap-year bug adjustment for serial >= 60)
+    let adjusted_days = if whole_days >= 60 {
+        whole_days - 2
+    } else {
+        whole_days - 1
+    };
+    // Civil date from days since 1900-01-01 (Howard Hinnant's algorithm shifted to 1970-01-01)
+    let days_since_unix = adjusted_days - 25567;
+    let z = days_since_unix + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+
+    let total_secs = (frac * 86400.0).round() as u64;
+    if total_secs == 0 {
+        format!("{year:04}-{m:02}-{d:02}")
+    } else {
+        let hh = (total_secs / 3600) % 24;
+        let mm = (total_secs % 3600) / 60;
+        let ss = total_secs % 60;
+        format!("{year:04}-{m:02}-{d:02} {hh:02}:{mm:02}:{ss:02}")
+    }
 }
 
 fn format_calamine_cell(cell: &Data) -> String {
@@ -145,7 +190,7 @@ fn format_calamine_cell(cell: &Data) -> String {
             }
         }
         Data::Bool(b) => b.to_string(),
-        Data::DateTime(dt) => dt.to_string(),
+        Data::DateTime(dt) => excel_serial_to_iso(dt.as_f64()),
         Data::DateTimeIso(s) | Data::DurationIso(s) => s.clone(),
         Data::Error(e) => format!("#{e:?}"),
     }
@@ -162,9 +207,11 @@ fn matrix_to_sheet(name: String, matrix: Vec<Vec<String>>) -> SpreadsheetSheet {
         };
     }
 
+    // Use the widest row across the entire sheet so merged/short Row 1 titles never drop columns 2..N
+    let col_count = matrix.iter().map(|r| r.len()).max().unwrap_or(0);
     let mut iter = matrix.into_iter();
-    let raw_headers = iter.next().unwrap_or_default();
-    let col_count = raw_headers.len();
+    let mut raw_headers = iter.next().unwrap_or_default();
+    raw_headers.resize(col_count, String::new());
     let headers: Vec<String> = raw_headers
         .into_iter()
         .enumerate()
@@ -200,6 +247,28 @@ fn matrix_to_sheet(name: String, matrix: Vec<Vec<String>>) -> SpreadsheetSheet {
     }
 }
 
+fn detect_csv_delimiter(first_line: &str) -> char {
+    let mut commas = 0usize;
+    let mut semicolons = 0usize;
+    let mut in_quotes = false;
+    for ch in first_line.chars() {
+        if ch == '"' {
+            in_quotes = !in_quotes;
+        } else if !in_quotes {
+            if ch == ',' {
+                commas += 1;
+            } else if ch == ';' {
+                semicolons += 1;
+            }
+        }
+    }
+    if semicolons > commas {
+        ';'
+    } else {
+        ','
+    }
+}
+
 /// RFC 4180 CSV parser supporting quoted fields, escaped `""`, and `;` delimiter fallback.
 pub fn parse_csv_matrix(input: &str) -> Vec<Vec<String>> {
     let cleaned = input.strip_prefix('\u{feff}').unwrap_or(input);
@@ -208,13 +277,7 @@ pub fn parse_csv_matrix(input: &str) -> Vec<Vec<String>> {
     }
 
     let first_line = cleaned.lines().next().unwrap_or("");
-    let delimiter = if first_line.contains(',') {
-        ','
-    } else if first_line.contains(';') {
-        ';'
-    } else {
-        ','
-    };
+    let delimiter = detect_csv_delimiter(first_line);
 
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut current_row: Vec<String> = Vec::new();
@@ -331,5 +394,26 @@ mod tests {
         assert!(!bin_res.base64.is_empty());
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn preserves_wide_columns_semicolon_csv_and_excel_dates() {
+        let matrix = vec![
+            vec!["Laporan Nilai".to_string()],
+            vec!["Nama".to_string(), "Nilai".to_string(), "Kelas".to_string()],
+            vec!["Budi".to_string(), "95".to_string(), "XI RPL".to_string()],
+        ];
+        let sheet = matrix_to_sheet("Sheet1".into(), matrix);
+        assert_eq!(sheet.headers, vec!["Laporan Nilai", "Column 2", "Column 3"]);
+        assert_eq!(sheet.rows[0], vec!["Nama", "Nilai", "Kelas"]);
+
+        let semi_csv = "\"Kota, Negara\";Jumlah;Status\n\"Jakarta, ID\";10;OK\n";
+        let parsed = parse_csv_matrix(semi_csv);
+        assert_eq!(parsed[0], vec!["Kota, Negara", "Jumlah", "Status"]);
+        assert_eq!(parsed[1], vec!["Jakarta, ID", "10", "OK"]);
+
+        // 45292.5 in Excel 1900 serial date = 2024-01-01 12:00:00
+        assert_eq!(excel_serial_to_iso(45292.5), "2024-01-01 12:00:00");
+        assert_eq!(excel_serial_to_iso(45292.0), "2024-01-01");
     }
 }

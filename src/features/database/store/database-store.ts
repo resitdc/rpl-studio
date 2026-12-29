@@ -58,28 +58,33 @@ function formatErr(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+const NUMERIC_TYPE_RE =
+  /\b(?:TINY|SMALL|MEDIUM|BIG)?INT(?:EGER|2|4|8)?\b|\bSERIAL\b|\bNUMERIC\b|\bREAL\b|\bFLOAT(?:4|8)?\b|\bDOUBLE\b|\bDECIMAL\b/;
+
 function coerceInputValue(raw: string, col: ColumnInfo): unknown {
   const trimmed = raw.trim();
   if (trimmed === '' && !col.notNull) return null;
+  if (trimmed === 'NULL' && !col.notNull) return null;
   const upperType = col.dataType.toUpperCase();
-  if (
-    (upperType.includes('INT') ||
-      upperType.includes('SERIAL') ||
-      upperType.includes('NUMERIC') ||
-      upperType.includes('REAL') ||
-      upperType.includes('FLOAT') ||
-      upperType.includes('DOUBLE') ||
-      upperType.includes('DECIMAL')) &&
-    trimmed !== ''
-  ) {
+  if (NUMERIC_TYPE_RE.test(upperType) && trimmed !== '') {
+    // Preserve >53-bit BIGINT or high-precision DECIMAL values as strings so JS floats don't truncate low bits
+    if (/^-?\d+$/.test(trimmed)) {
+      const num = Number(trimmed);
+      if (Number.isSafeInteger(num)) return num;
+      return trimmed;
+    }
     const num = Number(trimmed);
-    if (!Number.isNaN(num)) return num;
+    if (!Number.isNaN(num) && Number.isFinite(num)) return num;
   }
-  if (upperType.includes('BOOL')) {
+  if (/\bBOOL(?:EAN)?\b/.test(upperType)) {
     if (trimmed.toLowerCase() === 'true' || trimmed === '1') return true;
     if (trimmed.toLowerCase() === 'false' || trimmed === '0') return false;
   }
   return raw;
+}
+
+function normalizePathSlashes(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '');
 }
 
 const BINARY_PLACEHOLDER_RE = /^<(?:BLOB|BYTEA) \d+ B>$/;
@@ -159,28 +164,31 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
     toastMessage: null,
 
     setProjectPath: async (path) => {
+      const emptyWorkspaceState = {
+        connections: [] as DbConnectionConfig[],
+        expandedNodes: {} as Record<string, boolean>,
+        databasesByConn: {} as Record<string, string[]>,
+        schemasByConnDb: {} as Record<string, string[]>,
+        tablesByKey: {} as Record<string, string[]>,
+        columnsByTableKey: {} as Record<string, ColumnInfo[]>,
+        tabs: [] as DbTab[],
+        activeTabId: null as string | null,
+        queryHistory: [] as QueryHistoryItem[],
+        errorMessage: null as string | null,
+      };
       if (!path) {
-        set({
-          projectPath: '',
-          connections: [],
-          expandedNodes: {},
-          databasesByConn: {},
-          schemasByConnDb: {},
-          tablesByKey: {},
-          columnsByTableKey: {},
-          tabs: [],
-          activeTabId: null,
-          queryHistory: [],
-        });
+        set({ projectPath: '', ...emptyWorkspaceState });
         return;
       }
 
-      set({ projectPath: path, errorMessage: null });
+      // Immediately clear previous workspace's connections & open tabs so nothing leaks across projects
+      set({ projectPath: path, ...emptyWorkspaceState });
       try {
         const [connections, history] = await Promise.all([
           loadConnectionsIpc(path),
           loadQueryHistoryIpc(path),
         ]);
+        if (get().projectPath !== path) return;
         set({ connections, queryHistory: history });
       } catch {
         // Ignore if .rpl_studio folder doesn't exist yet
@@ -252,8 +260,12 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
 
     registerAndOpenSqliteFile: async (filePath) => {
       const fileName = filePath.split(/[\\/]/).pop() ?? filePath;
+      const normTarget = normalizePathSlashes(filePath);
       const existing = get().connections.find(
-        (c) => c.engine === 'sqlite' && c.filePath === filePath,
+        (c) =>
+          c.engine === 'sqlite' &&
+          c.filePath != null &&
+          normalizePathSlashes(c.filePath) === normTarget,
       );
 
       let targetConn = existing;
@@ -874,7 +886,13 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
       const payload: Record<string, unknown> = {};
       for (const col of modal.columns) {
         const raw = values[col.name] ?? '';
-        if (modal.mode === 'insert' && col.autoIncrement && raw.trim() === '') {
+        if (
+          modal.mode === 'insert' &&
+          raw.trim() === '' &&
+          (col.autoIncrement ||
+            (col.defaultValue != null && col.defaultValue.trim() !== ''))
+        ) {
+          // Let database apply AUTO_INCREMENT / DEFAULT constraint
           continue;
         }
         if (modal.mode === 'edit') {
@@ -920,7 +938,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
           showToast('Baris berhasil ditambahkan');
         } else if (modal.originalRow) {
           const whereMatch = buildWhereMatch(modal.columns, modal.originalRow);
-          await updateRowIpc(
+          const affected = await updateRowIpc(
             conn,
             modal.database,
             modal.schema ?? null,
@@ -935,11 +953,15 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
             database: modal.database,
             sql: `UPDATE "${modal.table}" SET ...`,
             durationMs: 0,
-            rowCount: 1,
+            rowCount: affected,
             error: null,
             timestamp: Date.now(),
           });
-          showToast('Baris berhasil diperbarui');
+          showToast(
+            affected === 0
+              ? 'Tidak ada baris yang cocok (0 baris terpengaruh)'
+              : `${affected} baris berhasil diperbarui`,
+          );
         }
         const tab = get().tabs.find((t) => t.id === modal.tabId);
         set({ rowModal: null });
@@ -986,7 +1008,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
       const whereMatch = buildWhereMatch(tab.structure, rowObj);
 
       try {
-        await deleteRowIpc(
+        const affected = await deleteRowIpc(
           conn,
           tab.database,
           tab.schema ?? null,
@@ -1000,11 +1022,15 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
           database: tab.database,
           sql: `DELETE FROM "${tab.table}" WHERE ...`,
           durationMs: 0,
-          rowCount: 1,
+          rowCount: affected,
           error: null,
           timestamp: Date.now(),
         });
-        showToast('Baris berhasil dihapus');
+        showToast(
+          affected === 0
+            ? 'Tidak ada baris yang cocok (0 baris terpengaruh)'
+            : `${affected} baris berhasil dihapus`,
+        );
         await get().loadTableTabPage(tab.id, tab.page ?? 1);
       } catch (err) {
         set({ errorMessage: formatErr(err) });

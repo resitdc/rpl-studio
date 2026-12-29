@@ -1328,6 +1328,60 @@ pub async fn drop_table(
     Ok(())
 }
 
+fn strip_leading_sql_comments(mut sql: &str) -> &str {
+    loop {
+        sql = sql.trim_start();
+        if let Some(rest) = sql.strip_prefix("--") {
+            match rest.find('\n') {
+                Some(idx) => sql = &rest[idx + 1..],
+                None => return "",
+            }
+        } else if let Some(rest) = sql.strip_prefix("/*") {
+            match rest.find("*/") {
+                Some(idx) => sql = &rest[idx + 2..],
+                None => return "",
+            }
+        } else {
+            return sql;
+        }
+    }
+}
+
+fn has_multiple_sql_statements(sql: &str) -> bool {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut seen_semi = false;
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_single {
+            if c == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    chars.next();
+                } else {
+                    in_single = false;
+                }
+            }
+        } else if in_double {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                } else {
+                    in_double = false;
+                }
+            }
+        } else if c == '\'' {
+            in_single = true;
+        } else if c == '"' {
+            in_double = true;
+        } else if c == ';' {
+            seen_semi = true;
+        } else if seen_semi && !c.is_whitespace() {
+            return true;
+        }
+    }
+    false
+}
+
 pub async fn execute_query(
     cfg: &DbConnectionConfig,
     database: &str,
@@ -1350,6 +1404,22 @@ pub async fn execute_query(
             tokio::task::spawn_blocking(move || {
                 let conn = SqliteConn::open(&path)
                     .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
+
+                if has_multiple_sql_statements(&query_owned) {
+                    let before_changes = conn.total_changes();
+                    conn.execute_batch(&query_owned)
+                        .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
+                    let affected = conn.total_changes().saturating_sub(before_changes);
+                    return Ok::<QueryResult, AppError>(QueryResult {
+                        columns: Vec::new(),
+                        rows: Vec::new(),
+                        affected_rows: affected,
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        total_count: None,
+                        has_more: false,
+                        is_result_set: false,
+                    });
+                }
 
                 let mut stmt = conn
                     .prepare(&query_owned)
@@ -1419,37 +1489,42 @@ pub async fn execute_query(
                 Some(database)
             };
             let mut conn = open_mysql_conn(cfg, db_opt).await?;
-            let upper = trimmed.to_ascii_uppercase();
-            let looks_like_select = upper.starts_with("SELECT")
-                || upper.starts_with("SHOW")
-                || upper.starts_with("DESCRIBE")
-                || upper.starts_with("DESC ")
-                || upper.starts_with("EXPLAIN")
-                || upper.starts_with("WITH");
+            let clean_lead = strip_leading_sql_comments(trimmed).to_ascii_uppercase();
+            let looks_like_select = clean_lead.starts_with("SELECT")
+                || clean_lead.starts_with("SHOW")
+                || clean_lead.starts_with("DESCRIBE")
+                || clean_lead.starts_with("DESC ")
+                || clean_lead.starts_with("EXPLAIN")
+                || clean_lead.starts_with("WITH");
 
             if looks_like_select {
-                let raw_rows: Vec<mysql_async::Row> = conn
-                    .query(trimmed)
+                let mut result = conn
+                    .query_iter(trimmed)
                     .await
                     .map_err(|e| AppError::ExecutionFailed(format!("SQL Error: {e}")))?;
-                let _ = conn.disconnect().await;
 
-                let columns: Vec<String> = raw_rows
-                    .first()
-                    .map(|r| {
-                        r.columns_ref()
-                            .iter()
-                            .map(|c| c.name_str().to_string())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                let has_more = raw_rows.len() > cap;
-                let rows_out: Vec<Vec<JsonValue>> = raw_rows
-                    .into_iter()
-                    .take(cap)
-                    .map(|r| r.unwrap().into_iter().map(mysql_value_to_json).collect())
+                let columns: Vec<String> = result
+                    .columns_ref()
+                    .iter()
+                    .map(|c| c.name_str().to_string())
                     .collect();
+
+                let mut rows_out: Vec<Vec<JsonValue>> = Vec::new();
+                let mut has_more = false;
+                while let Some(row) = result
+                    .next()
+                    .await
+                    .map_err(|e| AppError::ExecutionFailed(format!("SQL Error: {e}")))?
+                {
+                    if rows_out.len() >= cap {
+                        has_more = true;
+                        // Drain remaining stream cleanly so connection stays valid before disconnect
+                        continue;
+                    }
+                    rows_out.push(row.unwrap().into_iter().map(mysql_value_to_json).collect());
+                }
+                drop(result);
+                let _ = conn.disconnect().await;
 
                 Ok(QueryResult {
                     columns,
