@@ -87,13 +87,17 @@ describe('Settings Feature (Reactive Settings & Low-End Mode)', () => {
     expect(document.documentElement.style.getPropertyValue('--terminal-height')).toBe('260px');
   });
 
-  it('opens Settings workspace from Activity Bar while inside a project', () => {
+  it('opens full-screen Settings overlay from Activity Bar while inside a project and closes with Back', () => {
     useLayoutStore.getState().enterProject('/tmp/demo-project');
     render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.getByRole('dialog', { name: 'Pengaturan' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Pengaturan' })).toBeInTheDocument();
     expect(screen.getByText('Mode Ringan (Low-End Mode)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kembali' }));
+    expect(screen.queryByRole('dialog', { name: 'Pengaturan' })).not.toBeInTheDocument();
   });
 
   it('hibernates excess clean tabs in Low-End Mode while keeping all tabs open in tab bar', async () => {

@@ -14,6 +14,7 @@ import {
   Webhook,
 } from 'lucide-react';
 import { Button, Modal } from '@/components/ui';
+import { commandRegistry } from '@/core/commands';
 import { useFeatureRegistry } from '@/core/registry';
 import { cn } from '@/utils/cn';
 import { useLayoutStore } from './layout-store';
@@ -282,11 +283,8 @@ export function WorkbenchLayout() {
               type="button"
               title="Settings"
               aria-label="Settings"
-              className={cn(
-                styles.activityBtn,
-                activeWorkspaceId === 'settings.workspace' && styles.activityBtnActive,
-              )}
-              onClick={() => setActiveWorkspace('settings.workspace')}
+              className={styles.activityBtn}
+              onClick={() => void commandRegistry.execute('settings.open')}
             >
               <Settings size={20} />
             </button>
