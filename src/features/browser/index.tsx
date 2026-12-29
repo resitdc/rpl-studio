@@ -49,6 +49,12 @@ export const browserFeature: FeatureModule = {
       eventBus.on('browser:openUrl', ({ url }) => {
         useBrowserStore.getState().navigate(url);
       }),
+      eventBus.on('browser:runWebServer', ({ filePath }) => {
+        void useBrowserStore.getState().startLocalServer(filePath);
+      }),
+      eventBus.on('browser:stopWebServer', () => {
+        void useBrowserStore.getState().stopLocalServer();
+      }),
       eventBus.on('workspace:opened', ({ path }) => {
         void useBrowserStore.getState().setWorkspaceRoot(path);
       }),

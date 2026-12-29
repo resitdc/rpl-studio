@@ -60,6 +60,13 @@ export interface StudioEventMap {
   'editor:contentChanged': EditorLiveSnapshot;
   'editor:requestSnapshot': undefined;
   'browser:openUrl': { url: string };
+  'browser:runWebServer': { filePath?: string; fileName?: string };
+  'browser:stopWebServer': undefined;
+  'browser:serverStateChanged': {
+    isRunning: boolean;
+    port: number | null;
+    detectedProjectType: string;
+  };
   'database:openSqliteFile': { path: string };
   'rightPanel:toggle': { id?: string } | undefined;
   'rightPanel:setOpen': { open: boolean; id?: string };

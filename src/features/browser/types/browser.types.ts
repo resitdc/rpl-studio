@@ -93,7 +93,7 @@ export interface BrowserState {
   openPortDialog: () => void;
   closePortDialog: () => void;
   setPreferredPort: (port: number) => void;
-  startLocalServer: () => Promise<void>;
+  startLocalServer: (targetFilePath?: string) => Promise<void>;
   stopLocalServer: () => Promise<void>;
 
   toggleDevTools: () => void;

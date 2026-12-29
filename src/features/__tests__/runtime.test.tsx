@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/app';
 import { useLayoutStore } from '@/components/layouts';
 import { eventBus } from '@/core/events';
+import * as serverIpc from '@/features/browser/services/server-ipc';
+import { useBrowserStore } from '@/features/browser/store/browser-store';
 import * as editorIpc from '@/features/editor/services/editor-ipc';
 import { useEditorStore } from '@/features/editor/store/editor-store';
 import * as runtimeIpc from '@/features/runtime/services/runtime-ipc';
@@ -22,6 +24,9 @@ describe('Runtime Manager, Code Executor & Auto-Detect Image Popup', () => {
       pendingDeleteEntry: null,
       activeFilePath: null,
       activeFileName: null,
+      serverIsRunning: false,
+      serverPort: null,
+      detectedWebProjectType: 'none',
       isRunningCode: false,
       versionPicker: null,
       generatedImage: null,
@@ -248,6 +253,61 @@ describe('Runtime Manager, Code Executor & Auto-Detect Image Popup', () => {
         content: '<?php echo "ok";',
         exePath: '/runtimes/php-8.4.0/bin/php',
       });
+    });
+  });
+
+  it('starts Local HTTP Server and opens Browser on the exact HTML file when pressing Play on .html (matching Flutter)', async () => {
+    useLayoutStore.getState().enterProject('/demo-html');
+    useBrowserStore.setState({
+      workspaceRoot: '/demo-html',
+      detectedProjectType: 'static-html',
+      preferredPort: 8080,
+      serverStatus: {
+        isRunning: false,
+        kind: null,
+        port: null,
+        localUrl: null,
+        networkUrl: null,
+        rootPath: null,
+      },
+    });
+
+    vi.spyOn(editorIpc, 'readFileContent').mockResolvedValue({
+      path: '/demo-html/pages/about.html',
+      fileName: 'about.html',
+      content: '<h1>Halo HTML</h1>',
+      sizeBytes: 18,
+    });
+    const staticServerSpy = vi
+      .spyOn(serverIpc, 'startStaticServer')
+      .mockResolvedValue({
+        isRunning: true,
+        kind: 'static',
+        port: 8080,
+        localUrl: 'http://127.0.0.1:8080',
+        networkUrl: 'http://192.168.1.5:8080',
+        rootPath: '/demo-html',
+      });
+    const execSpy = vi.spyOn(runtimeIpc, 'executeCodeWithRuntime');
+
+    render(<App />);
+
+    await act(async () => {
+      await useEditorStore.getState().openFile('/demo-html/pages/about.html');
+    });
+
+    const playBtn = await screen.findByRole('button', { name: 'Jalankan Kode' });
+    await act(async () => {
+      fireEvent.click(playBtn);
+    });
+
+    await waitFor(() => {
+      expect(staticServerSpy).toHaveBeenCalledWith('/demo-html', 8080);
+      expect(execSpy).not.toHaveBeenCalled();
+      expect(useLayoutStore.getState().activeWorkspaceId).toBe('browser.workspace');
+      expect(useBrowserStore.getState().currentUrl).toBe(
+        'http://127.0.0.1:8080/pages/about.html',
+      );
     });
   });
 });

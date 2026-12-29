@@ -27,6 +27,44 @@ const EXTERNAL_LANGUAGE_BY_EXT: Record<string, string> = {
   kts: 'kt',
 };
 
+const CLI_SCRIPT_EXTS = new Set([
+  'rpl',
+  'py',
+  'java',
+  'go',
+  'cpp',
+  'cc',
+  'c',
+  'cs',
+  'kt',
+  'kts',
+  'rb',
+  'dart',
+  'r',
+  'js',
+  'mjs',
+  'cjs',
+  'ts',
+]);
+
+/**
+ * Matches Flutter `project_screen.dart` Play/Run button logic:
+ * - `.html` / `.htm` files always launch the Local HTTP Server and open in Browser.
+ * - PHP Web projects launch the PHP Built-in Server for non-CLI-script files (e.g. `.php`, `.html`, `.css`).
+ */
+export function isWebServerRunContext(
+  fileName: string | null,
+  detectedWebProjectType: string,
+): boolean {
+  if (!fileName) return false;
+  const lower = fileName.toLowerCase();
+  const isPureHtml = lower.endsWith('.html') || lower.endsWith('.htm');
+  const dotIdx = lower.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? lower.slice(dotIdx + 1) : '';
+  const isScriptFile = CLI_SCRIPT_EXTS.has(ext);
+  return (isPureHtml || detectedWebProjectType === 'php-web') && !isScriptFile;
+}
+
 function getExternalLanguageForFile(fileName: string): string | null {
   const dotIdx = fileName.lastIndexOf('.');
   if (dotIdx === -1) return null;
@@ -95,6 +133,9 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => {
 
     activeFilePath: null,
     activeFileName: null,
+    serverIsRunning: false,
+    serverPort: null,
+    detectedWebProjectType: 'none',
     isRunningCode: false,
     versionPicker: null,
     generatedImage: null,
@@ -247,6 +288,9 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => {
     setActiveFile: (path, fileName) =>
       set({ activeFilePath: path, activeFileName: fileName }),
 
+    setServerState: (serverIsRunning, serverPort, detectedWebProjectType) =>
+      set({ serverIsRunning, serverPort, detectedWebProjectType }),
+
     runActiveFile: async () => {
       if (get().isRunningCode) return;
 
@@ -254,6 +298,25 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => {
         'editor.getActiveDocument',
       );
       if (!doc) return;
+
+      const { serverIsRunning, detectedWebProjectType } = get();
+      if (isWebServerRunContext(doc.fileName, detectedWebProjectType)) {
+        if (serverIsRunning) {
+          eventBus.emit('browser:stopWebServer');
+          return;
+        }
+        // Save any unsaved HTML/PHP edits first so the local HTTP server serves fresh content
+        try {
+          await commandRegistry.execute('editor.save');
+        } catch {
+          // Proceed even if file is already clean
+        }
+        eventBus.emit('browser:runWebServer', {
+          filePath: doc.path,
+          fileName: doc.fileName,
+        });
+        return;
+      }
 
       const externalLang = getExternalLanguageForFile(doc.fileName);
       if (!externalLang) {

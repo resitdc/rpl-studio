@@ -210,7 +210,7 @@ describe('Browser Workspace, Local HTTP Server & 4-Tab DevTools', () => {
         }),
       );
       expect(useLayoutStore.getState().activeWorkspaceId).toBe('browser.workspace');
-      expect(useBrowserStore.getState().currentUrl).toBe('http://localhost:8085');
+      expect(useBrowserStore.getState().currentUrl).toBe('http://localhost:8085/index.html');
     });
 
     offTerm();
