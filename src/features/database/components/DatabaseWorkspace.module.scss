@@ -820,6 +820,9 @@
 }
 
 .textInput {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   height: 32px;
   padding: 0 10px;
   border: 1px solid var(--color-border);
@@ -1091,11 +1094,13 @@
   flex-direction: column;
   gap: 8px;
   max-height: 240px;
+  overflow-x: hidden;
   overflow-y: auto;
   @include custom-scrollbar();
 }
 
 .colIndexBadge {
+  grid-area: idx;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1108,28 +1113,22 @@
   font-weight: 600;
 }
 
-.chipPkActive {
-  background-color: rgba(229, 192, 123, 0.18);
-  border-color: #e5c07b;
-  color: #e5c07b;
+.colNameInput {
+  grid-area: name;
 }
 
-.chipNnActive {
-  background-color: rgba(224, 108, 117, 0.18);
-  border-color: #e06c75;
-  color: #e06c75;
+.colTypeSelect {
+  grid-area: type;
+  min-width: 0;
 }
 
-.chipAiActive {
-  background-color: rgba(97, 175, 239, 0.18);
-  border-color: #61afef;
-  color: #61afef;
+.colLengthInput {
+  grid-area: len;
 }
 
-.chipUqActive {
-  background-color: rgba(86, 182, 194, 0.18);
-  border-color: #56b6c2;
-  color: #56b6c2;
+.colRemoveBtn {
+  grid-area: remove;
+  justify-self: end;
 }
 
 .ddlPreview {
@@ -1150,9 +1149,18 @@
 
 .createColTop {
   display: grid;
-  grid-template-columns: 24px 1.4fr 1.1fr 0.7fr auto;
+  grid-template-columns: 24px minmax(0, 1.4fr) minmax(0, 1.1fr) minmax(0, 0.7fr) auto;
+  grid-template-areas: 'idx name type len remove';
   gap: 6px;
   align-items: center;
+
+  @include mobile {
+    grid-template-columns: 24px minmax(0, 1fr) minmax(0, 0.65fr) 28px;
+    grid-template-areas:
+      'idx name name remove'
+      'type type len len';
+    gap: 6px;
+  }
 }
 
 .chipRow {
@@ -1162,14 +1170,42 @@
 }
 
 .constraintChip {
-  padding: 2px 8px;
+  padding: 3px 9px;
   border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: transparent;
+  background-color: transparent;
   color: var(--color-text-muted);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.constraintChip.chipPkActive {
+  background-color: rgba(229, 192, 123, 0.22);
+  border-color: #e5c07b;
+  color: #f3d293;
+}
+
+.constraintChip.chipNnActive {
+  background-color: rgba(224, 108, 117, 0.22);
+  border-color: #e06c75;
+  color: #f28b94;
+}
+
+.constraintChip.chipAiActive {
+  background-color: rgba(97, 175, 239, 0.22);
+  border-color: #61afef;
+  color: #82c4f8;
+}
+
+.constraintChip.chipUqActive {
+  background-color: rgba(86, 182, 194, 0.22);
+  border-color: #56b6c2;
+  color: #7cd4df;
 }
 
 .constraintChipActive {

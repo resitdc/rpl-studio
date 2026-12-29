@@ -492,7 +492,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
                 <span className={styles.colIndexBadge}>{idx + 1}</span>
                 <input
                   type="text"
-                  className={styles.textInput}
+                  className={cn(styles.textInput, styles.colNameInput)}
                   placeholder="Nama kolom"
                   aria-label={`Nama kolom ${idx + 1}`}
                   value={col.name}
@@ -501,6 +501,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
                 <Select
                   size="sm"
                   fullWidth
+                  wrapperClassName={styles.colTypeSelect}
                   aria-label={`Tipe data kolom ${idx + 1}`}
                   value={
                     TYPE_PRESETS.includes(col.dataType.toUpperCase())
@@ -517,7 +518,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
                 </Select>
                 <input
                   type="text"
-                  className={styles.textInput}
+                  className={cn(styles.textInput, styles.colLengthInput)}
                   placeholder="Panjang"
                   aria-label={`Panjang kolom ${idx + 1}`}
                   value={col.length}
@@ -525,7 +526,11 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
                 />
                 <button
                   type="button"
-                  className={cn(styles.iconBtn, styles.iconBtnDanger)}
+                  className={cn(
+                    styles.iconBtn,
+                    styles.iconBtnDanger,
+                    styles.colRemoveBtn,
+                  )}
                   aria-label={`Hapus kolom ${idx + 1}`}
                   disabled={columns.length <= 1}
                   onClick={() => removeCol(idx)}
@@ -536,6 +541,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
               <div className={styles.chipRow}>
                 <button
                   type="button"
+                  aria-pressed={col.primaryKey}
                   className={cn(
                     styles.constraintChip,
                     col.primaryKey && styles.chipPkActive,
@@ -551,6 +557,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={col.notNull}
                   className={cn(
                     styles.constraintChip,
                     col.notNull && styles.chipNnActive,
@@ -561,6 +568,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={col.autoIncrement}
                   className={cn(
                     styles.constraintChip,
                     col.autoIncrement && styles.chipAiActive,
@@ -588,6 +596,7 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={col.unique}
                   className={cn(
                     styles.constraintChip,
                     col.unique && styles.chipUqActive,
