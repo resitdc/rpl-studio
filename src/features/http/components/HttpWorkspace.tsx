@@ -504,10 +504,14 @@ export function HttpWorkspace() {
               <button
                 type="submit"
                 className={styles.sendBtn}
+                aria-label={isSending ? 'Mengirim' : 'Kirim'}
+                title={isSending ? 'Mengirim...' : 'Kirim'}
                 disabled={isSending}
               >
                 <Send size={14} />
-                <span>{isSending ? 'Mengirim...' : 'Kirim'}</span>
+                <span className={styles.sendBtnLabel}>
+                  {isSending ? 'Mengirim...' : 'Kirim'}
+                </span>
               </button>
             </form>
 
