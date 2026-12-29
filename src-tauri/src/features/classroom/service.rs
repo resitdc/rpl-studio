@@ -1152,6 +1152,20 @@ fn spawn_host_client_handler(
                         continue;
                     }
 
+                    // Ignore host-privileged event types if spoofed by a student peer
+                    if matches!(
+                        pkt.event_type.as_str(),
+                        "live_code"
+                            | "hide_live_code"
+                            | "terminal_output"
+                            | "project_bundle"
+                            | "collaborative_mode"
+                            | "request_code_stream"
+                            | "students_list"
+                    ) {
+                        continue;
+                    }
+
                     pkt.is_mine = false;
                     if pkt.event_type == "chat" {
                         if pkt.timestamp.is_none() {

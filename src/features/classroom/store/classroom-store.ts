@@ -645,7 +645,8 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
         void sendLiveCodeIpc(payload);
       }
       if (shouldSendCursor) {
-        void sendPeerCursorIpc(payload);
+        // Send lightweight cursor coordinates without duplicating the entire file body on every move
+        void sendPeerCursorIpc({ ...payload, code: '' });
       }
     }, 60);
   },

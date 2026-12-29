@@ -106,6 +106,13 @@ function ConnectionModalInner({
   const buildConfig = (): DbConnectionConfig => {
     const resolvedSqlite =
       engine === 'sqlite' ? resolveSqlitePath(filePath, projectPath) : undefined;
+    const parsedPort = Number(port);
+    const validPort =
+      Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
+        ? parsedPort
+        : engine === 'postgres'
+          ? 5432
+          : 3306;
     return {
       id: editing?.id ?? `conn-${Date.now()}`,
       name:
@@ -116,7 +123,7 @@ function ConnectionModalInner({
       engine,
       filePath: resolvedSqlite,
       host: engine !== 'sqlite' ? host.trim() : undefined,
-      port: engine !== 'sqlite' ? Number(port) || undefined : undefined,
+      port: engine !== 'sqlite' ? validPort : undefined,
       username: engine !== 'sqlite' ? username.trim() : undefined,
       password: engine !== 'sqlite' ? password : undefined,
       database: engine !== 'sqlite' ? database.trim() || undefined : undefined,

@@ -11,20 +11,12 @@ import {
 import { substitutePathVariables } from '../utils/url-params';
 import styles from './HttpWorkspace.module.scss';
 
-export function SaveCollectionModal({
-  open,
-  onClose,
-}: {
-  open: boolean;
-  onClose: () => void;
-}) {
+function SaveCollectionModalBody({ onClose }: { onClose: () => void }) {
   const url = useHttpStore((s) => s.url);
   const method = useHttpStore((s) => s.method);
   const saveCurrentToCollection = useHttpStore((s) => s.saveCurrentToCollection);
 
   const [name, setName] = useState(`${method} ${url.split('/').pop() || 'Request'}`);
-
-  if (!open) return null;
 
   const handleSave = async () => {
     if (!name.trim()) return;
@@ -68,6 +60,17 @@ export function SaveCollectionModal({
       </div>
     </Modal>
   );
+}
+
+export function SaveCollectionModal({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  if (!open) return null;
+  return <SaveCollectionModalBody onClose={onClose} />;
 }
 
 export function ImportCurlModal({
@@ -148,9 +151,13 @@ export function CodeSnippetModal({
 
   const code = useMemo(() => {
     if (!open) return '';
+    const resolvedPathVars: Record<string, string> = {};
+    for (const [k, v] of Object.entries(pathVariables)) {
+      resolvedPathVars[k] = interpolateEnvVars(v, envVars);
+    }
     const resolvedUrl = substitutePathVariables(
       interpolateEnvVars(url.trim(), envVars),
-      pathVariables,
+      resolvedPathVars,
     );
     return generateCodeSnippet(lang, {
       method,

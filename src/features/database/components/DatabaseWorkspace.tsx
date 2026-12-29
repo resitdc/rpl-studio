@@ -193,7 +193,7 @@ export function DatabaseWorkspace() {
 
         <div className={styles.tabBody}>
           {activeTab ? (
-            <DatabaseActiveTabView tab={activeTab} />
+            <DatabaseActiveTabView key={activeTab.id} tab={activeTab} />
           ) : (
             <div className={styles.emptyWorkspace}>
               <Database size={56} className={styles.emptyWorkspaceIcon} />

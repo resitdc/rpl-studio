@@ -429,6 +429,39 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
               [tableKey(connectionId, 'main')]: tables,
             },
           }));
+        } else {
+          // Also refresh tables for any already-expanded MySQL databases or Postgres schemas
+          const expanded = get().expandedNodes;
+          for (const db of dbs) {
+            if (conn.engine === 'mysql' && expanded[`db:${connectionId}:${db}`]) {
+              const tables = await listTablesIpc(conn, db, null);
+              set((s) => ({
+                tablesByKey: {
+                  ...s.tablesByKey,
+                  [tableKey(connectionId, db)]: tables,
+                },
+              }));
+            } else if (conn.engine === 'postgres' && expanded[`db:${connectionId}:${db}`]) {
+              const schemas = await listSchemasIpc(conn, db);
+              set((s) => ({
+                schemasByConnDb: {
+                  ...s.schemasByConnDb,
+                  [`${connectionId}::${db}`]: schemas,
+                },
+              }));
+              for (const sc of schemas) {
+                if (expanded[`schema:${connectionId}:${db}:${sc}`]) {
+                  const tables = await listTablesIpc(conn, db, sc);
+                  set((s) => ({
+                    tablesByKey: {
+                      ...s.tablesByKey,
+                      [tableKey(connectionId, db, sc)]: tables,
+                    },
+                  }));
+                }
+              }
+            }
+          }
         }
       } catch (err) {
         set({ errorMessage: formatErr(err) });
@@ -792,6 +825,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
               !(
                 t.connectionId === target.connectionId &&
                 t.database === target.database &&
+                (t.schema ?? '') === (target.schema ?? '') &&
                 t.table === target.table
               ),
           );
@@ -1031,7 +1065,13 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
             ? 'Tidak ada baris yang cocok (0 baris terpengaruh)'
             : `${affected} baris berhasil dihapus`,
         );
-        await get().loadTableTabPage(tab.id, tab.page ?? 1);
+        const currentPage = tab.page ?? 1;
+        const rowsBeforeDelete = tab.dataResult.rows.length;
+        const nextPage =
+          affected > 0 && rowsBeforeDelete <= 1 && currentPage > 1
+            ? currentPage - 1
+            : currentPage;
+        await get().loadTableTabPage(tab.id, nextPage);
       } catch (err) {
         set({ errorMessage: formatErr(err) });
       }

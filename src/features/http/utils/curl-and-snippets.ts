@@ -100,7 +100,25 @@ export function parseCurlCommand(curlText: string): ParsedCurlRequest | null {
   let method: HttpMethod | null = null;
   let url = '';
   const headers: Array<{ key: string; value: string }> = [];
-  let bodyData = '';
+  const dataParts: string[] = [];
+  const skippedValueFlags = new Set([
+    '-e',
+    '--referer',
+    '-x',
+    '--proxy',
+    '-u',
+    '--user',
+    '-A',
+    '--user-agent',
+    '-b',
+    '--cookie',
+    '-o',
+    '--output',
+    '-m',
+    '--max-time',
+    '--connect-timeout',
+    '--resolve',
+  ]);
 
   for (let i = startIdx; i < tokens.length; i += 1) {
     const tok = tokens[i]!;
@@ -122,17 +140,22 @@ export function parseCurlCommand(curlText: string): ParsedCurlRequest | null {
       tok === '-d' ||
       tok === '--data' ||
       tok === '--data-raw' ||
-      tok === '--data-binary'
+      tok === '--data-binary' ||
+      tok === '--data-urlencode'
     ) {
-      bodyData = tokens[i + 1] ?? '';
+      dataParts.push(tokens[i + 1] ?? '');
       i += 1;
     } else if (tok === '--url') {
       url = tokens[i + 1] ?? '';
       i += 1;
-    } else if (tok.startsWith('http://') || tok.startsWith('https://')) {
+    } else if (skippedValueFlags.has(tok)) {
+      i += 1;
+    } else if (!url && (tok.startsWith('http://') || tok.startsWith('https://'))) {
       url = tok;
     }
   }
+
+  const bodyData = dataParts.length > 1 ? dataParts.join('&') : (dataParts[0] ?? '');
 
   if (!url) return null;
 

@@ -4,7 +4,6 @@ import {
   useRef,
   useState,
   type MouseEvent,
-  type WheelEvent,
 } from 'react';
 import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { CustomFileViewerProps } from '@/core/registry';
@@ -72,10 +71,20 @@ export function ImageViewer({ path, fileName }: CustomFileViewerProps) {
     setPan({ x: 0, y: 0 });
   };
 
-  const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
-  };
+  // Attach non-passive wheel listener so preventDefault() works without browser warnings
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: globalThis.WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setScale((prev) =>
+        Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number((prev * factor).toFixed(2)))),
+      );
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const handleMouseDown = (e: MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -150,7 +159,6 @@ export function ImageViewer({ path, fileName }: CustomFileViewerProps) {
       <div
         ref={stageRef}
         className={styles.stage}
-        onWheel={handleWheel}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
@@ -171,6 +179,9 @@ export function ImageViewer({ path, fileName }: CustomFileViewerProps) {
             onLoad={(e) => {
               const img = e.currentTarget;
               setDimensions({ w: img.naturalWidth, h: img.naturalHeight });
+            }}
+            onError={() => {
+              setError('File gambar rusak atau format tidak didukung.');
             }}
           />
         )}
