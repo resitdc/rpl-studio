@@ -49,6 +49,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Tauri Windows bundles
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm tauri build --target x86_64-pc-windows-msvc
 
       - name: Prepare release files

@@ -64,6 +64,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Tauri Linux bundles
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm tauri build --target x86_64-unknown-linux-gnu
 
       - name: Prepare release files

@@ -49,6 +49,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Tauri macOS Universal bundle
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm tauri build --target universal-apple-darwin
 
       - name: Prepare release files

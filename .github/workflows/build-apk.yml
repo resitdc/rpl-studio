@@ -103,10 +103,14 @@ jobs:
 
       - name: Build Android APK (arm64)
         if: ${{ inputs.build_playstore_aab != true }}
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm tauri android build --apk --target aarch64
 
       - name: Build Play Store AAB (arm64, playstore feature)
         if: ${{ inputs.build_playstore_aab == true }}
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           node scripts/prepare-android-agy.mjs --clean
           pnpm tauri android build --aab --target aarch64 --features playstore
