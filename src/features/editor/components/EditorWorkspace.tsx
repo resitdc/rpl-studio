@@ -88,6 +88,7 @@ export function EditorWorkspace() {
         !event.shiftKey &&
         (event.code === 'KeyZ' || event.key.toLowerCase() === 'z')
       ) {
+        if (isOtherEditableTarget(event)) return;
         event.preventDefault();
         eventBus.emit('settings:toggleWordWrap');
         return;

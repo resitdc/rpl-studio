@@ -11,11 +11,32 @@ mod platform {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
+    use notify::{event::ModifyKind, Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
     use tauri::{AppHandle, Emitter};
 
     use crate::core::error::{AppError, AppResult};
     use crate::features::fs_explorer::models::FsChangedEvent;
+
+    const IGNORED_WATCH_DIRS: &[&str] = &[
+        "node_modules",
+        ".git",
+        "target",
+        "dist",
+        "build",
+        ".next",
+        ".rpl_studio",
+        "__pycache__",
+        ".gradle",
+    ];
+
+    fn is_ignored_watch_path(path: &std::path::Path) -> bool {
+        path.components().any(|c| {
+            c.as_os_str()
+                .to_str()
+                .map(|s| IGNORED_WATCH_DIRS.contains(&s))
+                .unwrap_or(false)
+        })
+    }
 
     pub struct ActiveWatcher {
         _watcher: RecommendedWatcher,
@@ -42,7 +63,13 @@ mod platform {
         let mut watcher = RecommendedWatcher::new(
             move |res: Result<Event, notify::Error>| {
                 if let Ok(ev) = res {
-                    // Ignore pure access/metadata noise
+                    // Ignore pure access/metadata noise and events strictly inside heavy build/dependency folders
+                    if matches!(ev.kind, notify::EventKind::Modify(ModifyKind::Metadata(_))) {
+                        return;
+                    }
+                    if !ev.paths.is_empty() && ev.paths.iter().all(|p| is_ignored_watch_path(p)) {
+                        return;
+                    }
                     if matches!(
                         ev.kind,
                         notify::EventKind::Create(_)

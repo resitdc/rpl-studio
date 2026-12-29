@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Input } from '@/components/ui';
 import {
   getDicebearAvatarUrl,
@@ -17,6 +17,15 @@ function IdentityDialogForm({
   const saveIdentity = useIdentityStore((s) => s.saveIdentity);
 
   const [displayName, setDisplayName] = useState(initialName);
+
+  useEffect(() => {
+    if (!isCancellable) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeDialog();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isCancellable, closeDialog]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();

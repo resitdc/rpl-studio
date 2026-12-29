@@ -17,6 +17,7 @@ let performanceModeApplier: ((isLowEndMode: boolean) => void) | null = null;
 const contentBuffers = new Map<string, string>();
 const bufferVersions = new Map<string, number>();
 const savedVersionIds = new Map<string, number>();
+const ownedModelPaths = new Set<string>();
 const viewStates = new Map<string, Monaco.editor.ICodeEditorViewState>();
 const cursorPositions = new Map<string, CursorPos>();
 
@@ -116,6 +117,7 @@ export function insertTextAtMonacoCursor(text: string): void {
 }
 
 export function setDocumentBuffer(path: string, content: string): void {
+  ownedModelPaths.add(path);
   contentBuffers.set(path, content);
   bumpBufferVersion(path);
   const model = findMonacoModel(path);
@@ -194,6 +196,7 @@ export function bindLoadedModelVersion(
   model: Monaco.editor.ITextModel,
   isModified: boolean,
 ): void {
+  ownedModelPaths.add(path);
   if (!isModified || !savedVersionIds.has(path)) {
     savedVersionIds.set(path, model.getAlternativeVersionId());
   }
@@ -310,13 +313,14 @@ export function renameDocument(
 }
 
 export function disposeAllDocuments(): void {
-  if (monacoApi) {
-    for (const model of monacoApi.editor.getModels()) {
-      if (!model.isDisposed()) {
-        model.dispose();
-      }
+  // Only dispose Monaco models owned by the Editor feature (leaving Database SQL models intact)
+  for (const path of ownedModelPaths) {
+    const model = findMonacoModel(path);
+    if (model && !model.isDisposed()) {
+      model.dispose();
     }
   }
+  ownedModelPaths.clear();
   contentBuffers.clear();
   bufferVersions.clear();
   savedVersionIds.clear();

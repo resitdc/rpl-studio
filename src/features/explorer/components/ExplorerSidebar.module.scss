@@ -144,6 +144,8 @@
   display: flex;
   flex-direction: column;
   min-width: 210px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   padding: 4px;
   border-radius: $radius-sm;
   background-color: #252526;

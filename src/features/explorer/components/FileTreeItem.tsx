@@ -75,7 +75,12 @@ function InlineRenameInput({ entry, onCommit, onCancel }: InlineRenameInputProps
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={handleKeyDown}
-      onBlur={finishCommit}
+      onBlur={(e) => {
+        // Only commit when genuinely blurred while mounted; scrolling VirtualList out of view should not save half-typed names
+        if (e.currentTarget.isConnected) {
+          finishCommit();
+        }
+      }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     />

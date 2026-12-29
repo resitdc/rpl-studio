@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react';
+import { useEffect, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -68,6 +68,17 @@ export function CreateProjectDialog() {
   const setUseTypeScript = useProjectTemplatesStore((s) => s.setUseTypeScript);
   const setUseSqlite = useProjectTemplatesStore((s) => s.setUseSqlite);
   const createProject = useProjectTemplatesStore((s) => s.createProject);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isCreating) {
+        closeWizard();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isCreating, closeWizard]);
 
   if (!isOpen) return null;
 

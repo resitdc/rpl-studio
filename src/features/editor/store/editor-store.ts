@@ -62,6 +62,7 @@ const LARGE_LINE_LENGTH_FALLBACK = 4_000;
 
 let accessSeq = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSettingsFontSize: number | null = null;
 const autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function clearAutoSaveTimer(path: string): void {
@@ -689,19 +690,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   applySettings: (settings) => {
     applyMonacoPerformanceMode(settings.isLowEndMode);
-    set((state) => ({
-      fontSize: settings.fontSize,
-      theme: settings.theme,
-      wordWrap: settings.wordWrap,
-      autoCloseHtmlTags: settings.autoCloseHtmlTags,
-      isAutoSave: settings.isAutoSave,
-      isLowEndMode: settings.isLowEndMode,
-      tabs: hibernateExcessCleanTabs(
-        state.tabs,
-        state.activePath,
-        settings.isLowEndMode,
-      ),
-    }));
+    set((state) => {
+      const nextFontSize =
+        lastSettingsFontSize !== settings.fontSize
+          ? settings.fontSize
+          : state.fontSize;
+      lastSettingsFontSize = settings.fontSize;
+      return {
+        fontSize: nextFontSize,
+        theme: settings.theme,
+        wordWrap: settings.wordWrap,
+        autoCloseHtmlTags: settings.autoCloseHtmlTags,
+        isAutoSave: settings.isAutoSave,
+        isLowEndMode: settings.isLowEndMode,
+        tabs: hibernateExcessCleanTabs(
+          state.tabs,
+          state.activePath,
+          settings.isLowEndMode,
+        ),
+      };
+    });
   },
 
   clearError: () => set({ errorMessage: null }),

@@ -24,9 +24,18 @@ function isMacPlatform(): boolean {
 
 export function AppProvider({ children }: AppProviderProps) {
   // Suppress native browser/WebView context menu ("Reload", "Inspect", etc.) globally
-  // so only custom IDE context menus (Explorer, Database, Monaco Editor) appear.
+  // while preserving standard Cut/Copy/Paste right-click inside plain text inputs & textareas.
   useEffect(() => {
     const suppressNativeContextMenu = (event: MouseEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        const isPlainInput =
+          (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable) &&
+          !target.closest('.monaco-editor') &&
+          !target.closest('.xterm');
+        if (isPlainInput) return;
+      }
       event.preventDefault();
     };
     window.addEventListener('contextmenu', suppressNativeContextMenu);

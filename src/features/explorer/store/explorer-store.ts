@@ -573,8 +573,21 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
     submitDelete: async (path) => {
       try {
         await deleteEntry(path);
+        const cleanDeleted = path.replace(/[\\/]+$/, '');
+        const isDeletedOrInside = (candidate: string | null | undefined): boolean =>
+          Boolean(
+            candidate &&
+              (candidate === cleanDeleted ||
+                candidate.startsWith(`${cleanDeleted}/`) ||
+                candidate.startsWith(`${cleanDeleted}\\`)),
+          );
         set((state) => ({
-          selectedPath: state.selectedPath === path ? null : state.selectedPath,
+          selectedPath: isDeletedOrInside(state.selectedPath)
+            ? null
+            : state.selectedPath,
+          clipboard: isDeletedOrInside(state.clipboard?.entry.path)
+            ? null
+            : state.clipboard,
           dialog: null,
           errorMessage: null,
         }));

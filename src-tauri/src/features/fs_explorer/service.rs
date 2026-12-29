@@ -72,13 +72,18 @@ pub fn read_dir(req: ReadDirRequest) -> AppResult<Vec<FsEntry>> {
 
     let mut entries = Vec::new();
     for item in fs::read_dir(&dir_path)? {
-        let item = item?;
+        let Ok(item) = item else {
+            continue;
+        };
         let path = item.path();
         let name = item.file_name().to_string_lossy().into_owned();
         if !req.include_hidden && name.starts_with('.') {
             continue;
         }
-        let is_dir = item.file_type()?.is_dir();
+        let Ok(ft) = item.file_type() else {
+            continue;
+        };
+        let is_dir = ft.is_dir();
         entries.push(entry_from_path(&path, is_dir));
     }
 
@@ -183,15 +188,14 @@ pub fn delete_entry(req: DeleteEntryRequest) -> AppResult<()> {
             "Path tidak valid untuk dihapus.".into(),
         ));
     }
-    if !target.exists() {
-        return Err(AppError::InvalidInput(
-            "File atau folder tidak ditemukan.".into(),
-        ));
-    }
-    if target.is_dir() {
-        fs::remove_dir_all(&target)?;
-    } else {
+    let meta = fs::symlink_metadata(&target).map_err(|_| {
+        AppError::InvalidInput("File atau folder tidak ditemukan.".into())
+    })?;
+    // Delete symlinks (including broken symlinks and directory symlinks) directly without following them
+    if meta.file_type().is_symlink() || !meta.is_dir() {
         fs::remove_file(&target)?;
+    } else {
+        fs::remove_dir_all(&target)?;
     }
     Ok(())
 }

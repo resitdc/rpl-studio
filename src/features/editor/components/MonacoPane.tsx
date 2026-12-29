@@ -19,6 +19,7 @@ import {
   isModelDirty,
   registerPerformanceModeApplier,
   restoreActiveViewState,
+  saveActiveViewState,
   setActiveMonacoInstance,
   triggerMonacoSelectAll,
 } from '../services/monaco-bridge';
@@ -94,7 +95,12 @@ export default function MonacoPane({
       }
       void checkRakodaDiagnostics(latestModel.getValue())
         .then((diags) => {
-          if (useEditorStore.getState().activePath !== targetPath) return;
+          if (
+            latestModel.isDisposed() ||
+            useEditorStore.getState().activePath !== targetPath
+          ) {
+            return;
+          }
           const markers: Monaco.editor.IMarkerData[] = diags.map((d) => ({
             severity:
               d.severity === 'error'
@@ -117,6 +123,16 @@ export default function MonacoPane({
     }, 250);
   };
 
+  // Clear Rakoda diagnostics markers immediately when Low-End Mode is enabled
+  useEffect(() => {
+    if (!isLowEndMode) return;
+    const model = editorRef.current?.getModel?.();
+    const monaco = monacoRef.current;
+    if (model && !model.isDisposed() && monaco && typeof monaco.editor.setModelMarkers === 'function') {
+      monaco.editor.setModelMarkers(model, 'rakoda', []);
+    }
+  }, [isLowEndMode]);
+
   // Apply pending line jump when opened from Search or Go-to-Line
   useEffect(() => {
     if (!activeTab.pendingLineJump || !editorRef.current) return;
@@ -136,6 +152,8 @@ export default function MonacoPane({
   useEffect(() => {
     return () => {
       if (diagTimerRef.current) clearTimeout(diagTimerRef.current);
+      // Persist scroll/cursor view state before unmounting (e.g. switching to Browser/HTTP/DB)
+      saveActiveViewState(useEditorStore.getState().activePath);
       setActiveMonacoInstance(null);
     };
   }, []);
@@ -277,12 +295,14 @@ export default function MonacoPane({
       }
     });
 
-    if (activeTab.pendingLineJump) {
-      editor.revealLineInCenter(activeTab.pendingLineJump);
-      editor.setPosition({ lineNumber: activeTab.pendingLineJump, column: 1 });
-      clearPendingLineJump(activeTab.path);
-    } else {
-      restoreActiveViewState(activeTab.path);
+    const latestState = useEditorStore.getState();
+    const mountedTab = latestState.tabs.find((t) => t.path === latestState.activePath);
+    if (mountedTab?.pendingLineJump) {
+      editor.revealLineInCenter(mountedTab.pendingLineJump);
+      editor.setPosition({ lineNumber: mountedTab.pendingLineJump, column: 1 });
+      clearPendingLineJump(mountedTab.path);
+    } else if (mountedTab) {
+      restoreActiveViewState(mountedTab.path);
     }
   };
 

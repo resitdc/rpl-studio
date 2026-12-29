@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   ArrowLeft,
   Code2,
@@ -48,6 +49,15 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const handleEditProfile = () => {
     void commandRegistry.execute('identity.openDialog', true);
   };
+
+  useEffect(() => {
+    if (!onBack) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onBack();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onBack]);
 
   return (
     <div className={styles.page}>

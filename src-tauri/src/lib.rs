@@ -33,6 +33,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             // Ensure no zombie php.exe or PTY shells linger after closing the main window (especially on Windows).
             if matches!(event, WindowEvent::Destroyed) && window.label() == "main" {
+                window.state::<FsWatcherState>().unwatch();
                 window.state::<AntigravityState>().stop_all_sync();
                 window.state::<ClassroomState>().disconnect();
                 window.state::<WsClientState>().disconnect();
