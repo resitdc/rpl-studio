@@ -45,9 +45,11 @@ export interface ExplorerState {
 
   openFolderDialog: () => Promise<void>;
   setRootPath: (path: string) => Promise<void>;
+  syncWorkspaceOpened: (path: string) => Promise<void>;
+  resetWorkspace: () => void;
   restoreLastWorkspace: () => Promise<void>;
   refreshDir: (dirPath: string) => Promise<void>;
-  refreshAll: () => Promise<void>;
+  refreshAll: (silent?: boolean) => Promise<void>;
   toggleDir: (entry: FsEntry) => Promise<void>;
   selectEntry: (entry: FsEntry) => void;
   getTargetParentPath: () => string | null;
@@ -65,6 +67,7 @@ export interface ExplorerState {
   importFilesViaDialog: () => Promise<void>;
   importDroppedPaths: (sourcePaths: string[]) => Promise<void>;
   setDragOver: (active: boolean) => void;
+  startWatching: () => Promise<void>;
   stopWatching: () => Promise<void>;
 
   openDialog: (dialog: ExplorerDialogState) => void;

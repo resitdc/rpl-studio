@@ -77,6 +77,51 @@ describe('Explorer Feature & Project Workbench', () => {
     unsubscribe();
   });
 
+  it('loads and refreshes Explorer immediately when workspace:opened is emitted by another feature (e.g. Buat Project)', async () => {
+    let callCount = 0;
+    vi.spyOn(explorerIpc, 'readDirectory').mockImplementation(async (dir) => {
+      callCount += 1;
+      if (dir === '/Users/dev/Documents/RPLProjects/Test002') {
+        return callCount === 1
+          ? [
+              { name: 'assets', path: `${dir}/assets`, isDir: true, extension: null },
+              { name: 'index.html', path: `${dir}/index.html`, isDir: false, extension: 'html' },
+            ]
+          : [
+              { name: 'assets', path: `${dir}/assets`, isDir: true, extension: null },
+              { name: 'index.html', path: `${dir}/index.html`, isDir: false, extension: 'html' },
+              { name: 'style.css', path: `${dir}/style.css`, isDir: false, extension: 'css' },
+            ];
+      }
+      return [];
+    });
+    vi.spyOn(editorIpc, 'findWorkspaceEntryFile').mockResolvedValue(null);
+
+    render(<App />);
+
+    // Emulate Create Project emitting workspace:opened directly without calling explorer.openPath
+    act(() => {
+      eventBus.emit('workspace:opened', {
+        path: '/Users/dev/Documents/RPLProjects/Test002',
+      });
+    });
+
+    // Explorer immediately populates instead of showing "Belum ada folder proyek yang dibuka."
+    expect(await screen.findByText('assets')).toBeInTheDocument();
+    expect(screen.getByText('index.html')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Belum ada folder proyek yang dibuka.'),
+    ).not.toBeInTheDocument();
+
+    // Re-emitting workspace:opened for the same path (e.g. Classroom starter ZIP) refreshes tree
+    act(() => {
+      eventBus.emit('workspace:opened', {
+        path: '/Users/dev/Documents/RPLProjects/Test002',
+      });
+    });
+    expect(await screen.findByText('style.css')).toBeInTheDocument();
+  });
+
   it('imports dropped files and shows success toast', async () => {
     vi.spyOn(explorerIpc, 'readDirectory').mockResolvedValue([]);
     vi.spyOn(editorIpc, 'findWorkspaceEntryFile').mockResolvedValue(null);

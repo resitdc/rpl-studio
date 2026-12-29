@@ -53,7 +53,11 @@ export const explorerFeature: FeatureModule = {
   onInit: () => {
     for (const dispose of disposers) dispose();
     disposers = [
+      eventBus.on('workspace:opened', ({ path }) => {
+        void useExplorerStore.getState().syncWorkspaceOpened(path);
+      }),
       eventBus.on('workspace:closed', () => {
+        useExplorerStore.getState().resetWorkspace();
         void useExplorerStore.getState().stopWatching();
       }),
       eventBus.on('settings:changed', ({ isLowEndMode }) => {
@@ -61,14 +65,15 @@ export const explorerFeature: FeatureModule = {
         if (isLowEndMode) {
           void useExplorerStore.getState().stopWatching();
         } else if (rootPath && isTauriRuntime()) {
-          void useExplorerStore.getState().refreshAll();
+          void useExplorerStore.getState().startWatching();
+          void useExplorerStore.getState().refreshAll(true);
         }
       }),
     ];
 
     if (isTauriRuntime()) {
       void listen('fs:changed', () => {
-        void useExplorerStore.getState().refreshAll();
+        void useExplorerStore.getState().refreshAll(true);
       })
         .then((unlisten) => {
           disposers.push(unlisten);

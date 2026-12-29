@@ -21,6 +21,8 @@ const LAST_WORKSPACE_KEY = 'rpl_studio_last_workspace';
 const LOW_END_MODE_KEY = 'setting_low_end_mode';
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let isSelfEmittingWorkspaceOpened = false;
+let rootLoadSequence = 0;
 
 function isLowEndModeEnabled(): boolean {
   try {
@@ -103,6 +105,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
     },
 
     setRootPath: async (path) => {
+      const seq = ++rootLoadSequence;
       set({
         rootPath: path,
         rootName: extractBaseName(path),
@@ -118,6 +121,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
 
       try {
         const entries = await readDirectory(path);
+        if (seq !== rootLoadSequence) return;
         set({
           entriesByDir: { [path]: entries },
           isLoading: false,
@@ -127,7 +131,13 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
         } catch {
           // Ignore storage errors in restricted environments.
         }
-        eventBus.emit('workspace:opened', { path });
+
+        isSelfEmittingWorkspaceOpened = true;
+        try {
+          eventBus.emit('workspace:opened', { path });
+        } finally {
+          isSelfEmittingWorkspaceOpened = false;
+        }
 
         if (isTauriRuntime() && !isLowEndModeEnabled()) {
           void startWatchingDir(path).catch(() => {
@@ -135,11 +145,84 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
           });
         }
       } catch (err) {
+        if (seq !== rootLoadSequence) return;
         set({
           isLoading: false,
           errorMessage: formatError(err),
         });
       }
+    },
+
+    syncWorkspaceOpened: async (path) => {
+      if (isSelfEmittingWorkspaceOpened) return;
+
+      const state = get();
+      if (state.rootPath === path && state.entriesByDir[path] !== undefined) {
+        await get().refreshAll(true);
+        if (isTauriRuntime() && !isLowEndModeEnabled()) {
+          void startWatchingDir(path).catch(() => {
+            // Ignore watcher errors on unsupported platforms.
+          });
+        }
+        return;
+      }
+
+      const seq = ++rootLoadSequence;
+      set({
+        rootPath: path,
+        rootName: extractBaseName(path),
+        entriesByDir: {},
+        expandedPaths: {},
+        selectedPath: null,
+        clipboard: null,
+        renamingPath: null,
+        contextMenu: null,
+        isLoading: true,
+        errorMessage: null,
+      });
+
+      try {
+        const entries = await readDirectory(path);
+        if (seq !== rootLoadSequence) return;
+        set({
+          entriesByDir: { [path]: entries },
+          isLoading: false,
+        });
+        try {
+          localStorage.setItem(LAST_WORKSPACE_KEY, path);
+        } catch {
+          // Ignore storage errors in restricted environments.
+        }
+        if (isTauriRuntime() && !isLowEndModeEnabled()) {
+          void startWatchingDir(path).catch(() => {
+            // Watcher is best-effort (e.g. unsupported FS or mobile).
+          });
+        }
+      } catch (err) {
+        if (seq !== rootLoadSequence) return;
+        set({
+          isLoading: false,
+          errorMessage: formatError(err),
+        });
+      }
+    },
+
+    resetWorkspace: () => {
+      rootLoadSequence += 1;
+      set({
+        rootPath: null,
+        rootName: null,
+        entriesByDir: {},
+        expandedPaths: {},
+        selectedPath: null,
+        clipboard: null,
+        renamingPath: null,
+        contextMenu: null,
+        isLoading: false,
+        isDragOver: false,
+        errorMessage: null,
+        dialog: null,
+      });
     },
 
     restoreLastWorkspace: async () => {
@@ -166,7 +249,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
       }
     },
 
-    refreshAll: async () => {
+    refreshAll: async (silent = false) => {
       const { rootPath, expandedPaths } = get();
       if (!rootPath) return;
 
@@ -175,7 +258,9 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
         ...Object.keys(expandedPaths).filter((p) => expandedPaths[p]),
       ];
 
-      set({ isLoading: true, errorMessage: null });
+      if (!silent) {
+        set({ isLoading: true, errorMessage: null });
+      }
       try {
         const results = await Promise.all(
           dirsToRefresh.map(async (dir) => {
@@ -188,6 +273,9 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
           }),
         );
 
+        // Guard against stale refresh after switching/closing workspaces.
+        if (get().rootPath !== rootPath) return;
+
         const nextEntries: Record<string, FsEntry[]> = {};
         for (const item of results) {
           if (item) {
@@ -197,6 +285,7 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
 
         set({ entriesByDir: nextEntries, isLoading: false });
       } catch (err) {
+        if (get().rootPath !== rootPath) return;
         set({ isLoading: false, errorMessage: formatError(err) });
       }
     },
@@ -385,6 +474,16 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
     },
 
     setDragOver: (active) => set({ isDragOver: active }),
+
+    startWatching: async () => {
+      const { rootPath } = get();
+      if (!rootPath || !isTauriRuntime() || isLowEndModeEnabled()) return;
+      try {
+        await startWatchingDir(rootPath);
+      } catch {
+        // Ignore start errors on unsupported platforms.
+      }
+    },
 
     stopWatching: async () => {
       if (!isTauriRuntime()) return;
