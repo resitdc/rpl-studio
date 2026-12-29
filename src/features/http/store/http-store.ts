@@ -98,20 +98,35 @@ export const useHttpStore = create<HttpState>((set, get) => {
     setSidebarTab: (sidebarTab) => set({ sidebarTab }),
 
     setProjectPath: async (path) => {
+      const defaultEnv = [createKvRow('base_url', 'http://127.0.0.1:8000', true)];
       if (!path) {
         void get().disconnectWs();
-        set({ projectPath: '', collections: [] });
+        set({
+          projectPath: '',
+          collections: [],
+          envVars: defaultEnv,
+          response: null,
+          errorMessage: null,
+        });
         return;
       }
-      set({ projectPath: path });
+      // Reset workspace-scoped collections & env tokens immediately so previous project secrets never leak
+      set({
+        projectPath: path,
+        collections: [],
+        envVars: defaultEnv,
+        response: null,
+        errorMessage: null,
+      });
       try {
         const data = await loadHttpWorkspaceDataIpc(path);
+        if (get().projectPath !== path) return;
         set({
           collections: data.collections ?? [],
           envVars:
             data.envVars && data.envVars.length > 0
               ? data.envVars
-              : [createKvRow('base_url', 'http://127.0.0.1:8000', true)],
+              : defaultEnv,
         });
       } catch {
         // Ignore if file does not exist yet
@@ -121,12 +136,15 @@ export const useHttpStore = create<HttpState>((set, get) => {
     setMethod: (method) => set({ method }),
 
     setUrl: (url) =>
-      set((state) => ({
-        url,
-        queryParams: parseQueryParamsFromUrl(url),
-        pathVariables: syncPathVarsMap(url, state.pathVariables),
-        errorMessage: null,
-      })),
+      set((state) => {
+        const disabledParams = state.queryParams.filter((p) => !p.enabled);
+        return {
+          url,
+          queryParams: [...parseQueryParamsFromUrl(url), ...disabledParams],
+          pathVariables: syncPathVarsMap(url, state.pathVariables),
+          errorMessage: null,
+        };
+      }),
 
     setActiveRequestTab: (tab) => set({ activeRequestTab: tab }),
     setActiveResponseTab: (tab) => set({ activeResponseTab: tab }),
@@ -189,6 +207,15 @@ export const useHttpStore = create<HttpState>((set, get) => {
               createKvRow('Content-Type', 'application/json', true),
             ];
           }
+        } else {
+          // Remove stale application/json Content-Type when switching to Form-Data or None
+          nextHeaders = state.headers.filter(
+            (h) =>
+              !(
+                h.key.trim().toLowerCase() === 'content-type' &&
+                h.value.trim().toLowerCase() === 'application/json'
+              ),
+          );
         }
         return { bodyType, headers: nextHeaders };
       }),
@@ -390,18 +417,7 @@ export const useHttpStore = create<HttpState>((set, get) => {
       set({ wsStatus: 'connecting', errorMessage: null });
       try {
         await wsConnectIpc(resolvedUrl);
-        set((s) => ({
-          wsStatus: 'connected',
-          wsMessages: [
-            ...s.wsMessages,
-            {
-              id: nextWsId(),
-              direction: 'system',
-              text: `Terhubung ke ${resolvedUrl}`,
-              timestamp: Date.now(),
-            },
-          ],
-        }));
+        set({ wsStatus: 'connected' });
       } catch (err) {
         set({
           wsStatus: 'disconnected',
@@ -431,11 +447,11 @@ export const useHttpStore = create<HttpState>((set, get) => {
             ...s.wsMessages,
             {
               id: nextWsId(),
-              direction: 'out',
+              direction: 'out' as const,
               text,
               timestamp: Date.now(),
             },
-          ],
+          ].slice(-500),
         }));
       } catch (err) {
         set({ errorMessage: err instanceof Error ? err.message : String(err) });
@@ -452,11 +468,11 @@ export const useHttpStore = create<HttpState>((set, get) => {
               ...s.wsMessages,
               {
                 id: nextWsId(),
-                direction: 'system',
+                direction: 'system' as const,
                 text: message,
                 timestamp: Date.now(),
               },
-            ]
+            ].slice(-500)
           : s.wsMessages,
       })),
 
@@ -465,7 +481,7 @@ export const useHttpStore = create<HttpState>((set, get) => {
         wsMessages: [
           ...s.wsMessages,
           { id: nextWsId(), direction, text, timestamp },
-        ],
+        ].slice(-500),
       })),
   };
 });

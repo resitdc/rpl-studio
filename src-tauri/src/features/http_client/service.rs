@@ -61,7 +61,7 @@ pub async fn send_http_request(req: &HttpSendRequest) -> AppResult<HttpSendRespo
     }
 
     let started = Instant::now();
-    let response = builder
+    let mut response = builder
         .send()
         .await
         .map_err(|e| AppError::ExecutionFailed(format!("Request gagal: {e}")))?;
@@ -73,7 +73,7 @@ pub async fn send_http_request(req: &HttpSendRequest) -> AppResult<HttpSendRespo
         .unwrap_or("")
         .to_string();
 
-    let mut headers = HashMap::new();
+    let mut headers: HashMap<String, String> = HashMap::new();
     let mut content_type_is_json = false;
     for (k, v) in response.headers() {
         if let Ok(val) = v.to_str() {
@@ -81,23 +81,49 @@ pub async fn send_http_request(req: &HttpSendRequest) -> AppResult<HttpSendRespo
             if key.eq_ignore_ascii_case("content-type") && val.to_lowercase().contains("json") {
                 content_type_is_json = true;
             }
-            headers.insert(key, val.to_string());
+            let sep = if key.eq_ignore_ascii_case("set-cookie") {
+                "\n"
+            } else {
+                ", "
+            };
+            headers
+                .entry(key)
+                .and_modify(|existing| {
+                    existing.push_str(sep);
+                    existing.push_str(val);
+                })
+                .or_insert_with(|| val.to_string());
         }
     }
 
-    let raw_bytes = response
-        .bytes()
+    // Stream response chunks up to MAX_RESPONSE_BYTES so huge payloads never OOM the app
+    let mut raw_bytes: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|e| AppError::ExecutionFailed(format!("Gagal membaca response: {e}")))?;
+        .map_err(|e| AppError::ExecutionFailed(format!("Gagal membaca response: {e}")))?
+    {
+        if raw_bytes.len() >= MAX_RESPONSE_BYTES {
+            truncated = true;
+            break;
+        }
+        let remaining = MAX_RESPONSE_BYTES - raw_bytes.len();
+        if chunk.len() > remaining {
+            raw_bytes.extend_from_slice(&chunk[..remaining]);
+            truncated = true;
+            break;
+        }
+        raw_bytes.extend_from_slice(&chunk);
+    }
+
     let duration_ms = started.elapsed().as_millis() as u64;
     let size_bytes = raw_bytes.len();
 
-    let body_slice = if raw_bytes.len() > MAX_RESPONSE_BYTES {
-        &raw_bytes[..MAX_RESPONSE_BYTES]
-    } else {
-        &raw_bytes[..]
-    };
-    let raw_text = String::from_utf8_lossy(body_slice).into_owned();
+    let mut raw_text = String::from_utf8_lossy(&raw_bytes).into_owned();
+    if truncated {
+        raw_text.push_str("\n\n...[Response dipotong karena melebihi 10 MB]");
+    }
 
     let (body, is_json) = match serde_json::from_str::<serde_json::Value>(&raw_text) {
         Ok(val) => match serde_json::to_string_pretty(&val) {

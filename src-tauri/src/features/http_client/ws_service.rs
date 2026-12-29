@@ -116,6 +116,7 @@ impl WsClientState {
         });
 
         let mut read_shutdown = shutdown_rx;
+        let reader_stop_tx = shutdown_tx.clone();
         let app_for_read = app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
@@ -148,6 +149,7 @@ impl WsClientState {
                                 );
                             }
                             Some(Ok(Message::Close(_))) | None => {
+                                let _ = reader_stop_tx.send(true);
                                 let _ = app_for_read.emit(
                                     "http:ws:status",
                                     WsStatusEvent {
@@ -158,6 +160,7 @@ impl WsClientState {
                                 break;
                             }
                             Some(Err(err)) => {
+                                let _ = reader_stop_tx.send(true);
                                 let _ = app_for_read.emit(
                                     "http:ws:status",
                                     WsStatusEvent {

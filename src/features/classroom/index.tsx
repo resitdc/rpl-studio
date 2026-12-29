@@ -42,9 +42,6 @@ export const classroomFeature: FeatureModule = {
       eventBus.on('identity:updated', (identity) => {
         useClassroomStore.getState().setIdentity(identity);
       }),
-      eventBus.on('rakoda:executed', ({ output }) => {
-        useClassroomStore.getState().broadcastTerminalOutput(output);
-      }),
       eventBus.on('terminal:write', ({ text }) => {
         const state = useClassroomStore.getState();
         if (state.status === 'connected' && state.isHost) {

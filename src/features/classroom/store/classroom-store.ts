@@ -123,7 +123,17 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
   setCustomRoomInput: (customRoomInput) => set({ customRoomInput, errorMessage: null }),
   setChatInput: (chatInput) => set({ chatInput }),
   setPendingAttachment: (pendingAttachment) => set({ pendingAttachment }),
-  setProjectPath: (projectPath) => set({ projectPath }),
+  setProjectPath: (projectPath) => {
+    const prev = get();
+    if (
+      prev.status !== 'disconnected' &&
+      prev.projectPath &&
+      prev.projectPath !== projectPath
+    ) {
+      void prev.disconnect();
+    }
+    set({ projectPath });
+  },
   setIdentity: (identity) => set({ identity }),
   clearError: () => set({ errorMessage: null }),
 
@@ -572,7 +582,17 @@ export const useClassroomStore = create<ClassroomState>((set, get) => ({
     }
   },
 
-  handleStudentsUpdated: (students) => set({ students }),
+  handleStudentsUpdated: (students) =>
+    set((state) => {
+      const activeUuids = new Set(students.map((st) => st.uuid));
+      const nextCursors: typeof state.peerCursors = {};
+      for (const [uuid, cursor] of Object.entries(state.peerCursors)) {
+        if (activeUuids.has(uuid)) {
+          nextCursors[uuid] = cursor;
+        }
+      }
+      return { students, peerCursors: nextCursors };
+    }),
 
   handleReconnectingEvent: (attempt) =>
     set({ reconnectingAttempt: attempt }),

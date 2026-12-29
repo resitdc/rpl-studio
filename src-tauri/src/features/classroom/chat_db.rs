@@ -21,7 +21,9 @@ fn open_chat_db(project_path: &str) -> AppResult<Connection> {
         .map_err(|e| AppError::Internal(format!("Gagal membuka chat.db: {e}")))?;
 
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS messages (
+        "PRAGMA journal_mode = WAL;
+         PRAGMA busy_timeout = 5000;
+         CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             room_code TEXT NOT NULL,
             uuid TEXT NOT NULL,
@@ -40,6 +42,10 @@ fn open_chat_db(project_path: &str) -> AppResult<Connection> {
     Ok(conn)
 }
 
+fn normalize_room_code(room_code: &str) -> String {
+    room_code.trim().to_ascii_uppercase()
+}
+
 pub fn save_chat_message(
     project_path: &str,
     room_code: &str,
@@ -48,13 +54,14 @@ pub fn save_chat_message(
     if project_path.trim().is_empty() {
         return Ok(());
     }
+    let norm_code = normalize_room_code(room_code);
     let conn = open_chat_db(project_path)?;
     let ts = packet.timestamp.unwrap_or_else(current_epoch_ms) as i64;
     conn.execute(
         "INSERT INTO messages (room_code, uuid, name, avatar, text, file_name, file_base64, is_mine, timestamp)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
-            room_code,
+            norm_code,
             packet.uuid,
             packet.name,
             packet.avatar,
@@ -73,19 +80,24 @@ pub fn load_chat_history(project_path: &str, room_code: &str) -> AppResult<Vec<C
     if project_path.trim().is_empty() {
         return Ok(Vec::new());
     }
+    let norm_code = normalize_room_code(room_code);
     let conn = open_chat_db(project_path)?;
     let mut stmt = conn
         .prepare(
             "SELECT uuid, name, avatar, text, file_name, file_base64, is_mine, timestamp
-             FROM messages
-             WHERE room_code = ?1
-             ORDER BY id ASC
-             LIMIT 300",
+             FROM (
+                 SELECT id, uuid, name, avatar, text, file_name, file_base64, is_mine, timestamp
+                 FROM messages
+                 WHERE UPPER(room_code) = ?1
+                 ORDER BY id DESC
+                 LIMIT 300
+             )
+             ORDER BY id ASC",
         )
         .map_err(|e| AppError::Internal(format!("Gagal query riwayat chat: {e}")))?;
 
     let rows = stmt
-        .query_map(params![room_code], |row| {
+        .query_map(params![norm_code], |row| {
             let is_mine_int: i64 = row.get(6)?;
             let ts: i64 = row.get(7)?;
             Ok(ClassroomPacket {

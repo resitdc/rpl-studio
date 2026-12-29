@@ -31,6 +31,14 @@ export function parseQueryParamsFromUrl(url: string): KeyValueRow[] {
   return rows;
 }
 
+function encodeQuerySegmentPreservingEnv(raw: string): string {
+  // Keep `{{var}}` environment placeholders unencoded so send-time interpolation works.
+  return raw
+    .split(/(\{\{[^{}]+\}\})/g)
+    .map((part) => (/^\{\{[^{}]+\}\}$/.test(part) ? part : encodeURIComponent(part)))
+    .join('');
+}
+
 export function applyQueryParamsToUrl(
   url: string,
   params: KeyValueRow[],
@@ -41,7 +49,7 @@ export function applyQueryParamsToUrl(
   const qs = active
     .map(
       (p) =>
-        `${encodeURIComponent(p.key.trim())}=${encodeURIComponent(p.value)}`,
+        `${encodeQuerySegmentPreservingEnv(p.key.trim())}=${encodeQuerySegmentPreservingEnv(p.value)}`,
     )
     .join('&');
   return `${base}?${qs}`;
