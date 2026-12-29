@@ -150,8 +150,12 @@ export function BrowserWorkspace() {
         height: Math.round(rect.height),
         viewportHeight: window.innerHeight,
         forceNavigate,
-      }).catch(() => {
-        setNativeUnavailable(true);
+      }).catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        // Only fall back to iframe when native child WebView is genuinely unsupported on this platform.
+        if (/not_supported|not supported|tidak didukung|mobile/i.test(msg)) {
+          setNativeUnavailable(true);
+        }
       });
     };
 

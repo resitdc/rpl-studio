@@ -91,7 +91,7 @@ function snapshotCookies(){
   if(!document.cookie)return out;
   document.cookie.split(';').forEach(function(p){
     var idx=p.indexOf('=');
-    if(idx>0){var k=p.slice(0,idx).trim();var v=p.slice(idx+1).trim();if(k)out[k]=decodeURIComponent(v);}
+    if(idx>0){var k=p.slice(0,idx).trim();var v=p.slice(idx+1).trim();if(k){try{out[k]=decodeURIComponent(v);}catch(_){out[k]=v;}}}
   });
   return out;
 }
@@ -146,6 +146,29 @@ enum RunningBackend {
     },
 }
 
+impl Drop for RunningBackend {
+    fn drop(&mut self) {
+        match self {
+            RunningBackend::Static { shutdown_tx } => {
+                if let Some(tx) = shutdown_tx.take() {
+                    let _ = tx.send(());
+                }
+            }
+            #[cfg(desktop)]
+            RunningBackend::Php {
+                child,
+                proxy_shutdown_tx,
+            } => {
+                if let Some(tx) = proxy_shutdown_tx.take() {
+                    let _ = tx.send(());
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
 struct ActiveServer {
     kind: String,
     port: u16,
@@ -173,10 +196,21 @@ impl LocalServerState {
     }
 
     pub fn status(&self) -> AppResult<LocalServerStatus> {
-        let guard = self
+        let mut guard = self
             .active
             .lock()
             .map_err(|_| AppError::Internal("Server state lock poisoned".into()))?;
+
+        #[cfg(desktop)]
+        if let Some(active) = guard.as_mut() {
+            if let RunningBackend::Php { ref mut child, .. } = active.backend {
+                if let Ok(Some(_)) = child.try_wait() {
+                    // PHP child exited unexpectedly; clean up proxy and report stopped.
+                    guard.take();
+                }
+            }
+        }
+
         match guard.as_ref() {
             Some(s) => Ok(LocalServerStatus {
                 is_running: true,
@@ -203,24 +237,8 @@ impl LocalServerState {
             .lock()
             .map_err(|_| AppError::Internal("Server state lock poisoned".into()))?;
         if let Some(active) = guard.take() {
-            match active.backend {
-                RunningBackend::Static { mut shutdown_tx } => {
-                    if let Some(tx) = shutdown_tx.take() {
-                        let _ = tx.send(());
-                    }
-                }
-                #[cfg(desktop)]
-                RunningBackend::Php {
-                    mut child,
-                    mut proxy_shutdown_tx,
-                } => {
-                    if let Some(tx) = proxy_shutdown_tx.take() {
-                        let _ = tx.send(());
-                    }
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-            }
+            // Drop impl on RunningBackend signals shutdown_tx and kills + reaps PHP child
+            drop(active);
         }
         Ok(LocalServerStatus {
             is_running: false,
@@ -310,15 +328,15 @@ impl LocalServerState {
         app_data_dir: &Path,
         req: &StartPhpServerRequest,
     ) -> AppResult<LocalServerStatus> {
-        #[cfg(not(desktop))]
+        #[cfg(any(not(desktop), feature = "playstore"))]
         {
             let _ = (app_data_dir, req);
             return Err(AppError::NotSupported(
-                "PHP built-in server tersedia pada versi Desktop.".into(),
+                "PHP built-in server tidak tersedia pada edisi ini.".into(),
             ));
         }
 
-        #[cfg(desktop)]
+        #[cfg(all(desktop, not(feature = "playstore")))]
         {
             self.stop()?;
 
@@ -417,7 +435,13 @@ impl LocalServerState {
                                 Ok((stream, _)) => {
                                     let c = client.clone();
                                     tokio::spawn(async move {
-                                        let _ = handle_php_proxy_connection(stream, internal_php_port, &c).await;
+                                        let _ = handle_php_proxy_connection(
+                                            stream,
+                                            internal_php_port,
+                                            public_port,
+                                            &c,
+                                        )
+                                        .await;
                                     });
                                 }
                                 Err(_) => break,
@@ -571,11 +595,51 @@ fn detect_local_ip() -> String {
 }
 
 #[cfg(desktop)]
-async fn read_raw_http_request(stream: &mut TcpStream) -> std::io::Result<Option<Vec<u8>>> {
+enum RawHttpRead {
+    Empty,
+    PayloadTooLarge,
+    Request {
+        header_text: String,
+        body: Vec<u8>,
+    },
+}
+
+#[cfg(desktop)]
+fn decode_chunked_body(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    loop {
+        let crlf_rel = raw[pos..].windows(2).position(|w| w == b"\r\n")?;
+        let size_line = std::str::from_utf8(&raw[pos..pos + crlf_rel]).ok()?;
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_size = usize::from_str_radix(size_hex, 16).ok()?;
+        pos += crlf_rel + 2;
+        if chunk_size == 0 {
+            // Expect final CRLF (or trailers ending in CRLFCRLF)
+            if raw[pos..].starts_with(b"\r\n") || raw[pos..].windows(4).any(|w| w == b"\r\n\r\n") {
+                return Some(out);
+            }
+            return None;
+        }
+        if pos + chunk_size + 2 > raw.len() {
+            return None;
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_size]);
+        pos += chunk_size + 2;
+        if out.len() > MAX_HTTP_BODY_BYTES {
+            return Some(out);
+        }
+    }
+}
+
+#[cfg(desktop)]
+async fn read_raw_http_request(stream: &mut TcpStream) -> std::io::Result<RawHttpRead> {
     let mut data = Vec::new();
     let mut chunk = [0u8; 8192];
     let mut header_end: Option<usize> = None;
     let mut content_length: usize = 0;
+    let mut is_chunked = false;
+    let mut sent_continue = false;
 
     loop {
         let read_res = tokio::time::timeout(
@@ -595,18 +659,44 @@ async fn read_raw_http_request(stream: &mut TcpStream) -> std::io::Result<Option
             if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
                 header_end = Some(pos + 4);
                 let header_str = String::from_utf8_lossy(&data[..pos]);
+                let mut wants_continue = false;
                 for line in header_str.lines().skip(1) {
                     if let Some((k, v)) = line.split_once(':') {
-                        if k.trim().eq_ignore_ascii_case("content-length") {
-                            content_length = v.trim().parse::<usize>().unwrap_or(0);
+                        let key = k.trim();
+                        let val = v.trim();
+                        if key.eq_ignore_ascii_case("content-length") {
+                            content_length = val.parse::<usize>().unwrap_or(0);
+                        } else if key.eq_ignore_ascii_case("transfer-encoding")
+                            && val.to_ascii_lowercase().contains("chunked")
+                        {
+                            is_chunked = true;
+                        } else if key.eq_ignore_ascii_case("expect")
+                            && val.to_ascii_lowercase().contains("100-continue")
+                        {
+                            wants_continue = true;
                         }
                     }
+                }
+                if content_length > MAX_HTTP_BODY_BYTES {
+                    return Ok(RawHttpRead::PayloadTooLarge);
+                }
+                if wants_continue && !sent_continue {
+                    sent_continue = true;
+                    let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
+                    let _ = stream.flush().await;
                 }
             }
         }
 
         if let Some(end) = header_end {
-            if data.len() >= end + content_length || data.len() >= MAX_HTTP_BODY_BYTES {
+            if is_chunked {
+                if data.len() - end > MAX_HTTP_BODY_BYTES + 65536 {
+                    return Ok(RawHttpRead::PayloadTooLarge);
+                }
+                if decode_chunked_body(&data[end..]).is_some() {
+                    break;
+                }
+            } else if data.len() >= end + content_length {
                 break;
             }
         } else if data.len() >= 65536 {
@@ -615,27 +705,47 @@ async fn read_raw_http_request(stream: &mut TcpStream) -> std::io::Result<Option
     }
 
     if data.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(data))
+        return Ok(RawHttpRead::Empty);
     }
+    let Some(end) = header_end else {
+        return Ok(RawHttpRead::Empty);
+    };
+    let header_text = String::from_utf8_lossy(&data[..end - 4]).into_owned();
+    let body = if is_chunked {
+        match decode_chunked_body(&data[end..]) {
+            Some(decoded) if decoded.len() <= MAX_HTTP_BODY_BYTES => decoded,
+            Some(_) => return Ok(RawHttpRead::PayloadTooLarge),
+            None => Vec::new(),
+        }
+    } else {
+        let take = content_length.min(data.len().saturating_sub(end));
+        data[end..end + take].to_vec()
+    };
+    Ok(RawHttpRead::Request { header_text, body })
 }
 
 #[cfg(desktop)]
 async fn handle_php_proxy_connection(
     mut stream: TcpStream,
     php_port: u16,
+    public_port: u16,
     client: &reqwest::Client,
 ) -> std::io::Result<()> {
-    let Some(raw) = read_raw_http_request(&mut stream).await? else {
-        return Ok(());
+    let (header_text, body_bytes) = match read_raw_http_request(&mut stream).await? {
+        RawHttpRead::Empty => return Ok(()),
+        RawHttpRead::PayloadTooLarge => {
+            return write_http_response(
+                &mut stream,
+                413,
+                "Payload Too Large",
+                "text/plain; charset=utf-8",
+                b"413 Payload Too Large (max 16 MB)",
+                false,
+            )
+            .await;
+        }
+        RawHttpRead::Request { header_text, body } => (header_text, body),
     };
-    let Some(header_pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return Ok(());
-    };
-
-    let header_text = String::from_utf8_lossy(&raw[..header_pos]);
-    let body_bytes = raw[header_pos + 4..].to_vec();
 
     let mut lines = header_text.lines();
     let first_line = lines.next().unwrap_or("");
@@ -645,18 +755,30 @@ async fn handle_php_proxy_connection(
 
     let method = reqwest::Method::from_bytes(method_str.as_bytes()).unwrap_or(reqwest::Method::GET);
     let url = format!("http://127.0.0.1:{php_port}{target}");
+    let mut incoming_host: Option<String> = None;
 
     let mut req_builder = client.request(method, &url);
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim();
             let val = v.trim();
-            if key.eq_ignore_ascii_case("accept-encoding") || key.eq_ignore_ascii_case("connection") {
+            if key.eq_ignore_ascii_case("host") {
+                incoming_host = Some(val.to_string());
+            }
+            if key.eq_ignore_ascii_case("accept-encoding")
+                || key.eq_ignore_ascii_case("connection")
+                || key.eq_ignore_ascii_case("transfer-encoding")
+                || key.eq_ignore_ascii_case("content-length")
+                || key.eq_ignore_ascii_case("expect")
+            {
                 continue;
             }
             req_builder = req_builder.header(key, val);
         }
     }
+    // Always request uncompressed upstream responses so HTML DevTools injection & header
+    // stripping never return raw gzip bytes to the browser.
+    req_builder = req_builder.header("Accept-Encoding", "identity");
     if !body_bytes.is_empty() {
         req_builder = req_builder.body(body_bytes);
     }
@@ -679,13 +801,27 @@ async fn handle_php_proxy_connection(
 
     let status_code = resp.status().as_u16();
     let reason = resp.status().canonical_reason().unwrap_or("OK");
+    let public_host = incoming_host.unwrap_or_else(|| format!("127.0.0.1:{public_port}"));
+    let internal_prefix_ip = format!("http://127.0.0.1:{php_port}");
+    let internal_prefix_lh = format!("http://localhost:{php_port}");
+    let public_prefix = format!("http://{public_host}");
+
     let raw_headers: Vec<(String, String)> = resp
         .headers()
         .iter()
         .filter_map(|(k, v)| {
-            v.to_str()
-                .ok()
-                .map(|val| (k.as_str().to_string(), val.to_string()))
+            v.to_str().ok().map(|val| {
+                let name = k.as_str().to_string();
+                let mut value = val.to_string();
+                if name.eq_ignore_ascii_case("location") {
+                    if value.starts_with(&internal_prefix_ip) {
+                        value = value.replacen(&internal_prefix_ip, &public_prefix, 1);
+                    } else if value.starts_with(&internal_prefix_lh) {
+                        value = value.replacen(&internal_prefix_lh, &public_prefix, 1);
+                    }
+                }
+                (name, value)
+            })
         })
         .collect();
     let is_html = raw_headers
@@ -720,6 +856,36 @@ async fn handle_php_proxy_connection(
     stream.flush().await
 }
 
+fn parse_byte_range(header_val: &str, total_len: u64) -> Option<(u64, u64)> {
+    if total_len == 0 {
+        return None;
+    }
+    let spec = header_val.trim().strip_prefix("bytes=")?;
+    let first = spec.split(',').next()?.trim();
+    let (start_s, end_s) = first.split_once('-')?;
+    if start_s.is_empty() {
+        let suffix: u64 = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return Some((start, total_len - 1));
+    }
+    let start: u64 = start_s.parse().ok()?;
+    if start >= total_len {
+        return None;
+    }
+    let end = if end_s.is_empty() {
+        total_len - 1
+    } else {
+        end_s.parse::<u64>().ok()?.min(total_len - 1)
+    };
+    if start > end {
+        return None;
+    }
+    Some((start, end))
+}
+
 async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::Result<()> {
     let mut buf = [0u8; 8192];
     let n = match tokio::time::timeout(
@@ -733,10 +899,23 @@ async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::
     };
 
     let req_text = String::from_utf8_lossy(&buf[..n]);
-    let first_line = req_text.lines().next().unwrap_or("");
+    let mut lines = req_text.lines();
+    let first_line = lines.next().unwrap_or("");
     let mut parts = first_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let raw_target = parts.next().unwrap_or("/");
+
+    let mut range_header: Option<String> = None;
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("range") {
+                range_header = Some(v.trim().to_string());
+            }
+        }
+    }
 
     if method != "GET" && method != "HEAD" {
         return write_http_response(
@@ -753,24 +932,8 @@ async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::
     let path_only = raw_target.split('?').next().unwrap_or("/");
     let decoded = percent_decode(path_only);
 
-    if decoded.contains("..") {
-        return write_http_response(
-            &mut stream,
-            403,
-            "Forbidden",
-            "text/plain",
-            b"403 Forbidden",
-            false,
-        )
-        .await;
-    }
-
     let rel_str = decoded.trim_start_matches('/');
-    let rel_path = if rel_str.is_empty() {
-        PathBuf::from("index.html")
-    } else {
-        PathBuf::from(rel_str)
-    };
+    let rel_path = PathBuf::from(rel_str);
 
     if rel_path
         .components()
@@ -787,9 +950,21 @@ async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::
         .await;
     }
 
-    let mut target_file = root.join(&rel_path);
+    let mut target_file = if rel_str.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(&rel_path)
+    };
     if target_file.is_dir() {
-        target_file = target_file.join("index.html");
+        let html_idx = target_file.join("index.html");
+        let htm_idx = target_file.join("index.htm");
+        target_file = if html_idx.is_file() {
+            html_idx
+        } else if htm_idx.is_file() {
+            htm_idx
+        } else {
+            html_idx
+        };
     }
 
     if !target_file.is_file() {
@@ -804,6 +979,21 @@ async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::
         .await;
     }
 
+    // Prevent symlink escapes outside the served project root
+    if let (Ok(canon_root), Ok(canon_target)) = (fs::canonicalize(root), fs::canonicalize(&target_file)) {
+        if !canon_target.starts_with(&canon_root) {
+            return write_http_response(
+                &mut stream,
+                403,
+                "Forbidden",
+                "text/plain",
+                b"403 Forbidden",
+                false,
+            )
+            .await;
+        }
+    }
+
     let ext = target_file
         .extension()
         .and_then(|e| e.to_str())
@@ -811,7 +1001,72 @@ async fn handle_http_connection(mut stream: TcpStream, root: &Path) -> std::io::
         .unwrap_or_default();
     let content_type = mime_for_ext(&ext);
 
-    let mut body = match fs::read(&target_file) {
+    let meta = match tokio::fs::metadata(&target_file).await {
+        Ok(m) => m,
+        Err(_) => {
+            return write_http_response(
+                &mut stream,
+                500,
+                "Internal Server Error",
+                "text/plain",
+                b"500 Internal Server Error",
+                false,
+            )
+            .await;
+        }
+    };
+    let file_len = meta.len();
+
+    // Support HTTP Range (206 Partial Content) for non-HTML assets (video/audio/media seeking)
+    if ext != "html" && ext != "htm" {
+        if let Some(ref rh) = range_header {
+            if let Some((start, end)) = parse_byte_range(rh, file_len) {
+                let slice_len = (end - start + 1) as usize;
+                let max_chunk = slice_len.min(32 * 1024 * 1024);
+                let actual_end = start + max_chunk as u64 - 1;
+                if let Ok(mut file) = tokio::fs::File::open(&target_file).await {
+                    use tokio::io::AsyncSeekExt;
+                    if file.seek(std::io::SeekFrom::Start(start)).await.is_ok() {
+                        let mut slice = vec![0u8; max_chunk];
+                        if tokio::io::AsyncReadExt::read_exact(&mut file, &mut slice)
+                            .await
+                            .is_ok()
+                        {
+                            let header = format!(
+                                "HTTP/1.1 206 Partial Content\r\n\
+                                 Content-Type: {content_type}\r\n\
+                                 Content-Length: {}\r\n\
+                                 Content-Range: bytes {start}-{actual_end}/{file_len}\r\n\
+                                 Accept-Ranges: bytes\r\n\
+                                 Access-Control-Allow-Origin: *\r\n\
+                                 Connection: close\r\n\r\n",
+                                slice.len()
+                            );
+                            stream.write_all(header.as_bytes()).await?;
+                            if method != "HEAD" {
+                                stream.write_all(&slice).await?;
+                            }
+                            return stream.flush().await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if file_len > 128 * 1024 * 1024 {
+        return write_http_response(
+            &mut stream,
+            413,
+            "Payload Too Large",
+            "text/plain; charset=utf-8",
+            b"413 File exceeds 128 MB static server limit",
+            false,
+        )
+        .await;
+    }
+
+    let mut body = match tokio::fs::read(&target_file).await {
         Ok(b) => b,
         Err(_) => {
             return write_http_response(
@@ -872,6 +1127,7 @@ async fn write_http_response(
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
+         Accept-Ranges: bytes\r\n\
          Access-Control-Allow-Origin: *\r\n\
          Cache-Control: no-cache, no-store, must-revalidate\r\n\
          Connection: close\r\n\r\n",
@@ -909,18 +1165,27 @@ fn mime_for_ext(ext: &str) -> &'static str {
         "html" | "htm" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" => "application/javascript; charset=utf-8",
-        "json" => "application/json; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "avif" => "image/avif",
         "ico" => "image/x-icon",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "m4a" => "audio/mp4",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
         "ttf" => "font/ttf",
+        "otf" => "font/otf",
         "wasm" => "application/wasm",
         "pdf" => "application/pdf",
+        "csv" => "text/csv; charset=utf-8",
         "xml" => "application/xml; charset=utf-8",
         "txt" | "md" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",

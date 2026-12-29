@@ -13,7 +13,25 @@ use crate::core::error::{AppError, AppResult};
 #[cfg(desktop)]
 pub const EMBEDDED_BROWSER_LABEL: &str = "rpl-embedded-browser";
 #[cfg(any(desktop, test))]
-const DEVTOOLS_TITLE_PREFIX: &str = "__RPL_DT__:";
+const DEVTOOLS_TITLE_PREFIX_PLACEHOLDER: &str = "__RPL_DT__:";
+
+#[cfg(any(desktop, test))]
+fn devtools_title_prefix() -> &'static str {
+    static PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        format!("__RPL_DT_{pid:x}_{nanos:x}__:")
+    })
+}
+
+#[cfg(any(desktop, test))]
+fn is_allowed_embedded_navigation(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "about" | "blob" | "data")
+}
 
 /// Lightweight DevTools bridge injected into every page loaded inside the embedded
 /// native browser (`rpl-embedded-browser`). Uses an in-process title-channel queue so
@@ -97,7 +115,9 @@ const NATIVE_DEVTOOLS_BRIDGE_SCRIPT: &str = r#"
         if (idx > 0) {
           var k = part.slice(0, idx).trim();
           var v = part.slice(idx + 1).trim();
-          if (k) out[k] = decodeURIComponent(v);
+          if (k) {
+            try { out[k] = decodeURIComponent(v); } catch (_) { out[k] = v; }
+          }
         }
       });
     } catch (_) {}
@@ -120,8 +140,9 @@ const NATIVE_DEVTOOLS_BRIDGE_SCRIPT: &str = r#"
       var html = '';
       if (document.documentElement) {
         html = document.documentElement.outerHTML || '';
-        if (html.length > 120000) {
-          html = html.slice(0, 120000);
+        // Keep payload well under WebView2/WebKitGTK document.title truncation limits
+        if (html.length > 12000) {
+          html = html.slice(0, 12000) + '\n<!-- truncated -->';
         }
       }
       send('snapshot', {
@@ -308,7 +329,7 @@ const NATIVE_DEVTOOLS_BRIDGE_SCRIPT: &str = r#"
 
 #[cfg(any(desktop, test))]
 pub fn parse_devtools_title_message(title: &str) -> Option<serde_json::Value> {
-    let json_str = title.strip_prefix(DEVTOOLS_TITLE_PREFIX)?;
+    let json_str = title.strip_prefix(devtools_title_prefix())?;
     serde_json::from_str::<serde_json::Value>(json_str).ok()
 }
 
@@ -438,17 +459,25 @@ impl EmbeddedBrowserState {
             let last_url_for_nav = Arc::clone(&self.last_url);
             let last_url_for_load = Arc::clone(&self.last_url);
 
+            let init_script = NATIVE_DEVTOOLS_BRIDGE_SCRIPT.replace(
+                DEVTOOLS_TITLE_PREFIX_PLACEHOLDER,
+                devtools_title_prefix(),
+            );
+
             let builder = tauri::webview::WebviewBuilder::new(
                 EMBEDDED_BROWSER_LABEL,
                 WebviewUrl::External(parsed),
             )
-            .initialization_script(NATIVE_DEVTOOLS_BRIDGE_SCRIPT)
+            .initialization_script(&init_script)
             .on_document_title_changed(move |_wv, title| {
                 if let Some(payload) = parse_devtools_title_message(&title) {
                     let _ = app_for_dt.emit("browser:native:devtools", payload);
                 }
             })
             .on_navigation(move |nav_url| {
+                if !is_allowed_embedded_navigation(nav_url) {
+                    return false;
+                }
                 let url_str = nav_url.as_str().to_string();
                 if url_str.starts_with("http://") || url_str.starts_with("https://") {
                     if let Ok(mut guard) = last_url_for_nav.lock() {
@@ -473,9 +502,11 @@ impl EmbeddedBrowserState {
                 }
             })
             .on_new_window(move |target_url, _features| {
-                // Keep target="_blank" links inside the same embedded browser
-                if let Some(wv) = app_for_newwin.get_webview(EMBEDDED_BROWSER_LABEL) {
-                    let _ = wv.navigate(target_url);
+                // Keep http/https target="_blank" links inside the same embedded browser; block internal schemes
+                if matches!(target_url.scheme(), "http" | "https") {
+                    if let Some(wv) = app_for_newwin.get_webview(EMBEDDED_BROWSER_LABEL) {
+                        let _ = wv.navigate(target_url);
+                    }
                 }
                 tauri::webview::NewWindowResponse::Deny
             });
@@ -593,11 +624,23 @@ mod tests {
     #[test]
     fn parses_native_devtools_title_messages_and_ignores_normal_titles() {
         assert!(parse_devtools_title_message("resitdc.id - Story Engineered").is_none());
-        let parsed = parse_devtools_title_message(
-            r#"__RPL_DT__:{"kind":"snapshot","payload":{"html":"<html><body>ok</body></html>"}}"#,
+        // Static spoofed prefix without runtime nonce must be rejected
+        assert!(parse_devtools_title_message(
+            r#"__RPL_DT__:{"kind":"snapshot","payload":{"html":"spoofed"}}"#
         )
-        .expect("should parse devtools payload");
+        .is_none());
+        let valid = format!(
+            r#"{}{{"kind":"snapshot","payload":{{"html":"<html><body>ok</body></html>"}}}}"#,
+            devtools_title_prefix()
+        );
+        let parsed = parse_devtools_title_message(&valid).expect("should parse devtools payload");
         assert_eq!(parsed["kind"], "snapshot");
         assert_eq!(parsed["payload"]["html"], "<html><body>ok</body></html>");
+
+        // Navigation allowlist blocks internal schemes
+        assert!(is_allowed_embedded_navigation(&Url::parse("https://example.com").unwrap()));
+        assert!(is_allowed_embedded_navigation(&Url::parse("http://127.0.0.1:8080").unwrap()));
+        assert!(!is_allowed_embedded_navigation(&Url::parse("tauri://localhost").unwrap()));
+        assert!(!is_allowed_embedded_navigation(&Url::parse("file:///etc/passwd").unwrap()));
     }
 }
