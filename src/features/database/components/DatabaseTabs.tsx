@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Code2,
   Download,
   Info,
+  Lightbulb,
   Pencil,
   Play,
   Plus,
@@ -17,10 +19,17 @@ import {
   Table2,
   Terminal,
   Trash2,
+  Wand2,
 } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { tableKey, useDatabaseStore } from '../store/database-store';
 import type { ColumnInfo, DbTab } from '../types/database.types';
+import {
+  analyzeSqlQuery,
+  diagnoseRuntimeSqlError,
+  type SqlDiagnostic,
+  type SqlSchemaContext,
+} from '../utils/sql-diagnostics';
 import styles from './DatabaseWorkspace.module.scss';
 
 const SqlMonacoPane = lazy(() => import('./SqlMonacoPane'));
@@ -424,32 +433,161 @@ function TableDataTabView({ tab }: { tab: DbTab }) {
   );
 }
 
+function SqlDiagnosticCard({
+  diag,
+  onJump,
+  onApplyFix,
+}: {
+  diag: SqlDiagnostic;
+  onJump: (line: number, column: number) => void;
+  onApplyFix: (replacementSql: string) => void;
+}) {
+  const isWarning = diag.severity === 'warning';
+  return (
+    <div
+      className={cn(
+        styles.sqlDiagCard,
+        isWarning ? styles.sqlDiagWarning : styles.sqlDiagError,
+      )}
+      role={isWarning ? 'status' : 'alert'}
+    >
+      <div className={styles.sqlDiagHeader}>
+        <div className={styles.sqlDiagTitleGroup}>
+          {isWarning ? (
+            <AlertTriangle size={15} className={styles.sqlDiagWarnIcon} />
+          ) : (
+            <AlertCircle size={15} className={styles.sqlDiagErrIcon} />
+          )}
+          <span className={styles.sqlDiagCategory}>{diag.category}</span>
+          <strong className={styles.sqlDiagTitle}>{diag.title}</strong>
+        </div>
+        <button
+          type="button"
+          className={styles.sqlDiagLocBtn}
+          title="Lompat ke posisi error di SQL Editor"
+          onClick={() => onJump(diag.startLine, diag.startColumn)}
+        >
+          Baris {diag.startLine}, Kolom {diag.startColumn}
+        </button>
+      </div>
+
+      <p className={styles.sqlDiagMessage}>{diag.message}</p>
+
+      <div className={styles.sqlDiagSuggestionBox}>
+        <Lightbulb size={13} className={styles.sqlDiagBulbIcon} />
+        <div className={styles.sqlDiagSuggestionContent}>
+          <span className={styles.sqlDiagSuggestionLabel}>Saran Perbaikan: </span>
+          <span>{diag.suggestion}</span>
+        </div>
+      </div>
+
+      {diag.exampleSql ? (
+        <pre className={styles.sqlDiagExample}>{diag.exampleSql}</pre>
+      ) : null}
+
+      {diag.quickFix ? (
+        <div className={styles.sqlDiagActions}>
+          <button
+            type="button"
+            className={styles.sqlDiagQuickFixBtn}
+            onClick={() => onApplyFix(diag.quickFix!.replacementSql)}
+          >
+            <Wand2 size={12} />
+            <span>Terapkan Perbaikan: {diag.quickFix.label}</span>
+          </button>
+        </div>
+      ) : null}
+
+      {diag.rawError ? (
+        <div className={styles.sqlDiagRaw}>
+          <span className={styles.sqlDiagRawLabel}>Detail asli engine:</span>{' '}
+          <code>{diag.rawError}</code>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function SqlEditorTabView({ tab }: { tab: DbTab }) {
+  const connections = useDatabaseStore((s) => s.connections);
   const tablesByKey = useDatabaseStore((s) => s.tablesByKey);
   const columnsByTableKey = useDatabaseStore((s) => s.columnsByTableKey);
   const updateSqlText = useDatabaseStore((s) => s.updateSqlText);
   const runSqlEditorTab = useDatabaseStore((s) => s.runSqlEditorTab);
   const openCellPreview = useDatabaseStore((s) => s.openCellPreview);
 
+  const [focusLocation, setFocusLocation] = useState<{
+    line: number;
+    column: number;
+    nonce: number;
+  } | null>(null);
+
   const sql = tab.sqlText ?? '';
 
-  const suggestions = useMemo(() => {
-    const tables = tablesByKey[tableKey(tab.connectionId, tab.database, tab.schema)] ?? [];
-    const cols = new Set<string>();
+  const schemaCtx = useMemo<SqlSchemaContext>(() => {
+    const engine =
+      connections.find((c) => c.id === tab.connectionId)?.engine ?? 'sqlite';
+    const tables =
+      tablesByKey[tableKey(tab.connectionId, tab.database, tab.schema)] ?? [];
+    const columnsByTable: Record<string, string[]> = {};
     const prefix = `${tab.connectionId}::${tab.database}::${tab.schema ?? ''}::`;
     for (const [k, list] of Object.entries(columnsByTableKey)) {
       if (k.startsWith(prefix)) {
-        for (const c of list) cols.add(c.name);
+        const tblName = k.slice(prefix.length);
+        columnsByTable[tblName.toLowerCase()] = list.map((c) => c.name);
       }
     }
-    const pool = [...tables, ...Array.from(cols), ...SQL_KEYWORDS];
+    return { engine, tables, columnsByTable };
+  }, [
+    connections,
+    tab.connectionId,
+    tab.database,
+    tab.schema,
+    tablesByKey,
+    columnsByTableKey,
+  ]);
+
+  const staticDiagnostics = useMemo(
+    () => analyzeSqlQuery(sql, schemaCtx),
+    [sql, schemaCtx],
+  );
+
+  const runtimeDiagnostic = useMemo(
+    () =>
+      tab.error ? diagnoseRuntimeSqlError(tab.error, sql, schemaCtx) : null,
+    [tab.error, sql, schemaCtx],
+  );
+
+  const editorDiagnostics = useMemo(() => {
+    if (!runtimeDiagnostic) return staticDiagnostics;
+    const dup = staticDiagnostics.some(
+      (d) =>
+        d.title === runtimeDiagnostic.title &&
+        d.startLine === runtimeDiagnostic.startLine,
+    );
+    return dup ? staticDiagnostics : [runtimeDiagnostic, ...staticDiagnostics];
+  }, [runtimeDiagnostic, staticDiagnostics]);
+
+  const staticErrorCount = staticDiagnostics.filter(
+    (d) => d.severity === 'error',
+  ).length;
+  const staticWarnCount = staticDiagnostics.filter(
+    (d) => d.severity === 'warning',
+  ).length;
+
+  const suggestions = useMemo(() => {
+    const cols = new Set<string>();
+    for (const list of Object.values(schemaCtx.columnsByTable)) {
+      for (const c of list) cols.add(c);
+    }
+    const pool = [...schemaCtx.tables, ...Array.from(cols), ...SQL_KEYWORDS];
     const lastWordMatch = /([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(sql);
     const token = lastWordMatch?.[1]?.toLowerCase() ?? '';
     if (!token) return pool.slice(0, 8);
     return pool
       .filter((item) => item.toLowerCase().startsWith(token) && item.toLowerCase() !== token)
       .slice(0, 8);
-  }, [sql, tab.connectionId, tab.database, tab.schema, tablesByKey, columnsByTableKey]);
+  }, [sql, schemaCtx]);
 
   const applySuggestion = (suggestion: string) => {
     const replaced = sql.replace(/([a-zA-Z_][a-zA-Z0-9_]*)$/, suggestion);
@@ -457,6 +595,17 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
       tab.id,
       replaced === sql ? `${sql}${sql.endsWith(' ') || !sql ? '' : ' '}${suggestion} ` : `${replaced} `,
     );
+  };
+
+  const handleJump = (line: number, column: number) => {
+    setFocusLocation({ line, column, nonce: Date.now() });
+  };
+
+  const handleApplyFix = (replacementSql: string) => {
+    updateSqlText(tab.id, replacementSql);
+    useDatabaseStore.setState((s) => ({
+      tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, error: null } : t)),
+    }));
   };
 
   const result = tab.queryResult;
@@ -468,8 +617,34 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
           <Code2 size={14} className={styles.connIcon} />
           <span className={styles.sqlTitle}>SQL Editor</span>
           <span className={styles.rowCountMeta}>
-            ({tab.database || 'default'})
+            ({tab.database || 'default'} • {schemaCtx.engine.toUpperCase()})
           </span>
+          {staticErrorCount > 0 ? (
+            <button
+              type="button"
+              className={styles.sqlStatusErrPill}
+              onClick={() => {
+                const firstErr = staticDiagnostics.find((d) => d.severity === 'error');
+                if (firstErr) handleJump(firstErr.startLine, firstErr.startColumn);
+              }}
+            >
+              <AlertCircle size={11} />
+              <span>{staticErrorCount} Error</span>
+            </button>
+          ) : null}
+          {staticWarnCount > 0 ? (
+            <button
+              type="button"
+              className={styles.sqlStatusWarnPill}
+              onClick={() => {
+                const firstWarn = staticDiagnostics.find((d) => d.severity === 'warning');
+                if (firstWarn) handleJump(firstWarn.startLine, firstWarn.startColumn);
+              }}
+            >
+              <AlertTriangle size={11} />
+              <span>{staticWarnCount} Peringatan</span>
+            </button>
+          ) : null}
         </div>
         <button
           type="button"
@@ -499,6 +674,8 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
             <SqlMonacoPane
               tabId={tab.id}
               value={sql}
+              diagnostics={editorDiagnostics}
+              focusLocation={focusLocation}
               onChange={(next) => updateSqlText(tab.id, next)}
               onRun={() => void runSqlEditorTab(tab.id)}
             />
@@ -524,14 +701,41 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
 
       <div className={styles.sqlAccentDivider} />
 
-      {tab.error ? (
-        <div className={styles.sqlErrorPane} role="alert">
-          <AlertCircle size={16} />
-          <span>{tab.error}</span>
+      {runtimeDiagnostic ? (
+        <div className={styles.sqlDiagList}>
+          <SqlDiagnosticCard
+            diag={runtimeDiagnostic}
+            onJump={handleJump}
+            onApplyFix={handleApplyFix}
+          />
+          {staticDiagnostics
+            .filter(
+              (d) =>
+                d.title !== runtimeDiagnostic.title ||
+                d.startLine !== runtimeDiagnostic.startLine,
+            )
+            .slice(0, 3)
+            .map((d) => (
+              <SqlDiagnosticCard
+                key={d.id}
+                diag={d}
+                onJump={handleJump}
+                onApplyFix={handleApplyFix}
+              />
+            ))}
         </div>
       ) : result ? (
         result.isResultSet ? (
           <>
+            {staticDiagnostics.length > 0 ? (
+              <div className={styles.sqlDiagCompactStrip}>
+                <SqlDiagnosticCard
+                  diag={staticDiagnostics[0]!}
+                  onJump={handleJump}
+                  onApplyFix={handleApplyFix}
+                />
+              </div>
+            ) : null}
             <div className={styles.resultMetaBar}>
               <Table2 size={13} />
               <span>
@@ -586,6 +790,17 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
             </span>
           </div>
         )
+      ) : staticDiagnostics.length > 0 ? (
+        <div className={styles.sqlDiagList}>
+          {staticDiagnostics.slice(0, 5).map((d) => (
+            <SqlDiagnosticCard
+              key={d.id}
+              diag={d}
+              onJump={handleJump}
+              onApplyFix={handleApplyFix}
+            />
+          ))}
+        </div>
       ) : (
         <div className={styles.emptyWorkspace}>
           <Terminal size={28} />
