@@ -156,6 +156,7 @@ const fakeMonaco = {
   KeyCode: {
     Enter: 3,
     KeyA: 31,
+    KeyY: 55,
     KeyZ: 56,
   },
   editor: {

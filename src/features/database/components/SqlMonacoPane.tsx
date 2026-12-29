@@ -28,7 +28,7 @@ export default function SqlMonacoPane({
   }, [onRun]);
 
   useEffect(() => {
-    return eventBus.on('editor:selectAll', () => {
+    const unsubSelectAll = eventBus.on('editor:selectAll', () => {
       const editor = editorRef.current;
       if (!editor) return;
       const model = editor.getModel?.();
@@ -37,6 +37,23 @@ export default function SqlMonacoPane({
         editor.setSelection(model.getFullModelRange());
       }
     });
+    const unsubUndo = eventBus.on('editor:undo', () => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.focus();
+      editor.trigger('keyboard', 'undo', null);
+    });
+    const unsubRedo = eventBus.on('editor:redo', () => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.focus();
+      editor.trigger('keyboard', 'redo', null);
+    });
+    return () => {
+      unsubSelectAll();
+      unsubUndo();
+      unsubRedo();
+    };
   }, []);
 
   useEffect(() => {

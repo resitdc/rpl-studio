@@ -1,5 +1,7 @@
 import { eventBus } from '@/core/events';
 
+export type NativeEditAction = 'undo' | 'redo' | 'selectAll';
+
 const NON_TEXT_INPUT_TYPES = new Set([
   'checkbox',
   'radio',
@@ -14,16 +16,19 @@ const NON_TEXT_INPUT_TYPES = new Set([
 ]);
 
 /**
- * Handles macOS native menu "Select All" (`Cmd+A`) inside the main WebView.
+ * Handles macOS native menu edit actions (`Cmd+Z`, `Cmd+Shift+Z`, `Cmd+A`) inside the main WebView.
  *
- * Routes selection cleanly based on the currently focused element:
- * - Regular `<input>` / `<textarea>` (including Monaco's Find/Replace widget): selects field text.
- * - `contentEditable`: selects all node contents.
- * - Integrated Terminal (`xterm.js`): selects terminal buffer.
- * - Monaco Code Editor / SQL Editor / idle Editor workspace: emits `editor:selectAll`.
+ * Routes actions cleanly based on the currently focused element:
+ * - Regular `<input>` / `<textarea>` (including Monaco's Find/Replace widget): runs native select/undo/redo.
+ * - `contentEditable`: runs native select/undo/redo on the focused element.
+ * - Integrated Terminal (`xterm.js`): selects terminal buffer for `selectAll` (ignores undo/redo).
+ * - Monaco Code Editor / SQL Editor / idle Editor workspace: emits `editor:selectAll` / `editor:undo` / `editor:redo`.
  * - Welcome Screen (no mounted editor): does nothing so UI chrome stays unselected.
  */
-export function handleGlobalSelectAll(childBrowserVisible = false): void {
+export function handleGlobalEditAction(
+  action: NativeEditAction,
+  childBrowserVisible = false,
+): void {
   if (childBrowserVisible && !document.hasFocus()) {
     return;
   }
@@ -41,29 +46,50 @@ export function handleGlobalSelectAll(childBrowserVisible = false): void {
       Boolean(active.closest('.xterm')));
 
   if (isXtermHelper) {
-    eventBus.emit('terminal:selectAll');
-    return;
-  }
-
-  if (
-    !isMonacoCodeArea &&
-    (active instanceof HTMLTextAreaElement ||
-      (active instanceof HTMLInputElement && !NON_TEXT_INPUT_TYPES.has(active.type)))
-  ) {
-    active.select();
-    return;
-  }
-
-  if (active instanceof HTMLElement && active.isContentEditable) {
-    const selection = window.getSelection();
-    if (selection) {
-      const range = document.createRange();
-      range.selectNodeContents(active);
-      selection.removeAllRanges();
-      selection.addRange(range);
+    if (action === 'selectAll') {
+      eventBus.emit('terminal:selectAll');
     }
     return;
   }
 
-  eventBus.emit('editor:selectAll');
+  const isRegularTextInput =
+    !isMonacoCodeArea &&
+    (active instanceof HTMLTextAreaElement ||
+      (active instanceof HTMLInputElement && !NON_TEXT_INPUT_TYPES.has(active.type)));
+
+  if (isRegularTextInput) {
+    if (action === 'selectAll') {
+      active.select();
+    } else if (typeof document.execCommand === 'function') {
+      document.execCommand(action);
+    }
+    return;
+  }
+
+  if (active instanceof HTMLElement && active.isContentEditable) {
+    if (action === 'selectAll') {
+      const selection = window.getSelection();
+      if (selection) {
+        const range = document.createRange();
+        range.selectNodeContents(active);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+    } else if (typeof document.execCommand === 'function') {
+      document.execCommand(action);
+    }
+    return;
+  }
+
+  if (action === 'undo') {
+    eventBus.emit('editor:undo');
+  } else if (action === 'redo') {
+    eventBus.emit('editor:redo');
+  } else {
+    eventBus.emit('editor:selectAll');
+  }
+}
+
+export function handleGlobalSelectAll(childBrowserVisible = false): void {
+  handleGlobalEditAction('selectAll', childBrowserVisible);
 }

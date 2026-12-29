@@ -3,7 +3,11 @@ import { Code2 } from 'lucide-react';
 import { Button, Modal } from '@/components/ui';
 import { eventBus } from '@/core/events';
 import { useFeatureRegistry } from '@/core/registry';
-import { triggerMonacoSelectAll } from '../services/monaco-bridge';
+import {
+  triggerMonacoRedo,
+  triggerMonacoSelectAll,
+  triggerMonacoUndo,
+} from '../services/monaco-bridge';
 import { useEditorStore } from '../store/editor-store';
 import { EditorTabBar } from './EditorTabBar';
 import styles from './EditorWorkspace.module.scss';
@@ -43,10 +47,38 @@ export function EditorWorkspace() {
 
   // Cross-OS Editor keyboard shortcuts (macOS Cmd/Option & Windows/Linux Ctrl/Alt):
   // - Cmd/Ctrl+S: Save, Cmd/Ctrl+W: Close tab, Cmd/Ctrl+ +/-: Zoom
-  // - Cmd/Ctrl+A: Select All in editor
+  // - Cmd/Ctrl+A: Select All, Cmd/Ctrl+Z: Undo, Cmd/Ctrl+Shift+Z or Ctrl/Cmd+Y: Redo
   // - Option+Z (macOS) / Alt+Z (Windows/Linux): Toggle Word Wrap (VS Code parity)
   useEffect(() => {
+    const isOtherEditableTarget = (event: KeyboardEvent): boolean => {
+      const target = event.target instanceof Element ? event.target : null;
+      const isMonacoCodeArea =
+        target instanceof HTMLTextAreaElement &&
+        target.classList.contains('inputarea') &&
+        Boolean(target.closest('.monaco-editor'));
+      return (
+        !isMonacoCodeArea &&
+        Boolean(
+          target &&
+            (target.tagName === 'INPUT' ||
+              target.tagName === 'TEXTAREA' ||
+              (target instanceof HTMLElement && target.isContentEditable)),
+        )
+      );
+    };
+
+    const hasActiveTextEditor = (): boolean => {
+      const state = useEditorStore.getState();
+      const currentTab = state.activePath
+        ? state.tabs.find((t) => t.path === state.activePath)
+        : null;
+      return Boolean(currentTab && !currentTab.viewerId);
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
+      // Skip if Monaco or another focused widget already handled this shortcut.
+      if (event.defaultPrevented) return;
+
       const mod = event.metaKey || event.ctrlKey;
 
       // Option+Z (macOS produces key='Ω', code='KeyZ') / Alt+Z (Windows & Linux)
@@ -73,28 +105,26 @@ export function EditorWorkspace() {
           requestCloseActiveTab();
         }
       } else if (!event.altKey && !event.shiftKey && (event.code === 'KeyA' || key === 'a')) {
-        const target = event.target instanceof Element ? event.target : null;
-        const isMonacoCodeArea =
-          target instanceof HTMLTextAreaElement &&
-          target.classList.contains('inputarea') &&
-          Boolean(target.closest('.monaco-editor'));
-        const isOtherEditable =
-          !isMonacoCodeArea &&
-          Boolean(
-            target &&
-              (target.tagName === 'INPUT' ||
-                target.tagName === 'TEXTAREA' ||
-                (target instanceof HTMLElement && target.isContentEditable)),
-          );
-        if (isOtherEditable) return;
-
-        const state = useEditorStore.getState();
-        const currentTab = state.activePath
-          ? state.tabs.find((t) => t.path === state.activePath)
-          : null;
-        if (currentTab && !currentTab.viewerId) {
+        if (isOtherEditableTarget(event)) return;
+        if (hasActiveTextEditor()) {
           event.preventDefault();
           triggerMonacoSelectAll();
+        }
+      } else if (!event.altKey && !event.shiftKey && (event.code === 'KeyZ' || key === 'z')) {
+        if (isOtherEditableTarget(event)) return;
+        if (hasActiveTextEditor()) {
+          event.preventDefault();
+          triggerMonacoUndo();
+        }
+      } else if (
+        !event.altKey &&
+        ((event.shiftKey && (event.code === 'KeyZ' || key === 'z')) ||
+          (!event.shiftKey && (event.code === 'KeyY' || key === 'y')))
+      ) {
+        if (isOtherEditableTarget(event)) return;
+        if (hasActiveTextEditor()) {
+          event.preventDefault();
+          triggerMonacoRedo();
         }
       } else if (event.key === '=' || event.key === '+') {
         event.preventDefault();
@@ -107,17 +137,25 @@ export function EditorWorkspace() {
 
     window.addEventListener('keydown', onKeyDown);
     const unsubSelectAll = eventBus.on('editor:selectAll', () => {
-      const state = useEditorStore.getState();
-      const currentTab = state.activePath
-        ? state.tabs.find((t) => t.path === state.activePath)
-        : null;
-      if (currentTab && !currentTab.viewerId) {
+      if (hasActiveTextEditor()) {
         triggerMonacoSelectAll();
+      }
+    });
+    const unsubUndo = eventBus.on('editor:undo', () => {
+      if (hasActiveTextEditor()) {
+        triggerMonacoUndo();
+      }
+    });
+    const unsubRedo = eventBus.on('editor:redo', () => {
+      if (hasActiveTextEditor()) {
+        triggerMonacoRedo();
       }
     });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       unsubSelectAll();
+      unsubUndo();
+      unsubRedo();
     };
   }, [requestCloseActiveTab, saveActiveTab, zoomIn, zoomOut]);
 

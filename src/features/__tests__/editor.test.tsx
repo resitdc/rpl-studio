@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/app';
-import { handleGlobalSelectAll } from '@/app/select-all';
+import { handleGlobalEditAction, handleGlobalSelectAll } from '@/app/select-all';
 import { useLayoutStore } from '@/components/layouts';
 import { eventBus } from '@/core/events';
 import * as editorIpc from '@/features/editor/services/editor-ipc';
@@ -197,5 +197,88 @@ describe('Editor Feature (Multi-Tab, Dirty State, Save & EventBus)', () => {
     unsub();
     monacoWrap.remove();
     xtermArea.remove();
+  });
+
+  it('routes macOS native menu and cross-OS keyboard Undo/Redo to Monaco without double-firing', async () => {
+    vi.spyOn(editorIpc, 'readFileContent').mockResolvedValue({
+      path: '/demo/undo.rpl',
+      fileName: 'undo.rpl',
+      content: 'cetak 1',
+      sizeBytes: 7,
+    });
+    const undoSpy = vi.spyOn(monacoBridge, 'triggerMonacoUndo');
+    const redoSpy = vi.spyOn(monacoBridge, 'triggerMonacoRedo');
+
+    render(<App />);
+
+    act(() => {
+      eventBus.emit('file:openRequested', { path: '/demo/undo.rpl' });
+    });
+
+    await screen.findByTestId('monaco-editor-mock');
+
+    const monacoWrap = document.createElement('div');
+    monacoWrap.className = 'monaco-editor';
+    const monacoArea = document.createElement('textarea');
+    monacoArea.className = 'inputarea';
+    monacoWrap.appendChild(monacoArea);
+    document.body.appendChild(monacoWrap);
+    monacoArea.focus();
+
+    // macOS native menu Undo (Cmd+Z) & Redo (Cmd+Shift+Z)
+    handleGlobalEditAction('undo', false);
+    expect(undoSpy).toHaveBeenCalledTimes(1);
+
+    handleGlobalEditAction('redo', false);
+    expect(redoSpy).toHaveBeenCalledTimes(1);
+
+    // Windows/Linux Ctrl+Z, Ctrl+Shift+Z, and Ctrl+Y
+    const ctrlZ = new KeyboardEvent('keydown', {
+      key: 'z',
+      code: 'KeyZ',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(ctrlZ);
+    expect(ctrlZ.defaultPrevented).toBe(true);
+    expect(undoSpy).toHaveBeenCalledTimes(2);
+
+    const ctrlShiftZ = new KeyboardEvent('keydown', {
+      key: 'Z',
+      code: 'KeyZ',
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(ctrlShiftZ);
+    expect(ctrlShiftZ.defaultPrevented).toBe(true);
+    expect(redoSpy).toHaveBeenCalledTimes(2);
+
+    const ctrlY = new KeyboardEvent('keydown', {
+      key: 'y',
+      code: 'KeyY',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(ctrlY);
+    expect(ctrlY.defaultPrevented).toBe(true);
+    expect(redoSpy).toHaveBeenCalledTimes(3);
+
+    // Already-handled Monaco keydown event must not double-trigger undo
+    const alreadyHandled = new KeyboardEvent('keydown', {
+      key: 'z',
+      code: 'KeyZ',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    alreadyHandled.preventDefault();
+    window.dispatchEvent(alreadyHandled);
+    expect(undoSpy).toHaveBeenCalledTimes(2);
+
+    monacoWrap.remove();
   });
 });

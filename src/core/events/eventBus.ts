@@ -54,6 +54,8 @@ export interface StudioEventMap {
   'terminal:selectAll': undefined;
   'editor:insertText': { text: string };
   'editor:selectAll': undefined;
+  'editor:undo': undefined;
+  'editor:redo': undefined;
   'editor:activeFileChanged': {
     path: string | null;
     fileName: string | null;

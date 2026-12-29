@@ -3,12 +3,17 @@ import { listen } from '@tauri-apps/api/event';
 import { AppErrorBoundary } from '@/components/errors/main';
 import { isTauriRuntime } from '@/core/ipc';
 import { bootstrapFeatures } from './bootstrap';
-import { handleGlobalSelectAll } from './select-all';
+import { handleGlobalEditAction, type NativeEditAction } from './select-all';
 
 bootstrapFeatures();
 
 interface AppProviderProps {
   children: ReactNode;
+}
+
+interface NativeEditActionPayload {
+  action: NativeEditAction;
+  childBrowserVisible?: boolean;
 }
 
 export function AppProvider({ children }: AppProviderProps) {
@@ -24,13 +29,16 @@ export function AppProvider({ children }: AppProviderProps) {
     };
   }, []);
 
-  // Bridge macOS native Edit -> Select All (Cmd+A) menu accelerator into the IDE.
+  // Bridge macOS native Edit menu accelerators (Cmd+Z, Cmd+Shift+Z, Cmd+A) into the IDE.
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let disposed = false;
     let unlisten: (() => void) | null = null;
-    void listen<boolean>('rpl:select-all', (event) => {
-      handleGlobalSelectAll(Boolean(event.payload));
+    void listen<NativeEditActionPayload>('rpl:edit-action', (event) => {
+      const payload = event.payload;
+      if (payload?.action) {
+        handleGlobalEditAction(payload.action, Boolean(payload.childBrowserVisible));
+      }
     })
       .then((fn) => {
         if (disposed) {
