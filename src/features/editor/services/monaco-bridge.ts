@@ -80,6 +80,17 @@ export function triggerMonacoRedo(): void {
   activeEditor?.trigger('rpl-toolbar', 'redo', null);
 }
 
+export function triggerMonacoSelectAll(): void {
+  if (!activeEditor) return;
+  activeEditor.focus();
+  const model = activeEditor.getModel?.();
+  if (model && typeof model.getFullModelRange === 'function' && typeof activeEditor.setSelection === 'function') {
+    activeEditor.setSelection(model.getFullModelRange());
+    return;
+  }
+  activeEditor.trigger('keyboard', 'editor.action.selectAll', null);
+}
+
 export function triggerMonacoFormat(): void {
   if (!activeEditor) return;
   activeEditor.focus();

@@ -45,6 +45,7 @@ export interface StudioEventMap {
   'file:deleted': { path: string };
   'files:replaced': { paths: string[] };
   'settings:changed': StudioSettingsSnapshot;
+  'settings:toggleWordWrap': undefined;
   'identity:updated': IdentityProfileSnapshot;
   'terminal:write': { text: string; openPanel?: boolean };
   'terminal:clear': undefined;

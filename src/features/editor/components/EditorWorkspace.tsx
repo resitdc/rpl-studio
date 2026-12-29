@@ -1,7 +1,9 @@
 import { createElement, lazy, Suspense, useEffect } from 'react';
 import { Code2 } from 'lucide-react';
 import { Button, Modal } from '@/components/ui';
+import { eventBus } from '@/core/events';
 import { useFeatureRegistry } from '@/core/registry';
+import { triggerMonacoSelectAll } from '../services/monaco-bridge';
 import { useEditorStore } from '../store/editor-store';
 import { EditorTabBar } from './EditorTabBar';
 import styles from './EditorWorkspace.module.scss';
@@ -39,10 +41,26 @@ export function EditorWorkspace() {
     ? tabs.find((t) => t.path === pendingClosePath) ?? null
     : null;
 
-  // Global keyboard shortcuts matching Flutter RPL Studio (Ctrl/Cmd+S, W, +, -)
+  // Cross-OS Editor keyboard shortcuts (macOS Cmd/Option & Windows/Linux Ctrl/Alt):
+  // - Cmd/Ctrl+S: Save, Cmd/Ctrl+W: Close tab, Cmd/Ctrl+ +/-: Zoom
+  // - Cmd/Ctrl+A: Select All in editor
+  // - Option+Z (macOS) / Alt+Z (Windows/Linux): Toggle Word Wrap (VS Code parity)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
+
+      // Option+Z (macOS produces key='Ω', code='KeyZ') / Alt+Z (Windows & Linux)
+      if (
+        event.altKey &&
+        !mod &&
+        !event.shiftKey &&
+        (event.code === 'KeyZ' || event.key.toLowerCase() === 'z')
+      ) {
+        event.preventDefault();
+        eventBus.emit('settings:toggleWordWrap');
+        return;
+      }
+
       if (!mod) return;
 
       const key = event.key.toLowerCase();
@@ -53,6 +71,27 @@ export function EditorWorkspace() {
         if (useEditorStore.getState().activePath) {
           event.preventDefault();
           requestCloseActiveTab();
+        }
+      } else if (!event.altKey && !event.shiftKey && (event.code === 'KeyA' || key === 'a')) {
+        const target = event.target instanceof Element ? event.target : null;
+        const isMonacoInput = Boolean(target?.closest('.monaco-editor'));
+        const isOtherEditable =
+          !isMonacoInput &&
+          Boolean(
+            target &&
+              (target.tagName === 'INPUT' ||
+                target.tagName === 'TEXTAREA' ||
+                (target instanceof HTMLElement && target.isContentEditable)),
+          );
+        if (isOtherEditable) return;
+
+        const state = useEditorStore.getState();
+        const currentTab = state.activePath
+          ? state.tabs.find((t) => t.path === state.activePath)
+          : null;
+        if (currentTab && !currentTab.viewerId) {
+          event.preventDefault();
+          triggerMonacoSelectAll();
         }
       } else if (event.key === '=' || event.key === '+') {
         event.preventDefault();

@@ -155,6 +155,8 @@ const fakeMonaco = {
   },
   KeyCode: {
     Enter: 3,
+    KeyA: 31,
+    KeyZ: 56,
   },
   editor: {
     TrackedRangeStickiness: {

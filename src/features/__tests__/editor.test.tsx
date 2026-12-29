@@ -91,4 +91,52 @@ describe('Editor Feature (Multi-Tab, Dirty State, Save & EventBus)', () => {
     expect(useEditorStore.getState().tabs).toHaveLength(0);
     expect(useEditorStore.getState().activePath).toBeNull();
   });
+
+  it('supports cross-OS Select All (Cmd/Ctrl+A) and Toggle Word Wrap (Option/Alt+Z)', async () => {
+    vi.spyOn(editorIpc, 'readFileContent').mockResolvedValue({
+      path: '/demo/wrap.rpl',
+      fileName: 'wrap.rpl',
+      content: 'cetak "baris panjang"',
+      sizeBytes: 21,
+    });
+
+    render(<App />);
+
+    act(() => {
+      eventBus.emit('file:openRequested', { path: '/demo/wrap.rpl' });
+    });
+
+    await screen.findByTestId('monaco-editor-mock');
+
+    const initialWrap = useEditorStore.getState().wordWrap;
+
+    // macOS Option+Z produces key='Ω' with code='KeyZ'
+    fireEvent.keyDown(window, { key: 'Ω', code: 'KeyZ', altKey: true });
+    expect(useEditorStore.getState().wordWrap).toBe(!initialWrap);
+
+    // Windows/Linux Alt+Z toggles back
+    fireEvent.keyDown(window, { key: 'z', code: 'KeyZ', altKey: true });
+    expect(useEditorStore.getState().wordWrap).toBe(initialWrap);
+
+    // Cmd+A (macOS) and Ctrl+A (Windows/Linux) prevent default browser select-all
+    const macSelectAll = new KeyboardEvent('keydown', {
+      key: 'a',
+      code: 'KeyA',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(macSelectAll);
+    expect(macSelectAll.defaultPrevented).toBe(true);
+
+    const winSelectAll = new KeyboardEvent('keydown', {
+      key: 'a',
+      code: 'KeyA',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(winSelectAll);
+    expect(winSelectAll.defaultPrevented).toBe(true);
+  });
 });

@@ -12,6 +12,7 @@ import {
   getLiveDocumentContent,
   insertTextAtMonacoCursor,
   triggerMonacoFormat,
+  triggerMonacoSelectAll,
 } from './services/monaco-bridge';
 import { useEditorStore } from './store/editor-store';
 import { usePaletteStore } from './store/palette-store';
@@ -78,6 +79,20 @@ export const editorFeature: FeatureModule = {
       category: 'Editor',
       shortcut: 'Shift+Alt+F',
       handler: () => triggerMonacoFormat(),
+    },
+    {
+      id: 'editor.selectAll',
+      title: 'Pilih Semua (Select All)',
+      category: 'Editor',
+      shortcut: 'Cmd/Ctrl+A',
+      handler: () => triggerMonacoSelectAll(),
+    },
+    {
+      id: 'editor.toggleWordWrap',
+      title: 'Toggle Word Wrap',
+      category: 'Editor',
+      shortcut: 'Option/Alt+Z',
+      handler: () => eventBus.emit('settings:toggleWordWrap'),
     },
     {
       id: 'editor.save',

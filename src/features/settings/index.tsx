@@ -40,6 +40,10 @@ export const settingsFeature: FeatureModule = {
       eventBus.on('identity:updated', ({ name, avatar }) => {
         useSettingsStore.getState().syncProfile(name, avatar);
       }),
+      eventBus.on('settings:toggleWordWrap', () => {
+        const store = useSettingsStore.getState();
+        store.setWordWrap(!store.isWordWrap);
+      }),
     ];
   },
   onDispose: () => {

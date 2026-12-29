@@ -20,6 +20,7 @@ import {
   registerPerformanceModeApplier,
   restoreActiveViewState,
   setActiveMonacoInstance,
+  triggerMonacoSelectAll,
 } from '../services/monaco-bridge';
 import { useEditorStore } from '../store/editor-store';
 import type { EditorTab } from '../types/editor.types';
@@ -145,6 +146,14 @@ export default function MonacoPane({
     monacoRef.current = monaco;
     setActiveMonacoInstance(editor, monaco);
     configureMonacoPerformanceMode(useEditorStore.getState().isLowEndMode);
+
+    // Cross-OS shortcuts inside Monaco (macOS Cmd/Option & Windows/Linux Ctrl/Alt)
+    editor.addCommand?.(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyA, () => {
+      triggerMonacoSelectAll();
+    });
+    editor.addCommand?.(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () => {
+      eventBus.emit('settings:toggleWordWrap');
+    });
 
     const bindCurrentModel = () => {
       const state = useEditorStore.getState();
