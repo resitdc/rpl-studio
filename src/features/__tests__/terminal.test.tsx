@@ -4,6 +4,11 @@ import { App } from '@/app';
 import { useLayoutStore } from '@/components/layouts';
 import { eventBus } from '@/core/events';
 import { MOBILE_CODING_SYMBOLS } from '@/features/terminal/components/MobileSymbolBar';
+import {
+  attachXtermHandle,
+  resetXtermQueue,
+  writeToXterm,
+} from '@/features/terminal/services/xterm-bridge';
 import { useTerminalStore } from '@/features/terminal/store/terminal-store';
 
 describe('Integrated Terminal & Mobile Coding Symbol Bar', () => {
@@ -107,14 +112,36 @@ describe('Integrated Terminal & Mobile Coding Symbol Bar', () => {
     off();
   });
 
-  it('toggles terminal dock with Ctrl+J shortcut', () => {
+  it('toggles terminal dock with Ctrl+J shortcut and preserves terminal session across minimize/reopen and xterm reattach', () => {
     render(<App />);
     expect(useLayoutStore.getState().isPanelOpen).toBe(true);
 
+    act(() => {
+      useTerminalStore.getState().appendOutput('echo halo-rpl\r\nhalo-rpl\r\n');
+    });
+
+    // Minimize terminal with Ctrl+J -> panel stays mounted (hidden via CSS) so session is NOT lost
     fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
     expect(useLayoutStore.getState().isPanelOpen).toBe(false);
+    expect(screen.getByText('halo-rpl')).toBeInTheDocument();
 
+    // Reopen terminal -> exact same session output still present
     fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
     expect(useLayoutStore.getState().isPanelOpen).toBe(true);
+    expect(screen.getByText('halo-rpl')).toBeInTheDocument();
+
+    // Even if xterm remounts (e.g. after switching workspaces), xterm-bridge replays history
+    resetXtermQueue();
+    writeToXterm('user@mac ~ % ls\r\nindex.html\r\n');
+    const replayed: string[] = [];
+    attachXtermHandle({
+      write: (d) => replayed.push(d),
+      clear: vi.fn(),
+      focus: vi.fn(),
+      getText: () => replayed.join(''),
+    });
+    expect(replayed.join('')).toContain('index.html');
+    attachXtermHandle(null);
+    resetXtermQueue();
   });
 });
