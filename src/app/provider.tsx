@@ -37,8 +37,13 @@ export function AppProvider({ children }: AppProviderProps) {
 
   // Cross-OS window/tab lifecycle shortcuts:
   // - Cmd+W (macOS) / Ctrl+W (Windows & Linux): close active tab, NEVER close the whole app
-  // - Cmd+Q (macOS native menu + fallback) / Ctrl+Q (Windows & Linux): quit app
+  // - Cmd+Q (macOS native menu + fallback) / Ctrl+Q (Windows & Linux): save dirty tabs or prompt before quit
   useEffect(() => {
+    let dirtyCount = 0;
+    const offDirty = eventBus.on('editor:dirtyStateChanged', ({ dirtyCount: count }) => {
+      dirtyCount = count;
+    });
+
     const onGlobalKeyDown = (event: KeyboardEvent) => {
       const mac = isMacPlatform();
       const primaryMod = mac
@@ -56,6 +61,10 @@ export function AppProvider({ children }: AppProviderProps) {
       if (event.code === 'KeyQ' || key === 'q') {
         if (isTauriRuntime()) {
           event.preventDefault();
+          if (dirtyCount > 0) {
+            eventBus.emit('ui:requestExitConfirm');
+            return;
+          }
           void invokeCommand('app_quit');
         }
       }
@@ -63,6 +72,7 @@ export function AppProvider({ children }: AppProviderProps) {
 
     window.addEventListener('keydown', onGlobalKeyDown, { capture: true });
     return () => {
+      offDirty();
       window.removeEventListener('keydown', onGlobalKeyDown, { capture: true });
     };
   }, []);

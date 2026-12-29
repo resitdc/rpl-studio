@@ -53,6 +53,7 @@ export function WorkbenchLayout() {
   const rightPanelWidth = useLayoutStore((s) => s.rightPanelWidth);
   const isPanelOpen = useLayoutStore((s) => s.isPanelOpen);
   const isExitConfirmOpen = useLayoutStore((s) => s.isExitConfirmOpen);
+  const dirtyTabCount = useLayoutStore((s) => s.dirtyTabCount);
 
   const setActiveSidebar = useLayoutStore((s) => s.setActiveSidebar);
   const toggleRightPanel = useLayoutStore((s) => s.toggleRightPanel);
@@ -64,6 +65,7 @@ export function WorkbenchLayout() {
   const togglePanel = useLayoutStore((s) => s.togglePanel);
   const setExitConfirmOpen = useLayoutStore((s) => s.setExitConfirmOpen);
   const exitToWelcome = useLayoutStore((s) => s.exitToWelcome);
+  const saveAndExitToWelcome = useLayoutStore((s) => s.saveAndExitToWelcome);
 
   const rightPanelRef = useRef<HTMLElement | null>(null);
 
@@ -478,13 +480,29 @@ export function WorkbenchLayout() {
             <Button variant="ghost" size="sm" onClick={() => setExitConfirmOpen(false)}>
               Batal
             </Button>
+            {dirtyTabCount > 0 ? (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void saveAndExitToWelcome()}
+              >
+                Simpan &amp; Keluar
+              </Button>
+            ) : null}
             <Button variant="danger" size="sm" onClick={exitToWelcome}>
-              Keluar
+              {dirtyTabCount > 0 ? 'Keluar Tanpa Simpan' : 'Keluar'}
             </Button>
           </>
         }
       >
         <p className={styles.exitMessage}>
+          {dirtyTabCount > 0 ? (
+            <>
+              Ada <strong>{dirtyTabCount} file</strong> dengan perubahan yang belum disimpan.
+              <br />
+              <br />
+            </>
+          ) : null}
           Apakah kamu yakin akan keluar?
           <br />
           <br />

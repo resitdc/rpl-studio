@@ -139,13 +139,40 @@ pub fn rename_entry(req: RenameEntryRequest) -> AppResult<FsEntry> {
         .parent()
         .ok_or_else(|| AppError::InvalidInput("Tidak dapat mengubah nama root.".into()))?;
     let new_path = parent.join(new_name);
-    if new_path.exists() {
+
+    let old_name = old_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if old_name == new_name {
+        return Ok(entry_from_path(&old_path, old_path.is_dir()));
+    }
+
+    let is_case_only_rename = old_name.eq_ignore_ascii_case(new_name);
+    if new_path.exists() && !is_case_only_rename {
         return Err(AppError::InvalidInput(format!(
             "Nama \"{new_name}\" sudah digunakan."
         )));
     }
+
     let is_dir = old_path.is_dir();
-    fs::rename(&old_path, &new_path)?;
+    if is_case_only_rename {
+        // Two-step rename through a unique sibling temp name so case-insensitive
+        // filesystems (macOS APFS / Windows NTFS) reliably update the filename casing.
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let temp_path = parent.join(format!(".rpl_case_rename_{nonce}_{new_name}"));
+        fs::rename(&old_path, &temp_path)?;
+        if let Err(err) = fs::rename(&temp_path, &new_path) {
+            let _ = fs::rename(&temp_path, &old_path);
+            return Err(err.into());
+        }
+    } else {
+        fs::rename(&old_path, &new_path)?;
+    }
+
     Ok(entry_from_path(&new_path, is_dir))
 }
 
@@ -306,10 +333,15 @@ pub fn import_files(req: ImportFilesRequest) -> AppResult<ImportFilesResponse> {
         if !src.exists() {
             continue;
         }
-        let Some(file_name) = src.file_name() else {
+        if src.file_name().is_none() {
             continue;
-        };
-        let dst = target_dir.join(file_name);
+        }
+        if src.is_dir() && is_same_or_descendant(&src, &target_dir) {
+            return Err(AppError::InvalidInput(
+                "Tidak dapat mengimpor folder ke dalam dirinya sendiri.".into(),
+            ));
+        }
+        let dst = unique_copy_destination(&target_dir, &src);
         if dst == src {
             continue;
         }
@@ -470,5 +502,49 @@ mod tests {
         .is_err());
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn rename_supports_case_only_change_and_import_blocks_self_descendant() {
+        let root = make_temp_dir("case_and_import");
+        let created = create_file(CreateEntryRequest {
+            parent_path: root.to_string_lossy().into_owned(),
+            name: "main.rpl".into(),
+        })
+        .unwrap();
+
+        let renamed = rename_entry(RenameEntryRequest {
+            old_path: created.path,
+            new_name: "Main.rpl".into(),
+        })
+        .unwrap();
+        assert_eq!(renamed.name, "Main.rpl");
+
+        // Importing a directory into itself or its child must fail
+        let sub = root.join("nested");
+        fs::create_dir(&sub).unwrap();
+        assert!(import_files(ImportFilesRequest {
+            target_dir: sub.to_string_lossy().into_owned(),
+            source_paths: vec![root.to_string_lossy().into_owned()],
+        })
+        .is_err());
+
+        // Importing an existing file name into the same directory should not silently overwrite
+        let original = root.join("note.txt");
+        fs::write(&original, "original").unwrap();
+        let src_other = make_temp_dir("import_dup_src");
+        let incoming = src_other.join("note.txt");
+        fs::write(&incoming, "incoming").unwrap();
+        let res = import_files(ImportFilesRequest {
+            target_dir: root.to_string_lossy().into_owned(),
+            source_paths: vec![incoming.to_string_lossy().into_owned()],
+        })
+        .unwrap();
+        assert_eq!(res.count, 1);
+        assert_eq!(fs::read_to_string(&original).unwrap(), "original");
+        assert!(root.join("note copy.txt").is_file());
+
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&src_other).unwrap();
     }
 }

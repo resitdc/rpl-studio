@@ -326,4 +326,35 @@ describe('Editor Feature (Multi-Tab, Dirty State, Save & EventBus)', () => {
     expect(closeKeyEvent.defaultPrevented).toBe(true);
     expect(useEditorStore.getState().tabs).toHaveLength(0);
   });
+
+  it('preserves dirty state if a document is edited while saveTab IPC is in flight', async () => {
+    vi.spyOn(editorIpc, 'readFileContent').mockResolvedValue({
+      path: '/demo/race.rpl',
+      fileName: 'race.rpl',
+      content: 'v1',
+      sizeBytes: 2,
+    });
+
+    let resolveWrite!: (v: { path: string; sizeBytes: number }) => void;
+    vi.spyOn(editorIpc, 'writeFileContent').mockImplementation(
+      () =>
+        new Promise((res) => {
+          resolveWrite = res;
+        }),
+    );
+
+    await useEditorStore.getState().openFile('/demo/race.rpl');
+    monacoBridge.setDocumentBuffer('/demo/race.rpl', 'v2');
+    useEditorStore.getState().markTabModified('/demo/race.rpl', true);
+
+    const savePromise = useEditorStore.getState().saveTab('/demo/race.rpl');
+
+    // Simulate user typing again BEFORE the disk write finishes
+    monacoBridge.setDocumentBuffer('/demo/race.rpl', 'v3');
+    resolveWrite({ path: '/demo/race.rpl', sizeBytes: 2 });
+    await savePromise;
+
+    const tab = useEditorStore.getState().tabs.find((t) => t.path === '/demo/race.rpl');
+    expect(tab?.isModified).toBe(true);
+  });
 });

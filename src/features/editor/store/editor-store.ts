@@ -12,6 +12,7 @@ import {
   applyMonacoPerformanceMode,
   disposeAllDocuments,
   disposeDocument,
+  getDocumentVersionId,
   getLiveDocumentContent,
   getTabCursor,
   hibernateDocument,
@@ -61,7 +62,22 @@ const LARGE_LINE_LENGTH_FALLBACK = 4_000;
 
 let accessSeq = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
-let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearAutoSaveTimer(path: string): void {
+  const existing = autoSaveTimers.get(path);
+  if (existing) {
+    clearTimeout(existing);
+    autoSaveTimers.delete(path);
+  }
+}
+
+function clearAllAutoSaveTimers(): void {
+  for (const timer of autoSaveTimers.values()) {
+    clearTimeout(timer);
+  }
+  autoSaveTimers.clear();
+}
 
 function nextAccessSeq(): number {
   accessSeq += 1;
@@ -158,6 +174,7 @@ function closeTabImmediately(
   const index = tabs.findIndex((t) => t.path === targetPath);
   if (index === -1) return { tabs, activePath };
 
+  clearAutoSaveTimer(targetPath);
   disposeDocument(targetPath);
 
   const nextTabs = tabs.filter((t) => t.path !== targetPath);
@@ -408,13 +425,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   scheduleAutoSave: (path) => {
     if (!get().isAutoSave) return;
-    if (autoSaveTimer) clearTimeout(autoSaveTimer);
-    autoSaveTimer = setTimeout(() => {
+    clearAutoSaveTimer(path);
+    const timer = setTimeout(() => {
+      autoSaveTimers.delete(path);
       const latest = get().tabs.find((t) => t.path === path);
       if (latest?.isModified) {
         void get().saveTab(path);
       }
     }, 500);
+    autoSaveTimers.set(path, timer);
   },
 
   updateActiveCursor: (path, line, column) => {
@@ -438,19 +457,24 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const tab = get().tabs.find((t) => t.path === path);
     if (!tab || !tab.isLoaded || tab.viewerId) return false;
 
+    clearAutoSaveTimer(path);
+    const versionBeforeWrite = getDocumentVersionId(path);
     const liveContent = getLiveDocumentContent(path);
     try {
       const res = await writeFileContent(tab.path, liveContent);
-      markDocumentSaved(tab.path);
+      const stillDirty = markDocumentSaved(tab.path, versionBeforeWrite);
       set((state) => ({
         tabs: state.tabs.map((t) =>
           t.path === path
-            ? { ...t, isModified: false, sizeBytes: res.sizeBytes }
+            ? { ...t, isModified: stillDirty, sizeBytes: res.sizeBytes }
             : t,
         ),
         toastMessage: 'File berhasil disimpan',
         errorMessage: null,
       }));
+      if (stillDirty && get().isAutoSave) {
+        get().scheduleAutoSave(path);
+      }
       if (toastTimer) clearTimeout(toastTimer);
       toastTimer = setTimeout(() => {
         set({ toastMessage: null });
@@ -461,6 +485,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ errorMessage: `Gagal menyimpan: ${formatError(err)}` });
       return false;
     }
+  },
+
+  saveAllDirtyTabs: async () => {
+    const dirtyTabs = get().tabs.filter((t) => t.isModified && t.isLoaded && !t.viewerId);
+    let allSaved = true;
+    for (const tab of dirtyTabs) {
+      const ok = await get().saveTab(tab.path);
+      if (!ok) allSaved = false;
+    }
+    return allSaved;
   },
 
   saveActiveTab: async () => {
@@ -516,9 +550,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   cancelClose: () => set({ pendingClosePath: null }),
 
   handleFileRenamed: (oldPath, newPath, newName) => {
-    const exists = get().tabs.some((t) => t.path === oldPath);
-    if (!exists) return;
+    const existingTab = get().tabs.find((t) => t.path === oldPath);
+    if (!existingTab) return;
 
+    clearAutoSaveTimer(oldPath);
     renameDocument(oldPath, newPath);
     const lang = detectLanguageFromPath(newPath);
     set((state) => ({
@@ -535,6 +570,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ),
       activePath: state.activePath === oldPath ? newPath : state.activePath,
     }));
+    if (existingTab.isModified && get().isAutoSave) {
+      get().scheduleAutoSave(newPath);
+    }
   },
 
   handleFileDeleted: (path) => {
@@ -548,6 +586,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (affected.length === 0) return state;
 
       for (const tab of affected) {
+        clearAutoSaveTimer(tab.path);
         disposeDocument(tab.path);
       }
 
@@ -638,10 +677,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   clearError: () => set({ errorMessage: null }),
 
   resetAll: () => {
-    if (autoSaveTimer) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
-    }
+    clearAllAutoSaveTimers();
     disposeAllDocuments();
     set({
       tabs: [],
@@ -655,3 +691,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 }));
+
+let lastPublishedDirtyCount = 0;
+useEditorStore.subscribe((state) => {
+  const dirtyCount = state.tabs.reduce((acc, t) => acc + (t.isModified ? 1 : 0), 0);
+  if (dirtyCount !== lastPublishedDirtyCount) {
+    lastPublishedDirtyCount = dirtyCount;
+    eventBus.emit('editor:dirtyStateChanged', { dirtyCount });
+  }
+});

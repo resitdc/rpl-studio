@@ -15,9 +15,16 @@ let performanceModeApplier: ((isLowEndMode: boolean) => void) | null = null;
  * holding duplicate multi-megabyte strings in JS heap.
  */
 const contentBuffers = new Map<string, string>();
+const bufferVersions = new Map<string, number>();
 const savedVersionIds = new Map<string, number>();
 const viewStates = new Map<string, Monaco.editor.ICodeEditorViewState>();
 const cursorPositions = new Map<string, CursorPos>();
+
+function bumpBufferVersion(path: string): number {
+  const next = (bufferVersions.get(path) ?? 0) + 1;
+  bufferVersions.set(path, next);
+  return next;
+}
 
 function normalizePathForMatch(p: string): string {
   return p.replace(/\\/g, '/');
@@ -110,6 +117,7 @@ export function insertTextAtMonacoCursor(text: string): void {
 
 export function setDocumentBuffer(path: string, content: string): void {
   contentBuffers.set(path, content);
+  bumpBufferVersion(path);
   const model = findMonacoModel(path);
   if (model) {
     if (model.getValue() !== content) {
@@ -178,6 +186,7 @@ export function getActiveSelectionSnapshot(path: string): {
 
 export function syncBufferFromMockChange(path: string, content: string): void {
   contentBuffers.set(path, content);
+  bumpBufferVersion(path);
 }
 
 export function bindLoadedModelVersion(
@@ -201,12 +210,36 @@ export function isModelDirty(
   return model.getAlternativeVersionId() !== savedVersion;
 }
 
-export function markDocumentSaved(path: string): void {
+export function getDocumentVersionId(path: string): number | null {
+  const model = findMonacoModel(path);
+  if (model) return model.getAlternativeVersionId();
+  return bufferVersions.get(path) ?? null;
+}
+
+export function markDocumentSaved(
+  path: string,
+  savedVersionId?: number | null,
+): boolean {
   const model = findMonacoModel(path);
   if (model) {
-    savedVersionIds.set(path, model.getAlternativeVersionId());
+    const targetVersion =
+      savedVersionId !== undefined && savedVersionId !== null
+        ? savedVersionId
+        : model.getAlternativeVersionId();
+    savedVersionIds.set(path, targetVersion);
     contentBuffers.delete(path);
+    return model.getAlternativeVersionId() !== targetVersion;
   }
+  const currentBufVersion = bufferVersions.get(path);
+  if (currentBufVersion !== undefined) {
+    const targetVersion =
+      savedVersionId !== undefined && savedVersionId !== null
+        ? savedVersionId
+        : currentBufVersion;
+    savedVersionIds.set(path, targetVersion);
+    return currentBufVersion !== targetVersion;
+  }
+  return false;
 }
 
 export function saveTabCursor(path: string, line: number, column: number): void {
@@ -244,6 +277,7 @@ export function hibernateDocument(path: string): void {
     model.dispose();
   }
   contentBuffers.delete(path);
+  bufferVersions.delete(path);
   savedVersionIds.delete(path);
 }
 
@@ -275,6 +309,7 @@ export function disposeAllDocuments(): void {
     }
   }
   contentBuffers.clear();
+  bufferVersions.clear();
   savedVersionIds.clear();
   viewStates.clear();
   cursorPositions.clear();

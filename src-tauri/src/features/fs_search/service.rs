@@ -88,14 +88,17 @@ fn replace_case_insensitive(content: &str, query: &str, replacement: &str) -> (S
     if query.is_empty() {
         return (content.to_string(), 0);
     }
-    let lower_content = content.to_lowercase();
     let lower_query = query.to_lowercase();
 
-    // Safe char-boundary fallback if unicode case folding changes byte lengths
-    if lower_content.len() != content.len() {
+    // Only use byte-offset slicing when both content and query are pure ASCII,
+    // where 1-to-1 byte correspondence with `to_lowercase()` is guaranteed.
+    // Non-ASCII strings (e.g. 'İ' +1B paired with 'ẞ' -1B) must use char-based matching
+    // so byte offsets never shift across UTF-8 character boundaries.
+    if !content.is_ascii() || !query.is_ascii() {
         return replace_case_insensitive_unicode(content, &lower_query, replacement);
     }
 
+    let lower_content = content.to_ascii_lowercase();
     let mut result = String::with_capacity(content.len());
     let mut count = 0usize;
     let mut last_idx = 0usize;
@@ -329,6 +332,29 @@ mod tests {
         assert_eq!(
             fs::read_to_string(root.join("b.rpl")).unwrap(),
             "cetak \"hai\""
+        );
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn replace_workspace_handles_unicode_case_folding_without_panic() {
+        let root = make_temp_dir("unicode_replace");
+        // Turkish dotted capital 'İ' (U+0130, 2 bytes) lowercases to 'i\u{307}' (3 bytes)
+        let content = "İstanbul halo İZMİR Halo 🚀";
+        fs::write(root.join("uni.rpl"), content).unwrap();
+
+        let res = replace_workspace(ReplaceWorkspaceRequest {
+            root_path: root.to_string_lossy().into_owned(),
+            query: "halo".into(),
+            replacement: "hai".into(),
+        })
+        .unwrap();
+
+        assert_eq!(res.replaced_count, 2);
+        assert_eq!(
+            fs::read_to_string(root.join("uni.rpl")).unwrap(),
+            "İstanbul hai İZMİR hai 🚀"
         );
 
         fs::remove_dir_all(&root).unwrap();

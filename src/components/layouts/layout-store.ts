@@ -40,9 +40,11 @@ interface LayoutState {
   rightPanelWidth: number;
   isPanelOpen: boolean;
   isExitConfirmOpen: boolean;
+  dirtyTabCount: number;
 
   enterProject: (path: string) => void;
   exitToWelcome: () => void;
+  saveAndExitToWelcome: () => Promise<void>;
   setActiveSidebar: (id: string) => void;
   setActiveRightPanel: (id: string) => void;
   toggleRightPanel: (id?: string) => void;
@@ -72,6 +74,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
   rightPanelWidth: readInitialRightPanelWidth(),
   isPanelOpen: false,
   isExitConfirmOpen: false,
+  dirtyTabCount: 0,
 
   enterProject: (path) =>
     set({
@@ -83,6 +86,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
       activeSidebarId: 'explorer.tree',
       isSidebarOpen: true,
       isExitConfirmOpen: false,
+      dirtyTabCount: 0,
     }),
 
   exitToWelcome: () => {
@@ -93,9 +97,23 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
       activeWorkspaceId: null,
       hasOpenedBrowser: false,
       isExitConfirmOpen: false,
+      dirtyTabCount: 0,
     });
     eventBus.emit('ui:modalVisibilityChanged', { open: false });
     eventBus.emit('workspace:closed');
+  },
+
+  saveAndExitToWelcome: async () => {
+    const allSaved = await new Promise<boolean>((resolve) => {
+      if (!eventBus.hasListeners('editor:saveAllDirty')) {
+        resolve(true);
+        return;
+      }
+      eventBus.emit('editor:saveAllDirty', { resolve });
+    });
+    if (allSaved) {
+      get().exitToWelcome();
+    }
   },
 
   setActiveSidebar: (id) => {
@@ -229,4 +247,15 @@ eventBus.on('rightPanel:toggle', (payload) => {
 
 eventBus.on('rightPanel:setOpen', ({ open, id }) => {
   useLayoutStore.getState().setRightPanelOpen(open, id);
+});
+
+eventBus.on('editor:dirtyStateChanged', ({ dirtyCount }) => {
+  useLayoutStore.setState({ dirtyTabCount: dirtyCount });
+});
+
+eventBus.on('ui:requestExitConfirm', () => {
+  const state = useLayoutStore.getState();
+  if (state.activeScreen === 'project') {
+    state.setExitConfirmOpen(true);
+  }
 });

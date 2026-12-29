@@ -56,6 +56,9 @@ export interface StudioEventMap {
   'editor:selectAll': undefined;
   'editor:undo': undefined;
   'editor:redo': undefined;
+  'editor:dirtyStateChanged': { dirtyCount: number };
+  'editor:saveAllDirty': { resolve: (allSaved: boolean) => void };
+  'ui:requestExitConfirm': undefined;
   'tab:closeActive': undefined;
   'editor:activeFileChanged': {
     path: string | null;

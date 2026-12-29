@@ -58,6 +58,7 @@ export interface EditorState {
   updateActiveCursor: (path: string, line: number, column: number) => void;
   clearPendingLineJump: (path: string) => void;
   saveTab: (path: string) => Promise<boolean>;
+  saveAllDirtyTabs: () => Promise<boolean>;
   saveActiveTab: () => Promise<boolean>;
   requestCloseTab: (path: string) => void;
   requestCloseActiveTab: () => void;

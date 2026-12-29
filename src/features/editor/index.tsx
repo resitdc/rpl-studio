@@ -170,6 +170,9 @@ export const editorFeature: FeatureModule = {
         usePaletteStore.getState().closePalette();
         useEditorStore.getState().resetAll();
       }),
+      eventBus.on('editor:saveAllDirty', ({ resolve }) => {
+        void useEditorStore.getState().saveAllDirtyTabs().then(resolve);
+      }),
       eventBus.on('file:renamed', ({ oldPath, newPath, newName }) => {
         useEditorStore.getState().handleFileRenamed(oldPath, newPath, newName);
       }),
