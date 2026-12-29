@@ -2,18 +2,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
+#[cfg(desktop)]
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
+#[cfg(desktop)]
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
+use tauri::{AppHandle, Url};
 
 use crate::core::error::{AppError, AppResult};
 
+#[cfg(desktop)]
 pub const EMBEDDED_BROWSER_LABEL: &str = "rpl-embedded-browser";
+#[cfg(any(desktop, test))]
 const DEVTOOLS_TITLE_PREFIX: &str = "__RPL_DT__:";
 
 /// Lightweight DevTools bridge injected into every page loaded inside the embedded
 /// native browser (`rpl-embedded-browser`). Uses an in-process title-channel queue so
 /// DOM snapshots, console logs, fetch/XHR network events, and storage CRUD bypass all
 /// third-party CSP restrictions with zero extra network traffic.
+#[cfg(desktop)]
 const NATIVE_DEVTOOLS_BRIDGE_SCRIPT: &str = r#"
 (function () {
   if (window.__rplDevTools) return;
@@ -300,6 +306,7 @@ const NATIVE_DEVTOOLS_BRIDGE_SCRIPT: &str = r#"
 })();
 "#;
 
+#[cfg(any(desktop, test))]
 pub fn parse_devtools_title_message(title: &str) -> Option<serde_json::Value> {
     let json_str = title.strip_prefix(DEVTOOLS_TITLE_PREFIX)?;
     serde_json::from_str::<serde_json::Value>(json_str).ok()

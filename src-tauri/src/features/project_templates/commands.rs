@@ -11,6 +11,16 @@ use crate::features::project_templates::service;
 
 #[tauri::command]
 pub fn project_get_default_dir(app: AppHandle) -> AppResult<DefaultProjectsDirResponse> {
+    // On Android 10+ (Scoped Storage), external shared Documents is not directly writable
+    // via std::fs without MANAGE_EXTERNAL_STORAGE, so default to app-private storage.
+    #[cfg(target_os = "android")]
+    let base_dir = app
+        .path()
+        .app_data_dir()
+        .or_else(|_| app.path().document_dir())
+        .unwrap_or_else(|_| std::env::temp_dir());
+
+    #[cfg(not(target_os = "android"))]
     let base_dir = app
         .path()
         .document_dir()

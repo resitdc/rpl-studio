@@ -36,11 +36,7 @@ mysql_async = { version = "0.34", default-features = false, features = ["minimal
 tokio-postgres = "0.7"
 base64 = "0.22"
 if-addrs = "0.13"
-tokio = { version = "1", features = ["net", "sync", "process", "time", "io-util"] }
-
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-notify = "7"
-portable-pty = "0.9"
+tokio = { version = "1", features = ["net", "sync", "process", "time", "io-util", "macros"] }
 
 # Rakoda core runtime & compiler front-end pulled directly from the language repository.
 # Run `cargo update -p runtime` inside `src-tauri/` to pull newer commits from `main`.
@@ -49,6 +45,10 @@ lexer = { git = "https://github.com/resitdc/rakoda-programming-language.git", br
 parser = { git = "https://github.com/resitdc/rakoda-programming-language.git", branch = "main" }
 typechecker = { git = "https://github.com/resitdc/rakoda-programming-language.git", branch = "main" }
 errors = { git = "https://github.com/resitdc/rakoda-programming-language.git", branch = "main" }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+notify = "7"
+portable-pty = "0.9"
 
 # For local co-development against an uncommitted local checkout:
 # [patch."https://github.com/resitdc/rakoda-programming-language.git"]

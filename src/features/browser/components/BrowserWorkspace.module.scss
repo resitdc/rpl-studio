@@ -1,4 +1,5 @@
 @use '@/styles/variables' as *;
+@use '@/styles/mixins' as *;
 
 .workspace {
   display: flex;
@@ -86,6 +87,10 @@
   background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border);
   flex-shrink: 0;
+
+  @include mobile {
+    display: none;
+  }
 }
 
 .deviceBtn {

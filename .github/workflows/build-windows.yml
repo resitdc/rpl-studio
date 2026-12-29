@@ -1,0 +1,81 @@
+name: Build RPL Studio Windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'studio-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows Installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-windows-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-windows-cargo-
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Tauri Windows bundles
+        run: pnpm tauri build --target x86_64-pc-windows-msvc
+
+      - name: Prepare release files
+        shell: bash
+        run: |
+          APP_VERSION=$(node -p "require('./package.json').version")
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          mkdir -p release-assets
+          NSIS_EXE=$(find src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis -name "*.exe" | head -n 1)
+          MSI_FILE=$(find src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi -name "*.msi" | head -n 1)
+          if [ -n "$NSIS_EXE" ]; then
+            cp "$NSIS_EXE" "release-assets/RPL-Studio-v${APP_VERSION}-win-setup.exe"
+          fi
+          if [ -n "$MSI_FILE" ]; then
+            cp "$MSI_FILE" "release-assets/RPL-Studio-v${APP_VERSION}-win.msi"
+          fi
+          ls -lh release-assets
+
+      - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpl-studio-windows
+          path: release-assets/*
+          retention-days: 7

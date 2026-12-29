@@ -1,5 +1,7 @@
 use std::fs;
-use std::net::{TcpListener as StdTcpListener, UdpSocket};
+#[cfg(desktop)]
+use std::net::TcpListener as StdTcpListener;
+use std::net::UdpSocket;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
