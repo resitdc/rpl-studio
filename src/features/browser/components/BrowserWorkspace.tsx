@@ -156,7 +156,11 @@ export function BrowserWorkspace() {
       }).catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);
         // Only fall back to iframe when native child WebView is genuinely unsupported on this platform.
-        if (/not_supported|not supported|tidak didukung|mobile/i.test(msg)) {
+        if (
+          /not_supported|not supported|tidak didukung|mobile|versi desktop/i.test(
+            msg,
+          )
+        ) {
           setNativeUnavailable(true);
         }
       });
@@ -196,6 +200,35 @@ export function BrowserWorkspace() {
       }
     };
   }, []);
+
+  // Sync loading indicator & address bar from Android native WebView bridge events
+  useEffect(() => {
+    const handleAndroidBrowserEvent = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ type?: string; url?: string }>
+      ).detail;
+      if (!detail) return;
+      if (detail.type === 'started') {
+        setLoading(true);
+        if (detail.url) {
+          setAddressInput(detail.url);
+        }
+      } else if (detail.type === 'finished') {
+        setLoading(false);
+        if (detail.url) {
+          setAddressInput(detail.url);
+        }
+      }
+    };
+
+    window.addEventListener('rpl-android-browser', handleAndroidBrowserEvent);
+    return () => {
+      window.removeEventListener(
+        'rpl-android-browser',
+        handleAndroidBrowserEvent,
+      );
+    };
+  }, [setLoading, setAddressInput]);
 
   const sendBridgeCommand = useCallback(
     (command: Record<string, unknown>) => {

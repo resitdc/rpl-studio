@@ -36,6 +36,10 @@ export function MobileSymbolBar() {
           type="button"
           className={styles.symbolBtn}
           aria-label={`Sisipkan simbol ${symbol}`}
+          onPointerDown={(e) => {
+            // Keep focus on active editor/terminal when tapping symbol key on touch devices
+            e.preventDefault();
+          }}
           onMouseDown={(e) => {
             // Keep focus on active editor/terminal when tapping symbol key
             e.preventDefault();
