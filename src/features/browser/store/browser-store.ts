@@ -178,12 +178,17 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
   },
 
   setWorkspaceRoot: async (rootPath) => {
+    const prevRoot = get().workspaceRoot;
     if (!rootPath) {
       await get().stopLocalServer();
       set({
         workspaceRoot: null,
         detectedProjectType: 'none',
         activeEditorFile: null,
+        currentUrl: BROWSER_START_URL,
+        addressInput: '',
+        history: [BROWSER_START_URL],
+        historyIndex: 0,
       });
       eventBus.emit('browser:serverStateChanged', {
         isRunning: false,
@@ -191,6 +196,16 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
         detectedProjectType: 'none',
       });
       return;
+    }
+
+    if (prevRoot && prevRoot !== rootPath) {
+      await get().stopLocalServer();
+      set({
+        currentUrl: BROWSER_START_URL,
+        addressInput: '',
+        history: [BROWSER_START_URL],
+        historyIndex: 0,
+      });
     }
 
     set({ workspaceRoot: rootPath });
@@ -245,12 +260,12 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
 
     const buildEntryUrl = (baseUrl: string): string => {
       const cleanBase = baseUrl.replace(/\/+$/, '');
-      if (isPureHtml && targetFilePath) {
-        const rel = toRelativeWebPath(targetFilePath, workspaceRoot);
-        return rel ? `${cleanBase}/${rel}` : `${cleanBase}/`;
-      }
-      if (isPureHtml && activeEditorFile) {
-        return `${cleanBase}/${encodeURIComponent(activeEditorFile)}`;
+      const htmlTarget = targetFilePath ?? activeEditorFile;
+      if (isPureHtml && htmlTarget) {
+        const rel = toRelativeWebPath(htmlTarget, workspaceRoot);
+        if (rel) return `${cleanBase}/${rel}`;
+        const baseName = htmlTarget.split(/[\\/]/).pop() ?? htmlTarget;
+        return `${cleanBase}/${encodeURIComponent(baseName)}`;
       }
       return baseUrl;
     };

@@ -55,6 +55,7 @@ export function matchesNetworkFilter(
     case 'fetch':
       return (
         req.resourceType === 'fetch' ||
+        req.resourceType === 'xhr' ||
         ct.includes('json') ||
         ct.includes('xml')
       );

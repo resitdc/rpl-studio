@@ -209,7 +209,7 @@ pub async fn fetch_manifest(app_data_dir: &Path) -> AppResult<RuntimeManifestRes
         }
     }
 
-    let parsed = raw_map.ok_or_else(|| AppError::ExecutionFailed(last_err))?;
+    let parsed = raw_map.ok_or(AppError::ExecutionFailed(last_err))?;
     let runtimes_dir = app_data_dir.join("runtimes");
 
     let mut lang_keys: Vec<String> = parsed.keys().cloned().collect();
@@ -874,6 +874,17 @@ pub async fn execute_code(
     let mut cmd = Command::new(&exe_path);
     match language {
         "php" => {
+            if let Some(php_dir) = Path::new(&exe_path).parent() {
+                let ini_candidate = [
+                    php_dir.join("php.ini"),
+                    php_dir.parent().map(|p| p.join("php.ini")).unwrap_or_default(),
+                ]
+                .into_iter()
+                .find(|p| p.is_file());
+                if let Some(ini_path) = ini_candidate {
+                    cmd.arg("-c").arg(&ini_path);
+                }
+            }
             cmd.args([
                 "-d",
                 "opcache.enable=0",
@@ -903,6 +914,11 @@ pub async fn execute_code(
     {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW — avoid flashing black CMD window
     }
+
+    let pre_run_images: HashMap<PathBuf, (u64, SystemTime)> = file_dir
+        .as_deref()
+        .map(snapshot_dir_images)
+        .unwrap_or_default();
 
     let mut child = cmd
         .stdout(std::process::Stdio::piped())
@@ -977,7 +993,7 @@ pub async fn execute_code(
 
     let generated_image = file_dir
         .as_deref()
-        .and_then(|dir| detect_generated_image(dir, run_start_time));
+        .and_then(|dir| detect_generated_image_with_baseline(dir, run_start_time, Some(&pre_run_images)));
 
     Ok(ExecuteCodeResponse {
         output,
@@ -988,9 +1004,36 @@ pub async fn execute_code(
     })
 }
 
+fn snapshot_dir_images(dir: &Path) -> HashMap<PathBuf, (u64, SystemTime)> {
+    let mut map = HashMap::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return map;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if let Ok(meta) = fs::metadata(&path) {
+            if let Ok(modified) = meta.modified() {
+                map.insert(path, (meta.len(), modified));
+            }
+        }
+    }
+    map
+}
+
 /// Detects any newly created/modified image in `dir` after `run_start - 1s`
 /// (exact Flutter 1-second filesystem buffer) and returns it as a base64 data URL.
 pub fn detect_generated_image(dir: &Path, run_start: SystemTime) -> Option<GeneratedImageInfo> {
+    detect_generated_image_with_baseline(dir, run_start, None)
+}
+
+fn detect_generated_image_with_baseline(
+    dir: &Path,
+    run_start: SystemTime,
+    baseline: Option<&HashMap<PathBuf, (u64, SystemTime)>>,
+) -> Option<GeneratedImageInfo> {
     let threshold = run_start
         .checked_sub(Duration::from_secs(1))
         .unwrap_or(UNIX_EPOCH);
@@ -1026,6 +1069,14 @@ pub fn detect_generated_image(dir: &Path, run_start: SystemTime) -> Option<Gener
         let Ok(modified) = meta.modified() else {
             continue;
         };
+        if let Some(prev_map) = baseline {
+            if let Some(&(prev_len, prev_mod)) = prev_map.get(&path) {
+                if prev_len == meta.len() && prev_mod == modified {
+                    // Untouched pre-existing image; skip even if within 1s filesystem tolerance
+                    continue;
+                }
+            }
+        }
         if modified >= threshold {
             let should_replace = newest.as_ref().map(|(t, _, _)| modified > *t).unwrap_or(true);
             if should_replace {

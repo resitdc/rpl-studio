@@ -128,10 +128,13 @@ export default function XtermPane({ fontSize, isLowEndMode }: XtermPaneProps) {
     term.options.fontSize = fontSize;
     term.options.scrollback = isLowEndMode ? 70 : 1000;
     term.options.cursorBlink = !isLowEndMode;
-    try {
-      fitAddon?.fit();
-    } catch {
-      // Ignore if hidden.
+    const container = containerRef.current;
+    if (container && container.clientWidth > 20 && container.clientHeight > 20) {
+      try {
+        fitAddon?.fit();
+      } catch {
+        // Ignore if hidden.
+      }
     }
   }, [fontSize, isLowEndMode]);
 

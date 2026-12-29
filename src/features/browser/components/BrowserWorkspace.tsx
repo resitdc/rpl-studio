@@ -141,7 +141,10 @@ export function BrowserWorkspace() {
 
     const pushBounds = (forceNavigate: boolean) => {
       const rect = hostEl.getBoundingClientRect();
-      if (rect.width < 10 || rect.height < 10) return;
+      if (rect.width < 10 || rect.height < 10) {
+        void hideEmbeddedBrowser().catch(() => {});
+        return;
+      }
       void syncEmbeddedBrowser({
         url: currentUrl,
         x: Math.round(rect.left),

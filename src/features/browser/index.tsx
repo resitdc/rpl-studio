@@ -64,8 +64,8 @@ export const browserFeature: FeatureModule = {
         }
         void useBrowserStore.getState().setWorkspaceRoot(null);
       }),
-      eventBus.on('editor:activeFileChanged', ({ fileName }) => {
-        useBrowserStore.getState().setActiveEditorFile(fileName);
+      eventBus.on('editor:activeFileChanged', ({ path, fileName }) => {
+        useBrowserStore.getState().setActiveEditorFile(path ?? fileName);
       }),
       eventBus.on('file:saved', () => {
         useBrowserStore.getState().handleFileSaved();

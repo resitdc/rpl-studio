@@ -341,8 +341,7 @@ impl TerminalState {
         if !runtime_dirs.is_empty() {
             let mut paths = runtime_dirs;
             let existing_path_key = std::env::vars_os()
-                .find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("path"))
-                .map(|(k, v)| (k, v));
+                .find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("path"));
             if let Some((orig_key, existing)) = existing_path_key {
                 paths.extend(std::env::split_paths(&existing));
                 if let Ok(joined) = std::env::join_paths(paths) {
@@ -373,18 +372,65 @@ impl TerminalState {
 
         std::thread::spawn(move || {
             let mut buf = [0u8; 4096];
+            let mut pending: Vec<u8> = Vec::new();
             loop {
                 match reader.read(&mut buf) {
-                    Ok(0) => break,
+                    Ok(0) => {
+                        if !pending.is_empty() {
+                            let text = String::from_utf8_lossy(&pending).into_owned();
+                            let _ = app.emit(
+                                "terminal:output",
+                                TerminalOutputEvent {
+                                    session_id: emit_session_id.clone(),
+                                    data: text,
+                                },
+                            );
+                        }
+                        break;
+                    }
                     Ok(n) => {
-                        let text = String::from_utf8_lossy(&buf[..n]).into_owned();
-                        let _ = app.emit(
-                            "terminal:output",
-                            TerminalOutputEvent {
-                                session_id: emit_session_id.clone(),
-                                data: text,
-                            },
-                        );
+                        pending.extend_from_slice(&buf[..n]);
+                        let mut valid_out = String::new();
+                        let mut consumed = 0;
+                        while consumed < pending.len() {
+                            match std::str::from_utf8(&pending[consumed..]) {
+                                Ok(valid) => {
+                                    valid_out.push_str(valid);
+                                    consumed = pending.len();
+                                    break;
+                                }
+                                Err(err) => {
+                                    let valid_up_to = err.valid_up_to();
+                                    if valid_up_to > 0 {
+                                        if let Ok(s) = std::str::from_utf8(
+                                            &pending[consumed..consumed + valid_up_to],
+                                        ) {
+                                            valid_out.push_str(s);
+                                        }
+                                        consumed += valid_up_to;
+                                    }
+                                    if let Some(err_len) = err.error_len() {
+                                        valid_out.push('\u{FFFD}');
+                                        consumed += err_len;
+                                    } else {
+                                        // Incomplete UTF-8 sequence at chunk boundary; keep for next read
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if consumed > 0 {
+                            pending.drain(..consumed);
+                        }
+                        if !valid_out.is_empty() {
+                            let _ = app.emit(
+                                "terminal:output",
+                                TerminalOutputEvent {
+                                    session_id: emit_session_id.clone(),
+                                    data: valid_out,
+                                },
+                            );
+                        }
                     }
                     Err(_) => break,
                 }
