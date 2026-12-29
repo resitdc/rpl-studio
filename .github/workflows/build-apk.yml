@@ -98,7 +98,7 @@ jobs:
           fi
 
       - name: Stage Antigravity Android binary (libagy.so)
-        if: ${{ inputs.build_playstore_aab != true && inputs.bundle_agy != false }}
+        if: ${{ github.event_name != 'workflow_dispatch' || (inputs.build_playstore_aab != true && inputs.bundle_agy != false) }}
         run: node scripts/prepare-android-agy.mjs
 
       - name: Build Android APK (arm64)
@@ -130,6 +130,9 @@ jobs:
               APK_FILE=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
             fi
             test -n "$APK_FILE" || { echo "No .apk found"; exit 1; }
+            if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.bundle_agy }}" != "false" ]; then
+              unzip -l "$APK_FILE" | grep -q "lib/arm64-v8a/libagy.so" || { echo "ERROR: lib/arm64-v8a/libagy.so missing from APK!"; exit 1; }
+            fi
             cp "$APK_FILE" "release-assets/RPL-Studio-v${APP_VERSION}-android-arm64.apk"
           fi
           ls -lh release-assets

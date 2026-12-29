@@ -32,6 +32,8 @@ android {
         // SELinux allows executing the Antigravity CLI binary without W^X violations.
         jniLibs {
             useLegacyPackaging = true
+            // Keep libagy.so intact so AGP's llvm-strip does not alter or fail on the bundled CLI executable.
+            keepDebugSymbols.add("**/libagy.so")
         }
     }
     defaultConfig {
