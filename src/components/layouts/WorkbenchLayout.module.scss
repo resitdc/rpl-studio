@@ -197,6 +197,10 @@
   background-color: var(--color-bg-base);
 }
 
+.hiddenWorkspace {
+  display: none;
+}
+
 .rightResizeHandle {
   width: 4px;
   cursor: col-resize;

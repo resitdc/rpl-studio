@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use tauri::webview::PageLoadEvent;
@@ -273,14 +273,14 @@ pub fn compute_macos_titlebar_offset(outer_logical_height: f64, css_viewport_hei
 
 #[derive(Default)]
 pub struct EmbeddedBrowserState {
-    last_url: Mutex<Option<String>>,
+    last_url: Arc<Mutex<Option<String>>>,
     visible: AtomicBool,
 }
 
 impl EmbeddedBrowserState {
     pub fn new() -> Self {
         Self {
-            last_url: Mutex::new(None),
+            last_url: Arc::new(Mutex::new(None)),
             visible: AtomicBool::new(false),
         }
     }
@@ -366,6 +366,8 @@ impl EmbeddedBrowserState {
             let app_for_load = app.clone();
             let app_for_newwin = app.clone();
             let app_for_dt = app.clone();
+            let last_url_for_nav = Arc::clone(&self.last_url);
+            let last_url_for_load = Arc::clone(&self.last_url);
 
             let builder = tauri::webview::WebviewBuilder::new(
                 EMBEDDED_BROWSER_LABEL,
@@ -380,6 +382,9 @@ impl EmbeddedBrowserState {
             .on_navigation(move |nav_url| {
                 let url_str = nav_url.as_str().to_string();
                 if url_str.starts_with("http://") || url_str.starts_with("https://") {
+                    if let Ok(mut guard) = last_url_for_nav.lock() {
+                        *guard = Some(url_str.clone());
+                    }
                     let _ = app_for_nav.emit("browser:native:url", url_str);
                 }
                 true
@@ -389,6 +394,9 @@ impl EmbeddedBrowserState {
                 let _ = app_for_load.emit("browser:native:loading", loading);
                 let url_str = payload.url().as_str().to_string();
                 if url_str.starts_with("http://") || url_str.starts_with("https://") {
+                    if let Ok(mut guard) = last_url_for_load.lock() {
+                        *guard = Some(url_str.clone());
+                    }
                     let _ = app_for_load.emit("browser:native:url", url_str);
                 }
                 if matches!(payload.event(), PageLoadEvent::Finished) {

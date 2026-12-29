@@ -52,6 +52,7 @@ describe('Browser Workspace, Local HTTP Server & 4-Tab DevTools', () => {
       projectName: 'demo-web',
       activeSidebarId: 'explorer.tree',
       activeWorkspaceId: null,
+      hasOpenedBrowser: false,
       isSidebarOpen: false,
       isPanelOpen: false,
       isExitConfirmOpen: false,
@@ -275,5 +276,34 @@ describe('Browser Workspace, Local HTTP Server & 4-Tab DevTools', () => {
     expect(useBrowserStore.getState().currentUrl).toBe('https://resitdc.id/');
     expect(useBrowserStore.getState().addressInput).toBe('https://resitdc.id/');
     expect(useBrowserStore.getState().history).toContain('https://resitdc.id/');
+  });
+
+  it('keeps the Browser iframe mounted (no blank reload) when switching Browser -> Code -> Browser', () => {
+    useLayoutStore.setState({
+      activeWorkspaceId: 'browser.workspace',
+      hasOpenedBrowser: true,
+    });
+    useBrowserStore.setState({
+      currentUrl: 'http://127.0.0.1:8000',
+      addressInput: 'http://127.0.0.1:8000',
+    });
+
+    render(<App />);
+
+    const initialIframe = screen.getByTitle('RPL Browser Viewport');
+    expect(initialIframe).toBeInTheDocument();
+
+    // Switch back to Code Editor
+    act(() => {
+      useLayoutStore.getState().setActiveSidebar('explorer.tree');
+    });
+    expect(useLayoutStore.getState().activeWorkspaceId).toBeNull();
+
+    // Switch back to Browser -> MUST be the exact same iframe DOM element (zero reload/blank)
+    act(() => {
+      useLayoutStore.getState().setActiveWorkspace('browser.workspace');
+    });
+    const returnedIframe = screen.getByTitle('RPL Browser Viewport');
+    expect(returnedIframe).toBe(initialIframe);
   });
 });

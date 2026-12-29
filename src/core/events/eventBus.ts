@@ -65,6 +65,7 @@ export interface StudioEventMap {
   'editor:contentChanged': EditorLiveSnapshot;
   'editor:requestSnapshot': undefined;
   'browser:openUrl': { url: string };
+  'browser:visibilityChanged': { visible: boolean };
   'browser:runWebServer': { filePath?: string; fileName?: string };
   'browser:stopWebServer': undefined;
   'browser:serverStateChanged': {

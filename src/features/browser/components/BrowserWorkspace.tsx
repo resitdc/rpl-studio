@@ -60,6 +60,7 @@ export function BrowserWorkspace() {
   const [startQuery, setStartQuery] = useState('');
   const [dismissedBannerUrl, setDismissedBannerUrl] = useState<string | null>(null);
   const [isModalBlocking, setIsModalBlocking] = useState(false);
+  const [isWorkspaceVisible, setIsWorkspaceVisible] = useState(true);
   const [nativeUnavailable, setNativeUnavailable] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -79,15 +80,23 @@ export function BrowserWorkspace() {
   const canGoForward = historyIndex < history.length - 1;
 
   // Hide native child webview whenever an app modal (e.g. Exit Confirm) opens
+  // or when the user switches away from the persistent Browser workspace.
   useEffect(() => {
-    return eventBus.on('ui:modalVisibilityChanged', ({ open }) => {
+    const offModal = eventBus.on('ui:modalVisibilityChanged', ({ open }) => {
       setIsModalBlocking(open);
     });
+    const offVisibility = eventBus.on('browser:visibilityChanged', ({ visible }) => {
+      setIsWorkspaceVisible(visible);
+    });
+    return () => {
+      offModal();
+      offVisibility();
+    };
   }, []);
 
   // Sync embedded native Tauri child webview position, size, and URL for external sites
   useEffect(() => {
-    if (!useEmbeddedNative || isModalBlocking) {
+    if (!useEmbeddedNative || isModalBlocking || !isWorkspaceVisible) {
       if (isTauriRuntime()) {
         void hideEmbeddedBrowser().catch(() => {});
       }
@@ -135,6 +144,7 @@ export function BrowserWorkspace() {
   }, [
     useEmbeddedNative,
     isModalBlocking,
+    isWorkspaceVisible,
     currentUrl,
     reloadNonce,
     deviceMode,

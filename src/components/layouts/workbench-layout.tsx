@@ -45,6 +45,7 @@ export function WorkbenchLayout() {
   const activeSidebarId = useLayoutStore((s) => s.activeSidebarId);
   const activeRightPanelId = useLayoutStore((s) => s.activeRightPanelId);
   const activeWorkspaceId = useLayoutStore((s) => s.activeWorkspaceId);
+  const hasOpenedBrowser = useLayoutStore((s) => s.hasOpenedBrowser);
   const activeMainViewId = useLayoutStore((s) => s.activeMainViewId);
   const activePanelId = useLayoutStore((s) => s.activePanelId);
   const isSidebarOpen = useLayoutStore((s) => s.isSidebarOpen);
@@ -175,6 +176,11 @@ export function WorkbenchLayout() {
   const currentRightPanel =
     rightPanels.find((p) => p.id === activeRightPanelId) ?? rightPanels[0];
   const currentWorkspace = activeWorkspaceId ? workspaceMap.get(activeWorkspaceId) : undefined;
+  const browserWorkspace = workspaceMap.get('browser.workspace');
+  const shouldKeepBrowserMounted =
+    Boolean(browserWorkspace) &&
+    (hasOpenedBrowser || activeWorkspaceId === 'browser.workspace');
+  const isBrowserActive = activeWorkspaceId === 'browser.workspace';
   const currentMain = mainViews.find((v) => v.id === activeMainViewId) ?? mainViews[0];
   const currentPanel = bottomPanels.find((p) => p.id === activePanelId) ?? bottomPanels[0];
 
@@ -183,6 +189,7 @@ export function WorkbenchLayout() {
 
   const SidebarComponent = currentSidebar?.component;
   const RightPanelComponent = currentRightPanel?.component;
+  const BrowserWorkspaceComponent = browserWorkspace?.component;
   const WorkspaceComponent = currentWorkspace?.component;
   const MainComponent = currentMain?.component;
   const PanelComponent = currentPanel?.component;
@@ -275,7 +282,19 @@ export function WorkbenchLayout() {
           </div>
         </aside>
 
-        {activeWorkspaceId !== null ? (
+        {shouldKeepBrowserMounted && BrowserWorkspaceComponent ? (
+          <main
+            className={cn(
+              styles.fullWorkspace,
+              !isBrowserActive && styles.hiddenWorkspace,
+            )}
+            aria-hidden={!isBrowserActive}
+          >
+            <BrowserWorkspaceComponent />
+          </main>
+        ) : null}
+
+        {activeWorkspaceId !== null && !isBrowserActive ? (
           <main className={styles.fullWorkspace}>
             {WorkspaceComponent ? (
               <WorkspaceComponent />
@@ -286,7 +305,7 @@ export function WorkbenchLayout() {
               </div>
             )}
           </main>
-        ) : (
+        ) : activeWorkspaceId === null ? (
           <div className={styles.editorShell}>
             {isSidebarOpen ? (
               <>
@@ -394,7 +413,7 @@ export function WorkbenchLayout() {
               )}
             </div>
           </div>
-        )}
+        ) : null}
 
         {isRightPanelOpen && RightPanelComponent ? (
           <>

@@ -32,6 +32,7 @@ interface LayoutState {
   activeSidebarId: string | null;
   activeRightPanelId: string | null;
   activeWorkspaceId: string | null;
+  hasOpenedBrowser: boolean;
   activeMainViewId: string | null;
   activePanelId: string | null;
   isSidebarOpen: boolean;
@@ -63,6 +64,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
   activeSidebarId: 'explorer.tree',
   activeRightPanelId: 'antigravity.panel',
   activeWorkspaceId: null,
+  hasOpenedBrowser: false,
   activeMainViewId: null,
   activePanelId: null,
   isSidebarOpen: true,
@@ -77,6 +79,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
       projectPath: path,
       projectName: extractFolderName(path),
       activeWorkspaceId: null,
+      hasOpenedBrowser: false,
       activeSidebarId: 'explorer.tree',
       isSidebarOpen: true,
       isExitConfirmOpen: false,
@@ -88,6 +91,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
       projectPath: null,
       projectName: null,
       activeWorkspaceId: null,
+      hasOpenedBrowser: false,
       isExitConfirmOpen: false,
     });
     eventBus.emit('ui:modalVisibilityChanged', { open: false });
@@ -116,7 +120,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
     if (current.activeWorkspaceId === id) {
       set({ activeWorkspaceId: null });
     } else {
-      set({ activeWorkspaceId: id });
+      set({
+        activeWorkspaceId: id,
+        hasOpenedBrowser: current.hasOpenedBrowser || id === 'browser.workspace',
+      });
     }
   },
 
@@ -191,7 +198,25 @@ eventBus.on('terminal:write', ({ openPanel }) => {
 });
 
 eventBus.on('browser:openUrl', () => {
-  useLayoutStore.setState({ activeWorkspaceId: 'browser.workspace' });
+  useLayoutStore.setState({
+    activeWorkspaceId: 'browser.workspace',
+    hasOpenedBrowser: true,
+  });
+});
+
+// Keep persistent BrowserWorkspace aware of its visibility (so native child webview
+// hides immediately on switch and re-shows instantaneously without reloading).
+useLayoutStore.subscribe((state, prev) => {
+  if (state.activeWorkspaceId === 'browser.workspace' && !state.hasOpenedBrowser) {
+    useLayoutStore.setState({ hasOpenedBrowser: true });
+  }
+  const wasVisible =
+    prev.activeScreen === 'project' && prev.activeWorkspaceId === 'browser.workspace';
+  const isVisible =
+    state.activeScreen === 'project' && state.activeWorkspaceId === 'browser.workspace';
+  if (wasVisible !== isVisible) {
+    eventBus.emit('browser:visibilityChanged', { visible: isVisible });
+  }
 });
 
 eventBus.on('database:openSqliteFile', () => {
