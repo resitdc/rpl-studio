@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, type FormEvent } from 'react';
-import { Globe, X } from 'lucide-react';
+import { Globe, RotateCw, X } from 'lucide-react';
 import { useTerminalStore } from '../store/terminal-store';
 import styles from './TerminalPanel.module.scss';
 
@@ -10,6 +10,8 @@ export function TerminalPanel() {
   const mode = useTerminalStore((s) => s.mode);
   const fontSize = useTerminalStore((s) => s.fontSize);
   const isLowEndMode = useTerminalStore((s) => s.isLowEndMode);
+  const hasExited = useTerminalStore((s) => s.hasExited);
+  const errorMessage = useTerminalStore((s) => s.errorMessage);
   const consoleLines = useTerminalStore((s) => s.consoleLines);
   const consoleInput = useTerminalStore((s) => s.consoleInput);
   const detectedServerUrl = useTerminalStore((s) => s.detectedServerUrl);
@@ -18,6 +20,7 @@ export function TerminalPanel() {
   const setConsoleInput = useTerminalStore((s) => s.setConsoleInput);
   const submitConsoleCommand = useTerminalStore((s) => s.submitConsoleCommand);
   const setTerminalFocused = useTerminalStore((s) => s.setTerminalFocused);
+  const restartSession = useTerminalStore((s) => s.restartSession);
   const openDetectedServerInBrowser = useTerminalStore(
     (s) => s.openDetectedServerInBrowser,
   );
@@ -76,6 +79,33 @@ export function TerminalPanel() {
           </form>
         </div>
       )}
+
+      {hasExited ? (
+        <div className={styles.serverBanner} role="status">
+          <RotateCw size={14} className={styles.serverIcon} />
+          <span className={styles.serverText}>
+            Sesi shell telah berakhir.
+          </span>
+          <button
+            type="button"
+            className={styles.openBrowserBtn}
+            onClick={() => void restartSession()}
+          >
+            MULAI ULANG
+          </button>
+        </div>
+      ) : errorMessage && mode === 'pty' ? (
+        <div className={styles.serverBanner} role="alert">
+          <span className={styles.serverText}>{errorMessage}</span>
+          <button
+            type="button"
+            className={styles.openBrowserBtn}
+            onClick={() => void restartSession()}
+          >
+            COBA LAGI
+          </button>
+        </div>
+      ) : null}
 
       {detectedServerUrl ? (
         <div className={styles.serverBanner} role="status">

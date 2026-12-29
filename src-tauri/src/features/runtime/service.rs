@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flate2::read::GzDecoder;
@@ -27,6 +28,37 @@ const MANIFEST_URLS: &[&str] = &[
 
 const EXECUTION_TIMEOUT_SECS: u64 = 10;
 const MAX_GENERATED_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+
+static ACTIVE_INSTALLS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn active_installs() -> &'static Mutex<HashSet<String>> {
+    ACTIVE_INSTALLS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct InstallLockGuard {
+    runtime_id: String,
+}
+
+impl Drop for InstallLockGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = active_installs().lock() {
+            set.remove(&self.runtime_id);
+        }
+    }
+}
+
+fn parse_version_tuple(v: &str) -> Vec<u64> {
+    v.split(|c: char| !c.is_ascii_digit())
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| p.parse::<u64>().ok())
+        .collect()
+}
+
+fn compare_versions_desc(a: &str, b: &str) -> std::cmp::Ordering {
+    parse_version_tuple(b)
+        .cmp(&parse_version_tuple(a))
+        .then_with(|| b.cmp(a))
+}
 
 const PHP_EXTENSIONS: &[&str] = &[
     "mysqli",
@@ -189,7 +221,7 @@ pub async fn fetch_manifest(app_data_dir: &Path) -> AppResult<RuntimeManifestRes
             continue;
         };
         let mut versions: Vec<String> = data.versions.keys().cloned().collect();
-        versions.sort_by(|a, b| b.cmp(a));
+        versions.sort_by(|a, b| compare_versions_desc(a, b));
 
         for version in versions {
             let os_map = data.versions.get(&version);
@@ -199,7 +231,8 @@ pub async fn fetch_manifest(app_data_dir: &Path) -> AppResult<RuntimeManifestRes
                 .cloned();
 
             let dir = runtimes_dir.join(format!("{runtime_key}-{version}"));
-            let is_installed = dir.is_dir();
+            let is_installed =
+                dir.is_dir() && find_runtime_binary_in_dir(&dir, &runtime_key).is_some();
 
             entries.push(RuntimeVersionEntry {
                 id: format!("{runtime_key}@{version}"),
@@ -242,6 +275,20 @@ pub async fn download_and_install_runtime(
     let version = validate_segment(&req.version, "version")?;
     let runtime_id = format!("{key}@{version}");
 
+    {
+        let mut set = active_installs()
+            .lock()
+            .map_err(|_| AppError::Internal("Install lock poisoned".into()))?;
+        if !set.insert(runtime_id.clone()) {
+            return Err(AppError::InvalidInput(format!(
+                "Runtime {runtime_id} sedang dalam proses pengunduhan."
+            )));
+        }
+    }
+    let _install_guard = InstallLockGuard {
+        runtime_id: runtime_id.clone(),
+    };
+
     let emit_progress = |stage: &str, progress: f64, downloaded: u64, total: u64, msg: Option<String>| {
         let _ = app.emit(
             "runtime:progress",
@@ -260,7 +307,8 @@ pub async fn download_and_install_runtime(
     fs::create_dir_all(&runtimes_dir)?;
 
     let target_dir = runtimes_dir.join(format!("{key}-{version}"));
-    let is_zip = req.url.to_lowercase().ends_with(".zip");
+    let url_path = req.url.split('?').next().unwrap_or(&req.url).to_lowercase();
+    let is_zip = url_path.ends_with(".zip");
     let ext = if is_zip { "zip" } else { "tar.gz" };
     let archive_path = runtimes_dir.join(format!("{key}-{version}.download.{ext}"));
 
@@ -292,6 +340,7 @@ pub async fn download_and_install_runtime(
     let mut hasher = Sha256::new();
     let mut downloaded: u64 = 0;
     let mut last_emitted_pct: i32 = -1;
+    let mut last_emitted_unknown_bytes: u64 = 0;
 
     while let Some(chunk) = response.chunk().await.map_err(|e| {
         let _ = fs::remove_file(&archive_path);
@@ -303,15 +352,16 @@ pub async fn download_and_install_runtime(
         hasher.update(&chunk);
         downloaded += chunk.len() as u64;
 
-        let pct = if total_bytes > 0 {
-            ((downloaded as f64 / total_bytes as f64) * 100.0).min(100.0)
-        } else {
-            0.0
-        };
-        let pct_int = pct as i32;
-        if pct_int != last_emitted_pct {
-            last_emitted_pct = pct_int;
-            emit_progress("downloading", pct / 100.0, downloaded, total_bytes, None);
+        if total_bytes > 0 {
+            let pct = ((downloaded as f64 / total_bytes as f64) * 100.0).min(100.0);
+            let pct_int = pct as i32;
+            if pct_int != last_emitted_pct {
+                last_emitted_pct = pct_int;
+                emit_progress("downloading", pct / 100.0, downloaded, total_bytes, None);
+            }
+        } else if downloaded.saturating_sub(last_emitted_unknown_bytes) >= 256 * 1024 {
+            last_emitted_unknown_bytes = downloaded;
+            emit_progress("downloading", 0.0, downloaded, 0, None);
         }
     }
     out_file.flush()?;
@@ -331,30 +381,49 @@ pub async fn download_and_install_runtime(
         }
     }
 
-    // Streaming extraction on blocking pool so UI/Tokio reactor stays smooth
+    // Atomic streaming extraction into a staging dir before swapping into target_dir
     emit_progress("extracting", 1.0, downloaded, total_bytes, None);
     let archive_clone = archive_path.clone();
     let target_clone = target_dir.clone();
     let key_clone = key.clone();
 
     let extract_res = tokio::task::spawn_blocking(move || -> AppResult<()> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let staging_dir = target_clone.with_file_name(format!(
+            "{}.staging-{nanos}",
+            target_clone
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "runtime".into())
+        ));
+        fs::create_dir_all(&staging_dir)?;
+
+        let run_extract = (|| -> AppResult<()> {
+            if is_zip {
+                extract_zip_file(&archive_clone, &staging_dir)?;
+            } else {
+                extract_tar_gz_file(&archive_clone, &staging_dir)?;
+            }
+            ensure_runtime_permissions(&staging_dir, &key_clone);
+            if key_clone == "php" {
+                configure_php_ini(&staging_dir)?;
+            }
+            Ok(())
+        })();
+
+        let _ = fs::remove_file(&archive_clone);
+        if let Err(err) = run_extract {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(err);
+        }
+
         if target_clone.exists() {
             fs::remove_dir_all(&target_clone)?;
         }
-        fs::create_dir_all(&target_clone)?;
-
-        if is_zip {
-            extract_zip_file(&archive_clone, &target_clone)?;
-        } else {
-            extract_tar_gz_file(&archive_clone, &target_clone)?;
-        }
-
-        let _ = fs::remove_file(&archive_clone);
-        ensure_runtime_permissions(&target_clone, &key_clone);
-
-        if key_clone == "php" {
-            configure_php_ini(&target_clone)?;
-        }
+        fs::rename(&staging_dir, &target_clone)?;
         Ok(())
     })
     .await
@@ -556,31 +625,33 @@ pub fn list_installed_for_language(
     language: &str,
 ) -> AppResult<ListInstalledResponse> {
     let lang = language.trim().to_lowercase();
+    if !current_system_info().allow_external_downloads {
+        return Ok(ListInstalledResponse {
+            language: lang,
+            options: Vec::new(),
+        });
+    }
     let mut options = Vec::new();
 
     // 1. Managed runtimes in `<app_data_dir>/runtimes/<lang>-*`
     let runtimes_dir = app_data_dir.join("runtimes");
     if runtimes_dir.is_dir() {
         if let Ok(entries) = fs::read_dir(&runtimes_dir) {
-            let mut dirs: Vec<PathBuf> = entries
+            let prefix = format!("{lang}-");
+            let mut dirs: Vec<(String, PathBuf)> = entries
                 .flatten()
                 .map(|e| e.path())
                 .filter(|p| p.is_dir())
+                .filter_map(|p| {
+                    let name = p.file_name()?.to_string_lossy().to_string();
+                    let ver = name.strip_prefix(&prefix)?.to_string();
+                    Some((ver, p))
+                })
                 .collect();
-            dirs.sort();
-            dirs.reverse();
+            dirs.sort_by(|a, b| compare_versions_desc(&a.0, &b.0));
 
-            let prefix = format!("{lang}-");
-            for dir in dirs {
-                let dir_name = dir
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                if !dir_name.starts_with(&prefix) {
-                    continue;
-                }
+            for (version, dir) in dirs {
                 if let Some(exe) = find_runtime_binary_in_dir(&dir, &lang) {
-                    let version = dir_name.strip_prefix(&prefix).unwrap_or(&dir_name);
                     options.push(InstalledVersionOption {
                         label: format!("{} v{} (RPL Studio)", lang.to_uppercase(), version),
                         exe_path: exe.to_string_lossy().to_string(),
@@ -592,16 +663,14 @@ pub fn list_installed_for_language(
     }
 
     // 2. System PATH fallback on desktop builds (never runs on Play Store mobile)
-    if current_system_info().allow_external_downloads {
-        if let Some(sys_exe) = find_in_system_path(&lang) {
-            let sys_str = sys_exe.to_string_lossy().to_string();
-            if !options.iter().any(|o| o.exe_path == sys_str) {
-                options.push(InstalledVersionOption {
-                    label: format!("{} (Sistem)", lang.to_uppercase()),
-                    exe_path: sys_str,
-                    source: "system".to_string(),
-                });
-            }
+    if let Some(sys_exe) = find_in_system_path(&lang) {
+        let sys_str = sys_exe.to_string_lossy().to_string();
+        if !options.iter().any(|o| o.exe_path == sys_str) {
+            options.push(InstalledVersionOption {
+                label: format!("{} (Sistem)", lang.to_uppercase()),
+                exe_path: sys_str,
+                source: "system".to_string(),
+            });
         }
     }
 
@@ -613,24 +682,39 @@ pub fn list_installed_for_language(
 
 fn find_runtime_binary_in_dir(entry: &Path, language: &str) -> Option<PathBuf> {
     let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
-    let candidates = [
-        entry.join(format!("{language}{exe_suffix}")),
-        entry.join("bin").join(format!("{language}{exe_suffix}")),
-        entry
-            .join(language)
-            .join("bin")
-            .join(format!("{language}{exe_suffix}")),
-        entry
-            .join(language)
-            .join("bin")
-            .join(format!("{language}3{exe_suffix}")),
-        entry.join("bin").join(format!("{language}3{exe_suffix}")),
-        entry.join(format!("{language}3{exe_suffix}")),
-        entry.join(language),
-        entry.join("bin").join(language),
+    let bin_names: Vec<String> = match language {
+        "kt" => {
+            if cfg!(windows) {
+                vec!["kotlinc.bat".into(), "kotlinc.exe".into(), "kotlin.bat".into()]
+            } else {
+                vec!["kotlinc".into(), "kotlin".into()]
+            }
+        }
+        "python" => vec![
+            format!("python3{exe_suffix}"),
+            format!("python{exe_suffix}"),
+            "python3".into(),
+            "python".into(),
+        ],
+        other => vec![format!("{other}{exe_suffix}"), other.to_string()],
+    };
+
+    let subdirs = [
+        entry.to_path_buf(),
+        entry.join("bin"),
+        entry.join(language).join("bin"),
+        entry.join("kotlinc").join("bin"),
     ];
 
-    candidates.into_iter().find(|p| p.is_file())
+    for dir in &subdirs {
+        for name in &bin_names {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
 }
 
 fn find_in_system_path(language: &str) -> Option<PathBuf> {
@@ -690,6 +774,17 @@ pub async fn execute_code(
         .map(|p| p.to_path_buf());
 
     let Some(language) = map_extension_to_language(&req.file_path) else {
+        let ext = Path::new(&req.file_path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_default();
+        if ext != "rpl" && !ext.is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "Ekstensi file '.{ext}' tidak dapat dijalankan langsung. Buka file .rpl, .html, .php, .js, .py, .java, .go, .rb, .dart, atau .kt."
+            )));
+        }
+
         // Native Rakoda (.rpl) execution — works identically on Desktop & Android Play Store!
         let code = req.content.clone();
         let exec_future = tokio::task::spawn_blocking(move || runtime::execute_string(&code));
@@ -742,18 +837,39 @@ pub async fn execute_code(
         }
     };
 
+    let orig_ext = Path::new(&req.file_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
     let ext = match language {
-        "node" => "js",
+        "node" => match orig_ext.as_str() {
+            "mjs" => "mjs",
+            "cjs" => "cjs",
+            _ => "js",
+        },
         "python" => "py",
         "ruby" => "rb",
+        "kt" => "kts",
         other => other,
     };
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let temp_file = std::env::temp_dir().join(format!("rpl_temp_{nanos}.{ext}"));
-    fs::write(&temp_file, &req.content)?;
+    // Write temp script inside the source file's directory when possible so relative
+    // imports, ESM resolution, and PHP `__DIR__` work identically to running the real file.
+    let preferred_temp = file_dir
+        .as_ref()
+        .map(|dir| dir.join(format!(".rpl_temp_{nanos}.{ext}")));
+    let temp_file = match preferred_temp {
+        Some(path) if fs::write(&path, &req.content).is_ok() => path,
+        _ => {
+            let fallback = std::env::temp_dir().join(format!("rpl_temp_{nanos}.{ext}"));
+            fs::write(&fallback, &req.content)?;
+            fallback
+        }
+    };
 
     let mut cmd = Command::new(&exe_path);
     match language {
@@ -827,18 +943,12 @@ pub async fn execute_code(
             let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
             let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
             let code = status.code().unwrap_or(1);
-            let combined = if code != 0 {
-                if stdout.is_empty() {
-                    stderr
-                } else if stderr.is_empty() {
-                    stdout
-                } else {
-                    format!("{stdout}\n{stderr}")
-                }
-            } else if stdout.is_empty() && !stderr.is_empty() {
+            let combined = if stdout.is_empty() {
                 stderr
-            } else {
+            } else if stderr.is_empty() {
                 stdout
+            } else {
+                format!("{stdout}\n{stderr}")
             };
             (combined, code, false)
         }

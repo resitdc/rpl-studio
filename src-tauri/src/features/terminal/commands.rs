@@ -1,11 +1,12 @@
 use tauri::{AppHandle, Manager, State};
 
-use crate::core::error::AppResult;
+use crate::core::error::{AppError, AppResult};
 use crate::features::terminal::models::{
     ConsoleCommandRequest, ConsoleCommandResponse, KillTerminalRequest, ResizeTerminalRequest,
     SpawnTerminalRequest, SpawnTerminalResponse, WriteTerminalRequest,
 };
 use crate::features::terminal::service::{run_console_command, TerminalState};
+use std::time::Duration;
 
 #[tauri::command]
 pub fn terminal_spawn(
@@ -45,8 +46,15 @@ pub fn terminal_kill(
 }
 
 #[tauri::command]
-pub fn terminal_run_console_command(
+pub async fn terminal_run_console_command(
     request: ConsoleCommandRequest,
 ) -> AppResult<ConsoleCommandResponse> {
-    run_console_command(&request)
+    let task = tokio::task::spawn_blocking(move || run_console_command(&request));
+    match tokio::time::timeout(Duration::from_secs(10), task).await {
+        Ok(Ok(res)) => res,
+        Ok(Err(e)) => Err(AppError::ExecutionFailed(format!("Console worker gagal: {e}"))),
+        Err(_) => Err(AppError::ExecutionFailed(
+            "Perintah dibatalkan karena melebihi batas waktu (10 detik).".into(),
+        )),
+    }
 }

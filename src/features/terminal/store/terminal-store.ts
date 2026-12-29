@@ -19,7 +19,7 @@ import type { TerminalState } from '../types/terminal.types';
 const LOCALHOST_URL_REGEX = /http:\/\/(?:localhost|127\.0\.0\.1):\d+/;
 const ANSI_ESCAPE_REGEX =
   // eslint-disable-next-line no-control-regex
-  /\u001B\[[0-?]*[ -/]*[@-~]/g;
+  /\u001B(?:\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\[[0-?]*[ -/]*[@-~])/g;
 
 const MAX_LINES_NORMAL = 1000;
 const MAX_LINES_LOW_END = 70;
@@ -27,6 +27,7 @@ const MIN_FONT_SIZE = 8;
 const MAX_FONT_SIZE = 48;
 
 const notifiedUrls = new Set<string>();
+const pendingPtyBuffers = new Map<string, string[]>();
 let serverNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -62,6 +63,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   fontSize: 12,
   isLowEndMode: false,
   isTerminalFocused: false,
+  hasExited: false,
   consoleLines: [],
   consoleInput: '',
   detectedServerUrl: null,
@@ -70,15 +72,17 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
 
   startForWorkspace: async (cwd) => {
     const current = get();
-    if (current.cwd === cwd && current.sessionId) return;
+    if (current.cwd === cwd && current.sessionId && !current.hasExited) return;
 
     await get().stopSession();
     notifiedUrls.clear();
+    pendingPtyBuffers.clear();
     resetXtermQueue();
 
     set({
       cwd,
       mode: 'idle',
+      hasExited: false,
       consoleLines: [],
       consoleInput: '',
       detectedServerUrl: null,
@@ -90,6 +94,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         sessionId: 'browser-console',
         mode: 'console',
         shell: 'rpl-console',
+        hasExited: false,
         consoleLines: [
           'Selamat datang di RPL Studio Terminal!',
           'Ketik "help" untuk melihat daftar perintah.',
@@ -105,6 +110,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         sessionId: res.sessionId,
         mode: res.mode,
         shell: res.shell,
+        hasExited: false,
         errorMessage: null,
         consoleLines:
           res.mode === 'console'
@@ -115,12 +121,22 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
               ]
             : [],
       });
+      // Flush any initial shell prompt/banner that arrived before spawn IPC resolved
+      const queued = pendingPtyBuffers.get(res.sessionId);
+      pendingPtyBuffers.clear();
+      if (queued && queued.length > 0) {
+        for (const chunk of queued) {
+          get().appendOutput(chunk);
+        }
+      }
     } catch (err) {
+      pendingPtyBuffers.clear();
       const msg = err instanceof Error ? err.message : String(err);
       set({
         sessionId: 'fallback-console',
         mode: 'console',
         shell: 'rpl-console',
+        hasExited: false,
         errorMessage: msg,
         consoleLines: [
           `Terminal Error: ${msg}`,
@@ -128,6 +144,31 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
           '',
         ],
       });
+    }
+  },
+
+  restartSession: async () => {
+    const cwd = get().cwd;
+    if (!cwd) return;
+    await get().stopSession();
+    await get().startForWorkspace(cwd);
+  },
+
+  markSessionExited: () => set({ hasExited: true }),
+
+  handlePtyOutputEvent: (incomingSessionId, data) => {
+    const currentSession = get().sessionId;
+    if (currentSession) {
+      if (incomingSessionId === currentSession) {
+        get().appendOutput(data);
+      }
+      return;
+    }
+    // Session spawn is still in flight; buffer initial banner/prompt chunks cleanly
+    const list = pendingPtyBuffers.get(incomingSessionId) ?? [];
+    if (list.length < 128) {
+      list.push(data);
+      pendingPtyBuffers.set(incomingSessionId, list);
     }
   },
 
@@ -150,6 +191,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       sessionId: null,
       mode: 'idle',
       shell: null,
+      hasExited: false,
       isTerminalFocused: false,
       detectedServerUrl: null,
       consoleLines: [],
@@ -186,18 +228,28 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       writeToXterm(chunk);
     }
 
-    const maxLines = isLowEndMode ? MAX_LINES_LOW_END : MAX_LINES_NORMAL;
-    const match = LOCALHOST_URL_REGEX.exec(stripAnsi(chunk));
+    // Fast path: only scan for localhost URLs if the chunk actually mentions http://
     let detectedUrl: string | null = null;
-    if (match?.[0] && !notifiedUrls.has(match[0])) {
-      notifiedUrls.add(match[0]);
-      detectedUrl = match[0];
+    if (chunk.includes('http://')) {
+      const match = LOCALHOST_URL_REGEX.exec(stripAnsi(chunk));
+      if (match?.[0] && !notifiedUrls.has(match[0])) {
+        notifiedUrls.add(match[0]);
+        detectedUrl = match[0];
+      }
     }
 
-    set((state) => ({
-      consoleLines: appendPlainLines(state.consoleLines, chunk, maxLines),
-      detectedServerUrl: detectedUrl ?? state.detectedServerUrl,
-    }));
+    // In PTY mode, xterm.js owns scrollback; avoid cloning consoleLines & re-rendering React on every 4KB chunk!
+    if (mode === 'pty') {
+      if (detectedUrl) {
+        set({ detectedServerUrl: detectedUrl });
+      }
+    } else {
+      const maxLines = isLowEndMode ? MAX_LINES_LOW_END : MAX_LINES_NORMAL;
+      set((state) => ({
+        consoleLines: appendPlainLines(state.consoleLines, chunk, maxLines),
+        detectedServerUrl: detectedUrl ?? state.detectedServerUrl,
+      }));
+    }
 
     if (detectedUrl) {
       if (serverNoticeTimer) clearTimeout(serverNoticeTimer);

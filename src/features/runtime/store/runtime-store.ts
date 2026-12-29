@@ -320,7 +320,14 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => {
 
       const externalLang = getExternalLanguageForFile(doc.fileName);
       if (!externalLang) {
-        // Native Rakoda (.rpl) or built-in execution
+        if (!doc.fileName.toLowerCase().endsWith('.rpl')) {
+          eventBus.emit('terminal:write', {
+            text: `\r\n>_ File "${doc.fileName}" bukan skrip yang dapat dijalankan langsung. Buka file .rpl, .html, .php, .js, .py, .java, .go, .rb, .dart, atau .kt.\r\n`,
+            openPanel: true,
+          });
+          return;
+        }
+        // Native Rakoda (.rpl) execution
         await executeDocument(doc.path, doc.fileName, doc.content);
         return;
       }

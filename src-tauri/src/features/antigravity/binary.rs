@@ -270,6 +270,16 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 pub async fn install_agy_binary(app: &AppHandle) -> AppResult<PathBuf> {
+    #[cfg(feature = "playstore")]
+    {
+        let _ = app;
+        return Err(AppError::NotSupported(
+            "Unduhan binary eksternal dinonaktifkan pada edisi Google Play Store.".into(),
+        ));
+    }
+
+    #[cfg(not(feature = "playstore"))]
+    {
     #[cfg(target_os = "android")]
     if let Some(native) = find_android_native_lib_agy() {
         emit_progress(
@@ -441,6 +451,7 @@ pub async fn install_agy_binary(app: &AppHandle) -> AppResult<PathBuf> {
     );
 
     Ok(target_bin)
+    }
 }
 
 #[cfg(test)]

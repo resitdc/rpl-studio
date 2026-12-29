@@ -7,15 +7,15 @@ use crate::features::terminal::models::{
     ConsoleCommandRequest, ConsoleCommandResponse, SpawnTerminalRequest, SpawnTerminalResponse,
 };
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(feature = "playstore")))]
 use std::io::{Read, Write};
-#[cfg(desktop)]
+#[cfg(all(desktop, not(feature = "playstore")))]
 use std::sync::Mutex;
-#[cfg(desktop)]
+#[cfg(all(desktop, not(feature = "playstore")))]
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
-#[cfg(desktop)]
+#[cfg(all(desktop, not(feature = "playstore")))]
 use tauri::{AppHandle, Emitter};
-#[cfg(desktop)]
+#[cfg(all(desktop, not(feature = "playstore")))]
 use crate::features::terminal::models::{TerminalExitEvent, TerminalOutputEvent};
 
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -25,8 +25,15 @@ fn next_session_id() -> String {
     format!("term-{n}")
 }
 
+fn parse_semver_parts(s: &str) -> Vec<u64> {
+    s.split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
 /// Collects installed runtime binary directories under `<app_data_dir>/runtimes`
-/// so desktop shells can invoke `node`, `php`, `python`, `java`, etc. seamlessly.
+/// sorted newest-version-first so desktop shells match the Run button's version preference.
 pub fn collect_runtime_bin_dirs(app_data_dir: &Path) -> Vec<PathBuf> {
     let runtimes_dir = app_data_dir.join("runtimes");
     if !runtimes_dir.is_dir() {
@@ -43,7 +50,15 @@ pub fn collect_runtime_bin_dirs(app_data_dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.is_dir())
         .collect();
-    sorted_entries.sort();
+    sorted_entries.sort_by(|a, b| {
+        let an = a.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let bn = b.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let (al, av) = an.split_once('-').unwrap_or((&an, ""));
+        let (bl, bv) = bn.split_once('-').unwrap_or((&bn, ""));
+        al.cmp(bl)
+            .then_with(|| parse_semver_parts(bv).cmp(&parse_semver_parts(av)))
+            .then_with(|| bn.cmp(&an))
+    });
 
     for entry in sorted_entries {
         let dir_name = entry
@@ -67,6 +82,48 @@ pub fn collect_runtime_bin_dirs(app_data_dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+fn split_shell_tokens(input: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+
+    for ch in input.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
 /// Safe in-process console command runner used on Mobile / Play Store builds
 /// (zero `execve`, runs built-in file commands & native Rakoda scripts).
 pub fn run_console_command(req: &ConsoleCommandRequest) -> AppResult<ConsoleCommandResponse> {
@@ -80,9 +137,9 @@ pub fn run_console_command(req: &ConsoleCommandRequest) -> AppResult<ConsoleComm
         });
     }
 
-    let mut parts = trimmed.split_whitespace();
-    let cmd = parts.next().unwrap_or("");
-    let rest: Vec<&str> = parts.collect();
+    let tokens = split_shell_tokens(trimmed);
+    let cmd = tokens.first().map(|s| s.as_str()).unwrap_or("");
+    let rest: Vec<&str> = tokens.iter().skip(1).map(|s| s.as_str()).collect();
 
     match cmd {
         "help" => Ok(ConsoleCommandResponse {
@@ -211,7 +268,7 @@ pub fn run_console_command(req: &ConsoleCommandRequest) -> AppResult<ConsoleComm
     }
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(feature = "playstore")))]
 struct ActivePtySession {
     session_id: String,
     master: Box<dyn MasterPty + Send>,
@@ -219,19 +276,27 @@ struct ActivePtySession {
     child: Box<dyn Child + Send + Sync>,
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(feature = "playstore")))]
+impl Drop for ActivePtySession {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(all(desktop, not(feature = "playstore")))]
 pub struct TerminalState {
     session: Mutex<Option<ActivePtySession>>,
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(feature = "playstore")))]
 impl Default for TerminalState {
     fn default() -> Self {
         Self::new()
     }
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(feature = "playstore")))]
 impl TerminalState {
     pub fn new() -> Self {
         Self {
@@ -271,14 +336,19 @@ impl TerminalState {
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
 
-        // Prepend installed RPL Studio runtimes to PATH
+        // Prepend installed RPL Studio runtimes to PATH (avoiding Windows Path/PATH duplicates)
         let runtime_dirs = collect_runtime_bin_dirs(app_data_dir);
         if !runtime_dirs.is_empty() {
             let mut paths = runtime_dirs;
-            if let Some(existing) = std::env::var_os("PATH") {
+            let existing_path_key = std::env::vars_os()
+                .find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("path"))
+                .map(|(k, v)| (k, v));
+            if let Some((orig_key, existing)) = existing_path_key {
                 paths.extend(std::env::split_paths(&existing));
-            }
-            if let Ok(joined) = std::env::join_paths(paths) {
+                if let Ok(joined) = std::env::join_paths(paths) {
+                    cmd.env(orig_key, joined);
+                }
+            } else if let Ok(joined) = std::env::join_paths(paths) {
                 cmd.env("PATH", joined);
             }
         }
@@ -397,16 +467,28 @@ impl TerminalState {
         if should_kill {
             if let Some(mut active) = guard.take() {
                 let _ = active.child.kill();
+                let _ = active.child.wait();
             }
         }
         Ok(())
     }
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(feature = "playstore")))]
 fn resolve_default_shell() -> String {
     if cfg!(windows) {
-        "powershell.exe".to_string()
+        // Prefer PowerShell when available on PATH, otherwise fall back cleanly to COMSPEC / cmd.exe
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                if dir.join("powershell.exe").is_file() {
+                    return "powershell.exe".to_string();
+                }
+            }
+        }
+        std::env::var("COMSPEC")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "cmd.exe".to_string())
     } else {
         std::env::var("SHELL")
             .ok()
@@ -415,17 +497,17 @@ fn resolve_default_shell() -> String {
     }
 }
 
-#[cfg(mobile)]
+#[cfg(any(mobile, feature = "playstore"))]
 pub struct TerminalState;
 
-#[cfg(mobile)]
+#[cfg(any(mobile, feature = "playstore"))]
 impl Default for TerminalState {
     fn default() -> Self {
         Self::new()
     }
 }
 
-#[cfg(mobile)]
+#[cfg(any(mobile, feature = "playstore"))]
 impl TerminalState {
     pub fn new() -> Self {
         Self

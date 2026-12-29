@@ -40,6 +40,7 @@ export interface TerminalState {
   fontSize: number;
   isLowEndMode: boolean;
   isTerminalFocused: boolean;
+  hasExited: boolean;
   consoleLines: string[];
   consoleInput: string;
   detectedServerUrl: string | null;
@@ -47,7 +48,10 @@ export interface TerminalState {
   errorMessage: string | null;
 
   startForWorkspace: (cwd: string) => Promise<void>;
+  restartSession: () => Promise<void>;
   stopSession: () => Promise<void>;
+  markSessionExited: () => void;
+  handlePtyOutputEvent: (sessionId: string, data: string) => void;
   writeRawInput: (data: string) => Promise<void>;
   resizePty: (cols: number, rows: number) => Promise<void>;
   appendOutput: (chunk: string) => void;

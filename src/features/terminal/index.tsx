@@ -77,10 +77,9 @@ export const terminalFeature: FeatureModule = {
 
     if (isTauriRuntime()) {
       void listen<TerminalOutputPayload>('terminal:output', (ev) => {
-        const currentSession = useTerminalStore.getState().sessionId;
-        if (currentSession && ev.payload.sessionId === currentSession) {
-          useTerminalStore.getState().appendOutput(ev.payload.data);
-        }
+        useTerminalStore
+          .getState()
+          .handlePtyOutputEvent(ev.payload.sessionId, ev.payload.data);
       }).then((unlisten) => {
         disposers.push(unlisten);
       });
@@ -88,6 +87,7 @@ export const terminalFeature: FeatureModule = {
       void listen<TerminalExitPayload>('terminal:exit', (ev) => {
         const currentSession = useTerminalStore.getState().sessionId;
         if (currentSession && ev.payload.sessionId === currentSession) {
+          useTerminalStore.getState().markSessionExited();
           useTerminalStore
             .getState()
             .appendOutput('\r\n[Proses terminal berakhir]\r\n');
