@@ -220,3 +220,17 @@
   min-width: 176px;
   flex-shrink: 0;
 }
+
+.versionBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: $radius-xs;
+  background-color: rgba(37, 104, 231, 0.14);
+  border: 1px solid rgba(37, 104, 231, 0.35);
+  font-family: $font-mono;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-accent-hover);
+  flex-shrink: 0;
+}

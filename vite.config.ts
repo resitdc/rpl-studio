@@ -1,10 +1,18 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
 const host = process.env.TAURI_DEV_HOST;
+const pkgJson = JSON.parse(
+  fs.readFileSync(path.resolve(import.meta.dirname, './package.json'), 'utf8'),
+) as { version?: string };
+const appVersion = pkgJson.version ?? '0.0.0';
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   plugins: [react()],
   resolve: {
     alias: {

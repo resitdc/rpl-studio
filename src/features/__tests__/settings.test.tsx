@@ -43,6 +43,8 @@ describe('Settings Feature (Reactive Settings & Low-End Mode)', () => {
     expect(screen.getByText('Auto Save')).toBeInTheDocument();
     expect(screen.getByText('Tema Editor')).toBeInTheDocument();
     expect(screen.getByText('Tinggi Terminal')).toBeInTheDocument();
+    expect(screen.getByText('Tentang Aplikasi')).toBeInTheDocument();
+    expect(screen.getByLabelText('Versi aplikasi')).toHaveTextContent(/^v\d+\.\d+\.\d+/);
 
     fireEvent.click(screen.getByRole('button', { name: 'Kembali' }));
     expect(screen.queryByRole('dialog', { name: 'Pengaturan' })).not.toBeInTheDocument();

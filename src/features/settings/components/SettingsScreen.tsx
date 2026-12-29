@@ -1,15 +1,17 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Code2,
   Cpu,
   Gauge,
+  Info,
   Pencil,
   Terminal,
   UserCircle2,
 } from 'lucide-react';
 import { Select, ToggleSwitch } from '@/components/ui';
 import { commandRegistry } from '@/core/commands';
+import { invokeCommand, isTauriRuntime } from '@/core/ipc';
 import type { StudioEditorTheme } from '@/lib/monaco';
 import {
   STUDIO_EDITOR_THEMES,
@@ -49,6 +51,27 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const handleEditProfile = () => {
     void commandRegistry.execute('identity.openDialog', true);
   };
+
+  const [appVersion, setAppVersion] = useState<string>(() =>
+    typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '',
+  );
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    void invokeCommand<{ version?: string }>('app_get_info')
+      .then((info) => {
+        if (active && info?.version) {
+          setAppVersion(info.version);
+        }
+      })
+      .catch(() => {
+        // Keep build-time package.json version fallback
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!onBack) return;
@@ -288,6 +311,27 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
                   className={styles.slider}
                   onChange={(e) => setTerminalHeight(Number(e.target.value))}
                 />
+              </div>
+            </div>
+          </section>
+
+          {/* 5. Tentang Aplikasi */}
+          <section className={styles.section}>
+            <div className={styles.sectionHeader}>
+              <Info size={18} />
+              <h2>Tentang Aplikasi</h2>
+            </div>
+            <div className={styles.card}>
+              <div className={styles.settingRow}>
+                <div className={styles.settingMeta}>
+                  <span className={styles.settingTitle}>RPL Studio</span>
+                  <p className={styles.settingDesc}>
+                    IDE Resmi Rakoda Programming Language
+                  </p>
+                </div>
+                <span className={styles.versionBadge} aria-label="Versi aplikasi">
+                  v{appVersion}
+                </span>
               </div>
             </div>
           </section>
