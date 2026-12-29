@@ -259,7 +259,7 @@ export function DevToolsPanel({ onSendBridgeCommand }: DevToolsPanelProps) {
               <div className={styles.scrollArea}>
                 {domTree.length === 0 ? (
                   <p className={styles.emptyHint}>
-                    Buka halaman lokal (Local HTTP Server) untuk melihat struktur DOM secara live.
+                    Buka halaman web atau klik Refresh untuk melihat struktur DOM secara live.
                   </p>
                 ) : (
                   domTree.map((node) => (

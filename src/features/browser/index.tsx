@@ -7,6 +7,7 @@ import { BrowserWorkspace } from './components/BrowserWorkspace';
 import { ServerTitleBarActions } from './components/ServerTitleBarActions';
 import { hideEmbeddedBrowser } from './services/server-ipc';
 import { useBrowserStore } from './store/browser-store';
+import type { NetworkRequestEntry } from './types/browser.types';
 
 let disposers: Array<() => void> = [];
 
@@ -75,6 +76,46 @@ export const browserFeature: FeatureModule = {
       void listen<boolean>('browser:native:loading', (ev) => {
         useBrowserStore.getState().setLoading(ev.payload);
       }).then((unlisten) => {
+        disposers.push(unlisten);
+      });
+
+      void listen<{ kind?: string; payload?: unknown }>(
+        'browser:native:devtools',
+        (ev) => {
+          const data = ev.payload;
+          if (!data || !data.kind || !data.payload || typeof data.payload !== 'object') {
+            return;
+          }
+          const store = useBrowserStore.getState();
+          if (data.kind === 'console') {
+            const p = data.payload as { level?: string; text?: string };
+            const lvl =
+              p.level === 'error' || p.level === 'warn' || p.level === 'info'
+                ? p.level
+                : 'log';
+            store.appendConsoleLog({ level: lvl, text: p.text ?? '' });
+          } else if (data.kind === 'evalResult') {
+            const p = data.payload as { ok?: boolean; result?: string };
+            store.appendConsoleLog({
+              level: p.ok ? 'output' : 'error',
+              text: `< ${p.result ?? ''}`,
+            });
+          } else if (data.kind === 'network') {
+            store.upsertNetworkRequest(data.payload as NetworkRequestEntry);
+          } else if (data.kind === 'snapshot') {
+            const p = data.payload as {
+              html?: string;
+              cookies?: Record<string, string>;
+              localStorage?: Record<string, string>;
+            };
+            store.applyPageSnapshot({
+              html: p.html ?? '',
+              cookies: p.cookies ?? {},
+              localStorage: p.localStorage ?? {},
+            });
+          }
+        },
+      ).then((unlisten) => {
         disposers.push(unlisten);
       });
     }

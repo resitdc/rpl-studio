@@ -7,6 +7,244 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webv
 use crate::core::error::{AppError, AppResult};
 
 pub const EMBEDDED_BROWSER_LABEL: &str = "rpl-embedded-browser";
+const DEVTOOLS_TITLE_PREFIX: &str = "__RPL_DT__:";
+
+/// Lightweight DevTools bridge injected into every page loaded inside the embedded
+/// native browser (`rpl-embedded-browser`). Uses an in-process title-channel queue so
+/// DOM snapshots, console logs, fetch/XHR network events, and storage CRUD bypass all
+/// third-party CSP restrictions with zero extra network traffic.
+const NATIVE_DEVTOOLS_BRIDGE_SCRIPT: &str = r#"
+(function () {
+  if (window.__rplDevTools) return;
+
+  var PREFIX = '__RPL_DT__:';
+  var queue = [];
+  var pumping = false;
+  var realTitle = '';
+
+  function pump() {
+    if (pumping || queue.length === 0) return;
+    pumping = true;
+    var msg = queue.shift();
+    try {
+      var cur = document.title || '';
+      if (cur.indexOf(PREFIX) !== 0) {
+        realTitle = cur;
+      }
+      document.title = msg;
+    } catch (_) {}
+    setTimeout(function () {
+      pumping = false;
+      if (queue.length > 0) {
+        pump();
+      } else {
+        try {
+          if ((document.title || '').indexOf(PREFIX) === 0) {
+            document.title = realTitle || '';
+          }
+        } catch (_) {}
+      }
+    }, 35);
+  }
+
+  function send(kind, payload) {
+    try {
+      var raw = PREFIX + JSON.stringify({ kind: kind, payload: payload });
+      if (queue.length > 60) queue.shift();
+      queue.push(raw);
+      pump();
+    } catch (_) {}
+  }
+
+  function formatArg(arg) {
+    if (typeof arg === 'string') return arg;
+    try { return JSON.stringify(arg); } catch (_) { return String(arg); }
+  }
+
+  ['log', 'info', 'warn', 'error'].forEach(function (level) {
+    var orig = console[level];
+    console[level] = function () {
+      var parts = [];
+      for (var i = 0; i < arguments.length; i++) parts.push(formatArg(arguments[i]));
+      send('console', { level: level, text: parts.join(' ') });
+      if (orig) return orig.apply(console, arguments);
+    };
+  });
+
+  window.addEventListener('error', function (ev) {
+    send('console', { level: 'error', text: ev.message || 'Runtime Error' });
+  });
+
+  window.addEventListener('unhandledrejection', function (ev) {
+    send('console', { level: 'error', text: 'Unhandled Promise Rejection: ' + formatArg(ev.reason) });
+  });
+
+  function readCookies() {
+    var out = {};
+    try {
+      var raw = document.cookie || '';
+      if (!raw) return out;
+      raw.split(';').forEach(function (part) {
+        var idx = part.indexOf('=');
+        if (idx > 0) {
+          var k = part.slice(0, idx).trim();
+          var v = part.slice(idx + 1).trim();
+          if (k) out[k] = decodeURIComponent(v);
+        }
+      });
+    } catch (_) {}
+    return out;
+  }
+
+  function readStorage() {
+    var out = {};
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k !== null) out[k] = String(localStorage.getItem(k) || '');
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  function requestSnapshot() {
+    try {
+      var html = '';
+      if (document.documentElement) {
+        html = document.documentElement.outerHTML || '';
+        if (html.length > 120000) {
+          html = html.slice(0, 120000);
+        }
+      }
+      send('snapshot', {
+        html: html,
+        cookies: readCookies(),
+        localStorage: readStorage()
+      });
+    } catch (_) {}
+  }
+
+  var netSeq = 0;
+  var origFetch = window.fetch;
+  if (typeof origFetch === 'function') {
+    window.fetch = function (input, init) {
+      var id = 'nat-fetch-' + (++netSeq) + '-' + Date.now();
+      var url = typeof input === 'string' ? input : (input && input.url) || String(input);
+      var method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      var started = Date.now();
+      send('network', {
+        id: id,
+        url: url,
+        method: method,
+        status: 'Pending',
+        statusCode: 0,
+        contentType: 'fetch',
+        payload: init && init.body ? String(init.body).slice(0, 4000) : '',
+        response: '',
+        requestHeaders: {},
+        responseHeaders: {},
+        durationMs: 0,
+        resourceType: 'fetch'
+      });
+      return origFetch.apply(this, arguments).then(function (resp) {
+        var ct = resp.headers && resp.headers.get ? (resp.headers.get('content-type') || '') : '';
+        var respHeaders = {};
+        try {
+          resp.headers.forEach(function (val, key) { respHeaders[key] = val; });
+        } catch (_) {}
+        var cloned = resp.clone();
+        cloned.text().then(function (bodyText) {
+          send('network', {
+            id: id,
+            url: url,
+            method: method,
+            status: resp.status + ' ' + (resp.statusText || ''),
+            statusCode: resp.status,
+            contentType: ct,
+            payload: init && init.body ? String(init.body).slice(0, 4000) : '',
+            response: bodyText.slice(0, 12000),
+            requestHeaders: {},
+            responseHeaders: respHeaders,
+            durationMs: Date.now() - started,
+            resourceType: 'fetch'
+          });
+        }).catch(function () {});
+        return resp;
+      }).catch(function (err) {
+        send('network', {
+          id: id,
+          url: url,
+          method: method,
+          status: 'Failed',
+          statusCode: 0,
+          contentType: 'fetch',
+          payload: '',
+          response: String(err),
+          requestHeaders: {},
+          responseHeaders: {},
+          durationMs: Date.now() - started,
+          resourceType: 'fetch'
+        });
+        throw err;
+      });
+    };
+  }
+
+  function evalCode(code) {
+    try {
+      var res = (0, eval)(code);
+      send('evalResult', { ok: true, result: formatArg(res) });
+    } catch (err) {
+      send('evalResult', { ok: false, result: String(err) });
+    }
+  }
+
+  function handleCommand(cmd) {
+    if (!cmd || !cmd.kind) return;
+    if (cmd.kind === 'requestSnapshot') {
+      requestSnapshot();
+    } else if (cmd.kind === 'eval' && typeof cmd.code === 'string') {
+      evalCode(cmd.code);
+    } else if (cmd.kind === 'setCookie' && cmd.key) {
+      document.cookie = cmd.key + '=' + encodeURIComponent(cmd.value || '') + '; path=/';
+      requestSnapshot();
+    } else if (cmd.kind === 'deleteCookie' && cmd.key) {
+      document.cookie = cmd.key + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+      requestSnapshot();
+    } else if (cmd.kind === 'setStorage' && cmd.key) {
+      try { localStorage.setItem(cmd.key, String(cmd.value || '')); } catch (_) {}
+      requestSnapshot();
+    } else if (cmd.kind === 'deleteStorage' && cmd.key) {
+      try { localStorage.removeItem(cmd.key); } catch (_) {}
+      requestSnapshot();
+    }
+  }
+
+  window.__rplDevTools = {
+    requestSnapshot: requestSnapshot,
+    evalCode: evalCode,
+    handleCommand: handleCommand
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      requestSnapshot();
+      setTimeout(requestSnapshot, 450);
+    });
+  } else {
+    setTimeout(requestSnapshot, 120);
+  }
+  window.addEventListener('load', function () {
+    requestSnapshot();
+    setTimeout(requestSnapshot, 450);
+  });
+})();
+"#;
+
+pub fn parse_devtools_title_message(title: &str) -> Option<serde_json::Value> {
+    let json_str = title.strip_prefix(DEVTOOLS_TITLE_PREFIX)?;
+    serde_json::from_str::<serde_json::Value>(json_str).ok()
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,6 +342,11 @@ impl EmbeddedBrowserState {
                 }
 
                 let _ = existing.show();
+                if !should_navigate {
+                    let _ = existing.eval(
+                        "window.__rplDevTools && window.__rplDevTools.requestSnapshot()",
+                    );
+                }
                 return Ok(());
             }
 
@@ -114,11 +357,18 @@ impl EmbeddedBrowserState {
             let app_for_nav = app.clone();
             let app_for_load = app.clone();
             let app_for_newwin = app.clone();
+            let app_for_dt = app.clone();
 
             let builder = tauri::webview::WebviewBuilder::new(
                 EMBEDDED_BROWSER_LABEL,
                 WebviewUrl::External(parsed),
             )
+            .initialization_script(NATIVE_DEVTOOLS_BRIDGE_SCRIPT)
+            .on_document_title_changed(move |_wv, title| {
+                if let Some(payload) = parse_devtools_title_message(&title) {
+                    let _ = app_for_dt.emit("browser:native:devtools", payload);
+                }
+            })
             .on_navigation(move |nav_url| {
                 let url_str = nav_url.as_str().to_string();
                 if url_str.starts_with("http://") || url_str.starts_with("https://") {
@@ -126,12 +376,15 @@ impl EmbeddedBrowserState {
                 }
                 true
             })
-            .on_page_load(move |_wv, payload| {
+            .on_page_load(move |wv, payload| {
                 let loading = matches!(payload.event(), PageLoadEvent::Started);
                 let _ = app_for_load.emit("browser:native:loading", loading);
                 let url_str = payload.url().as_str().to_string();
                 if url_str.starts_with("http://") || url_str.starts_with("https://") {
                     let _ = app_for_load.emit("browser:native:url", url_str);
+                }
+                if matches!(payload.event(), PageLoadEvent::Finished) {
+                    let _ = wv.eval("window.__rplDevTools && window.__rplDevTools.requestSnapshot()");
                 }
             })
             .on_new_window(move |target_url, _features| {
@@ -247,5 +500,16 @@ mod tests {
         // Guard invalid or negative values
         assert_eq!(compute_macos_titlebar_offset(700.0, 720.0), 0.0);
         assert_eq!(compute_macos_titlebar_offset(0.0, 772.0), 0.0);
+    }
+
+    #[test]
+    fn parses_native_devtools_title_messages_and_ignores_normal_titles() {
+        assert!(parse_devtools_title_message("resitdc.id - Story Engineered").is_none());
+        let parsed = parse_devtools_title_message(
+            r#"__RPL_DT__:{"kind":"snapshot","payload":{"html":"<html><body>ok</body></html>"}}"#,
+        )
+        .expect("should parse devtools payload");
+        assert_eq!(parsed["kind"], "snapshot");
+        assert_eq!(parsed["payload"]["html"], "<html><body>ok</body></html>");
     }
 }

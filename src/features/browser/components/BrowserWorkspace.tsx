@@ -154,9 +154,9 @@ export function BrowserWorkspace() {
   const sendBridgeCommand = useCallback(
     (command: Record<string, unknown>) => {
       if (useEmbeddedNative) {
-        if (command.kind === 'eval' && typeof command.code === 'string') {
-          void runEmbeddedBrowserAction('eval', command.code).catch(() => {});
-        }
+        const serialized = JSON.stringify(command);
+        const js = `window.__rplDevTools && window.__rplDevTools.handleCommand(${serialized})`;
+        void runEmbeddedBrowserAction('eval', js).catch(() => {});
         return;
       }
       const win = iframeRef.current?.contentWindow;
