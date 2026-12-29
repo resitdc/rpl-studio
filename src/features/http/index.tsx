@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { Webhook } from 'lucide-react';
+import { ActivityApiIcon } from '@/components/ui';
 import { eventBus } from '@/core/events';
 import { isTauriRuntime } from '@/core/ipc';
 import type { FeatureModule } from '@/core/registry';
@@ -16,7 +16,7 @@ export const httpFeature: FeatureModule = {
     {
       id: 'http.workspace',
       title: 'HTTP Client',
-      icon: <Webhook size={20} />,
+      icon: <ActivityApiIcon size={20} />,
       order: 30,
       component: HttpWorkspace,
     },

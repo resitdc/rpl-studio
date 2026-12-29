@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { Globe } from 'lucide-react';
+import { ActivityBrowserIcon } from '@/components/ui';
 import { eventBus } from '@/core/events';
 import { isTauriRuntime } from '@/core/ipc';
 import type { FeatureModule } from '@/core/registry';
@@ -18,7 +18,7 @@ export const browserFeature: FeatureModule = {
     {
       id: 'browser.workspace',
       title: 'Browser',
-      icon: <Globe size={20} />,
+      icon: <ActivityBrowserIcon size={20} />,
       order: 20,
       component: BrowserWorkspace,
     },

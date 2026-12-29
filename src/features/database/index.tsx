@@ -1,4 +1,4 @@
-import { Database } from 'lucide-react';
+import { ActivityDatabaseIcon } from '@/components/ui';
 import { eventBus } from '@/core/events';
 import type { FeatureModule } from '@/core/registry';
 import { DatabaseWorkspace } from './components/DatabaseWorkspace';
@@ -13,7 +13,7 @@ export const databaseFeature: FeatureModule = {
     {
       id: 'database.workspace',
       title: 'Database',
-      icon: <Database size={20} />,
+      icon: <ActivityDatabaseIcon size={20} />,
       order: 40,
       component: DatabaseWorkspace,
     },

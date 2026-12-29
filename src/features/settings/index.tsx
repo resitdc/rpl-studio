@@ -1,4 +1,4 @@
-import { Settings } from 'lucide-react';
+import { ActivitySettingsIcon } from '@/components/ui';
 import { eventBus } from '@/core/events';
 import type { FeatureModule } from '@/core/registry';
 import { SettingsOverlay, SettingsScreen } from './components/SettingsScreen';
@@ -13,7 +13,7 @@ export const settingsFeature: FeatureModule = {
     {
       id: 'settings.workspace',
       title: 'Pengaturan',
-      icon: <Settings size={20} />,
+      icon: <ActivitySettingsIcon size={20} />,
       order: 99,
       component: SettingsScreen,
     },

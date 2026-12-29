@@ -4,16 +4,19 @@ import {
   ChevronDown,
   ChevronUp,
   Code2,
-  Database,
-  FileCode2,
-  Globe,
-  MessageSquare,
-  Search,
-  Settings,
   Sparkles,
-  Webhook,
 } from 'lucide-react';
-import { Button, Modal } from '@/components/ui';
+import {
+  ActivityApiIcon,
+  ActivityBrowserIcon,
+  ActivityDatabaseIcon,
+  ActivityFileIcon,
+  ActivityRoomIcon,
+  ActivitySearchIcon,
+  ActivitySettingsIcon,
+  Button,
+  Modal,
+} from '@/components/ui';
 import { commandRegistry } from '@/core/commands';
 import { useFeatureRegistry } from '@/core/registry';
 import { cn } from '@/utils/cn';
@@ -143,42 +146,42 @@ export function WorkbenchLayout() {
     {
       id: 'explorer.tree',
       title: 'Explorer',
-      icon: sidebarMap.get('explorer.tree')?.icon ?? <FileCode2 size={20} />,
+      icon: sidebarMap.get('explorer.tree')?.icon ?? <ActivityFileIcon size={20} />,
       kind: 'sidebar',
       registered: sidebarMap.has('explorer.tree'),
     },
     {
       id: 'search.panel',
       title: 'Search',
-      icon: sidebarMap.get('search.panel')?.icon ?? <Search size={20} />,
+      icon: sidebarMap.get('search.panel')?.icon ?? <ActivitySearchIcon size={20} />,
       kind: 'sidebar',
       registered: sidebarMap.has('search.panel'),
     },
     {
       id: 'browser.workspace',
       title: 'Browser',
-      icon: workspaceMap.get('browser.workspace')?.icon ?? <Globe size={20} />,
+      icon: workspaceMap.get('browser.workspace')?.icon ?? <ActivityBrowserIcon size={20} />,
       kind: 'workspace',
       registered: workspaceMap.has('browser.workspace'),
     },
     {
       id: 'http.workspace',
       title: 'HTTP Client',
-      icon: workspaceMap.get('http.workspace')?.icon ?? <Webhook size={20} />,
+      icon: workspaceMap.get('http.workspace')?.icon ?? <ActivityApiIcon size={20} />,
       kind: 'workspace',
       registered: workspaceMap.has('http.workspace'),
     },
     {
       id: 'database.workspace',
       title: 'Database',
-      icon: workspaceMap.get('database.workspace')?.icon ?? <Database size={20} />,
+      icon: workspaceMap.get('database.workspace')?.icon ?? <ActivityDatabaseIcon size={20} />,
       kind: 'workspace',
       registered: workspaceMap.has('database.workspace'),
     },
     {
       id: 'classroom.panel',
       title: 'Room',
-      icon: sidebarMap.get('classroom.panel')?.icon ?? <MessageSquare size={20} />,
+      icon: sidebarMap.get('classroom.panel')?.icon ?? <ActivityRoomIcon size={20} />,
       kind: 'sidebar',
       registered: sidebarMap.has('classroom.panel'),
     },
@@ -286,7 +289,7 @@ export function WorkbenchLayout() {
               className={styles.activityBtn}
               onClick={() => void commandRegistry.execute('settings.open')}
             >
-              <Settings size={20} />
+              <ActivitySettingsIcon size={20} />
             </button>
           </div>
         </aside>

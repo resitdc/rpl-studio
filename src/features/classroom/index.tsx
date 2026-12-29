@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { MessageSquare } from 'lucide-react';
+import { ActivityRoomIcon } from '@/components/ui';
 import { eventBus } from '@/core/events';
 import { isTauriRuntime } from '@/core/ipc';
 import type { FeatureModule } from '@/core/registry';
@@ -17,7 +17,7 @@ export const classroomFeature: FeatureModule = {
     {
       id: 'classroom.panel',
       title: 'Room',
-      icon: <MessageSquare size={20} />,
+      icon: <ActivityRoomIcon size={20} />,
       order: 60,
       component: ClassroomPanel,
     },

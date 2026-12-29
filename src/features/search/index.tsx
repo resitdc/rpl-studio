@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { ActivitySearchIcon } from '@/components/ui';
 import { eventBus } from '@/core/events';
 import type { FeatureModule } from '@/core/registry';
 import { SearchPanel } from './components/SearchPanel';
@@ -13,7 +13,7 @@ export const searchFeature: FeatureModule = {
     {
       id: 'search.panel',
       title: 'Search',
-      icon: <Search size={20} />,
+      icon: <ActivitySearchIcon size={20} />,
       order: 1,
       component: SearchPanel,
     },

@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { FileCode2 } from 'lucide-react';
+import { ActivityFileIcon } from '@/components/ui';
 import { eventBus } from '@/core/events';
 import { isTauriRuntime } from '@/core/ipc';
 import type { FeatureModule } from '@/core/registry';
@@ -15,7 +15,7 @@ export const explorerFeature: FeatureModule = {
     {
       id: 'explorer.tree',
       title: 'Explorer',
-      icon: <FileCode2 size={20} />,
+      icon: <ActivityFileIcon size={20} />,
       order: 0,
       component: ExplorerSidebar,
     },

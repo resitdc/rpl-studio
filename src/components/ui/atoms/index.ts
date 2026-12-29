@@ -1,3 +1,13 @@
+export {
+  ActivityApiIcon,
+  ActivityBrowserIcon,
+  ActivityDatabaseIcon,
+  ActivityFileIcon,
+  ActivityRoomIcon,
+  ActivitySearchIcon,
+  ActivitySettingsIcon,
+} from './ActivityIcons';
+export type { ActivityIconProps } from './ActivityIcons';
 export { Button } from './Button';
 export type { ButtonProps } from './Button';
 export { IconButton } from './IconButton';
