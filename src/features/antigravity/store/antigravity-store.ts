@@ -374,18 +374,39 @@ export const useAntigravityStore = create<AntigravityState>((set, get) => ({
   startGoogleLogin: async (opts) => {
     const logoutFirst = opts?.logoutFirst ?? false;
     const useCodeFlow = opts?.useCodeFlow ?? Boolean(get().status?.isAndroid);
-    set({
+    set((state) => ({
       loginBusy: true,
       loginError: null,
       loginNotice: null,
-    });
+      account: logoutFirst
+        ? {
+            ...(state.account ?? {
+              signedIn: false,
+              email: null,
+              rawStatus: '',
+            }),
+            signedIn: false,
+          }
+        : state.account,
+    }));
     try {
       const res = await agyStartLoginIpc(logoutFirst, useCodeFlow);
-      set({
+      set((state) => ({
         loginMode: res.mode,
         loginAuthUrl: res.authUrl ?? null,
         loginNotice: res.message,
-      });
+        account:
+          logoutFirst || res.mode === 'code'
+            ? {
+                ...(state.account ?? {
+                  signedIn: false,
+                  email: null,
+                  rawStatus: '',
+                }),
+                signedIn: false,
+              }
+            : state.account,
+      }));
 
       if (res.mode === 'code' && res.authUrl) {
         set({ loginBusy: false });
@@ -518,6 +539,27 @@ export const useAntigravityStore = create<AntigravityState>((set, get) => ({
 
   loadProjectChat: async (projectPath) => {
     const clean = projectPath.trim();
+    const prev = get();
+
+    // Never wipe an active streaming turn when the same project refreshes/re-emits workspace:opened
+    if (clean && prev.projectPath === clean && prev.isStreaming) {
+      return;
+    }
+
+    // If switching away from another project while a run is active, terminate the stale run cleanly
+    if (prev.isStreaming || prev.activeRunId) {
+      const staleRunId = prev.activeRunId;
+      if (staleRunId) {
+        void agyStopRunIpc(staleRunId).catch(() => {});
+      }
+      set({
+        isStreaming: false,
+        activeRunId: null,
+        streamingAssistantId: null,
+        pendingPerms: [],
+      });
+    }
+
     if (!clean) {
       set({
         projectPath: '',
@@ -537,14 +579,16 @@ export const useAntigravityStore = create<AntigravityState>((set, get) => ({
     });
     try {
       const tr = await agyLoadProjectChatIpc(clean);
-      if (get().projectPath !== clean) return;
+      const latest = get();
+      if (latest.projectPath !== clean || latest.isStreaming) return;
       set({
         conversationId: tr.conversationId || '',
         messages: tr.messages ?? [],
         isLoadingChat: false,
       });
     } catch (err) {
-      if (get().projectPath !== clean) return;
+      const latest = get();
+      if (latest.projectPath !== clean || latest.isStreaming) return;
       set({
         conversationId: '',
         messages: [],

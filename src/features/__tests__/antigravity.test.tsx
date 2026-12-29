@@ -348,4 +348,81 @@ describe('Antigravity Right Panel (Pure Chat, Google Login Gate, 1-Chat-per-Proj
     unsubOpen();
     unsubReplaced();
   });
+
+  it('shows code input on account switch and guards active streams across workspace switches', async () => {
+    vi.spyOn(agyIpc, 'agyGetStatusIpc').mockResolvedValue({
+      installed: true,
+      path: '/usr/local/bin/agy',
+      version: '1.6.4',
+      platform: 'darwin_arm64',
+      isAndroid: false,
+    });
+    vi.spyOn(agyIpc, 'agyGetAccountIpc').mockResolvedValue({
+      signedIn: true,
+      email: 'guru@rpl.id',
+      method: 'Google OAuth',
+      rawStatus: 'Signed in as guru@rpl.id',
+    });
+    vi.spyOn(agyIpc, 'agyListModelsIpc').mockResolvedValue([
+      { id: 'gemini-4-neon-medium', label: 'Gemini Neon (Medium)' },
+    ]);
+    vi.spyOn(agyIpc, 'agyStartLoginIpc').mockResolvedValue({
+      mode: 'code',
+      message: 'Tempel kode otorisasi dari browser.',
+      authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=agy',
+    });
+    const stopSpy = vi.spyOn(agyIpc, 'agyStopRunIpc').mockResolvedValue(true);
+    const loadSpy = vi.spyOn(agyIpc, 'agyLoadProjectChatIpc').mockResolvedValue({
+      projectPath: '/demo-proj-b',
+      conversationId: 'conv-b',
+      updatedAt: '',
+      messages: [],
+    });
+
+    // 1. Mid-stream same-project workspace:opened must NOT wipe live messages
+    useAntigravityStore.setState({
+      projectPath: '/demo-proj-a',
+      isStreaming: true,
+      activeRunId: 'run-live',
+      streamingAssistantId: 'a-1',
+      messages: [
+        { id: 'u-1', role: 'user', text: 'Halo', createdAt: '2026-01-01T00:00:00Z' },
+        { id: 'a-1', role: 'assistant', text: 'Sedang mengetik...', status: 'streaming', createdAt: '2026-01-01T00:00:00Z' },
+      ],
+    });
+    await useAntigravityStore.getState().loadProjectChat('/demo-proj-a');
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(useAntigravityStore.getState().messages).toHaveLength(2);
+    expect(useAntigravityStore.getState().isStreaming).toBe(true);
+
+    // 2. Switching to a different project cancels the stale run and resets streaming
+    await useAntigravityStore.getState().loadProjectChat('/demo-proj-b');
+    expect(stopSpy).toHaveBeenCalledWith('run-live');
+    expect(useAntigravityStore.getState().isStreaming).toBe(false);
+    expect(useAntigravityStore.getState().projectPath).toBe('/demo-proj-b');
+
+    // 3. Starting code-flow login while previously signed in must reveal AuthGate code input
+    useAntigravityStore.setState({
+      status: {
+        installed: true,
+        path: '/usr/local/bin/agy',
+        version: '1.6.4',
+        platform: 'darwin_arm64',
+        isAndroid: false,
+      },
+      account: {
+        signedIn: true,
+        email: 'guru@rpl.id',
+        rawStatus: 'Signed in as guru@rpl.id',
+      },
+    });
+    render(<App />);
+    fireEvent.click(screen.getByLabelText('Toggle Antigravity'));
+    await act(async () => {
+      await useAntigravityStore
+        .getState()
+        .startGoogleLogin({ logoutFirst: true, useCodeFlow: true });
+    });
+    expect(screen.getByLabelText('Tempel Kode Otorisasi Google')).toBeInTheDocument();
+  });
 });

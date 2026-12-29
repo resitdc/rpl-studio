@@ -273,6 +273,7 @@ export function AntigravityPanel() {
   const activeEditorFile = useAntigravityStore((s) => s.activeEditorFile);
   const status = useAntigravityStore((s) => s.status);
   const account = useAntigravityStore((s) => s.account);
+  const loginMode = useAntigravityStore((s) => s.loginMode);
   const models = useAntigravityStore((s) => s.models);
   const selectedModel = useAntigravityStore((s) => s.selectedModel);
   const mode = useAntigravityStore((s) => s.mode);
@@ -461,7 +462,9 @@ export function AntigravityPanel() {
     },
   ];
 
-  const isAuthenticated = Boolean(status?.installed && account?.signedIn);
+  const isAuthenticated = Boolean(
+    status?.installed && account?.signedIn && loginMode !== 'code',
+  );
 
   return (
     <div className={styles.panelRoot}>
@@ -528,7 +531,7 @@ export function AntigravityPanel() {
               <button
                 type="button"
                 className={styles.iconBtn}
-                disabled={isLoadingChat}
+                disabled={isLoadingChat || isStreaming}
                 title="Muat ulang chat & kuota"
                 aria-label="Refresh chat"
                 onClick={() => {

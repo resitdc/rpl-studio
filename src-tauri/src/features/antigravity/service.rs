@@ -1208,12 +1208,7 @@ impl AntigravityState {
                                     step.parameters = args_val;
                                 }
                                 if let Some(out_str) = extract_acp_tool_output(u) {
-                                    let truncated = if out_str.len() > 6000 {
-                                        format!("{}…(truncated)", &out_str[..6000])
-                                    } else {
-                                        out_str
-                                    };
-                                    step.output = Some(truncated);
+                                    step.output = Some(truncate_utf8_bytes(&out_str, 6000));
                                 }
 
                                 let ui_state = match status {
@@ -1599,9 +1594,32 @@ fn normalize_acp_usage(u: &Value) -> Option<AgyUsageSummary> {
     })
 }
 
+fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
+    if input.len() <= max_bytes {
+        return input.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…(truncated)", &input[..end])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncates_multibyte_utf8_without_panicking() {
+        // 4-byte emoji repeated across the byte cutoff
+        let s = "🚀".repeat(2000); // 8000 bytes
+        let out = truncate_utf8_bytes(&s, 6001);
+        assert!(out.ends_with("…(truncated)"));
+        assert!(out.starts_with("🚀"));
+
+        let short = "Halo dunia 🌍";
+        assert_eq!(truncate_utf8_bytes(short, 6000), short);
+    }
 
     #[test]
     fn parses_login_status_and_usage_json_accurately() {
