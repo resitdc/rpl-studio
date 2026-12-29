@@ -107,11 +107,7 @@ pub fn current_system_info() -> SystemRuntimeInfo {
         "x64"
     };
 
-    let is_playstore = cfg!(any(
-        feature = "playstore",
-        target_os = "android",
-        target_os = "ios"
-    ));
+    let is_playstore = cfg!(any(feature = "playstore", target_os = "ios"));
 
     SystemRuntimeInfo {
         os: os.to_string(),
@@ -506,9 +502,14 @@ fn extract_tar_gz_file(archive_path: &Path, dest: &Path) -> AppResult<()> {
 fn ensure_runtime_permissions(target_dir: &Path, key: &str) {
     use std::os::unix::fs::PermissionsExt;
 
-    let mut dirs_to_chmod = vec![target_dir.join("bin"), target_dir.join(key).join("bin")];
-    for bin_dir in dirs_to_chmod.drain(..) {
-        if let Ok(entries) = fs::read_dir(&bin_dir) {
+    let dirs_to_chmod = [
+        target_dir.join("bin"),
+        target_dir.join(key).join("bin"),
+        target_dir.join("lib"),
+        target_dir.join(key).join("lib"),
+    ];
+    for dir in &dirs_to_chmod {
+        if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
                 if p.is_file() {
@@ -526,6 +527,65 @@ fn ensure_runtime_permissions(target_dir: &Path, key: &str) {
         if direct.is_file() {
             let _ = fs::set_permissions(&direct, fs::Permissions::from_mode(0o755));
         }
+    }
+}
+
+/// Resolves the actual program, prefix args, and optional `LD_LIBRARY_PATH`
+/// for launching a managed runtime executable. On Android (Direct APK),
+/// shell wrappers (`#!`) are launched via `/system/bin/sh` and ELF binaries
+/// via `/system/bin/linker64` with the runtime's `lib/` directories prepended
+/// to `LD_LIBRARY_PATH` (matching Flutter RPL Studio's proven execution model).
+pub fn prepare_runtime_command_parts(exe_path: &Path) -> (PathBuf, Vec<String>, Option<String>) {
+    #[cfg(target_os = "android")]
+    {
+        let mut is_shell_script = false;
+        if let Ok(mut f) = File::open(exe_path) {
+            let mut magic = [0u8; 2];
+            if f.read_exact(&mut magic).is_ok() && &magic == b"#!" {
+                is_shell_script = true;
+            }
+        }
+
+        let mut lib_dirs: Vec<String> = Vec::new();
+        if let Some(parent) = exe_path.parent() {
+            let lib1 = parent.join("lib");
+            if lib1.is_dir() {
+                lib_dirs.push(lib1.to_string_lossy().to_string());
+            }
+            if let Some(grandparent) = parent.parent() {
+                let lib2 = grandparent.join("lib");
+                if lib2.is_dir() {
+                    lib_dirs.push(lib2.to_string_lossy().to_string());
+                }
+            }
+        }
+
+        let ld_library_path = if !lib_dirs.is_empty() {
+            let existing = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+            if existing.is_empty() {
+                Some(lib_dirs.join(":"))
+            } else {
+                Some(format!("{}:{existing}", lib_dirs.join(":")))
+            }
+        } else {
+            None
+        };
+
+        let launcher = if is_shell_script {
+            PathBuf::from("/system/bin/sh")
+        } else {
+            PathBuf::from("/system/bin/linker64")
+        };
+        return (
+            launcher,
+            vec![exe_path.to_string_lossy().to_string()],
+            ld_library_path,
+        );
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        (exe_path.to_path_buf(), Vec::new(), None)
     }
 }
 
@@ -871,7 +931,23 @@ pub async fn execute_code(
         }
     };
 
-    let mut cmd = Command::new(&exe_path);
+    let (program, prefix_args, ld_library_path) =
+        prepare_runtime_command_parts(Path::new(&exe_path));
+    let mut cmd = Command::new(&program);
+    for arg in &prefix_args {
+        cmd.arg(arg);
+    }
+    if let Some(ld) = &ld_library_path {
+        cmd.env("LD_LIBRARY_PATH", ld);
+    }
+    cmd.env("TMPDIR", std::env::temp_dir());
+    if language == "python" {
+        if let Some(runtime_root) = Path::new(&exe_path).parent().and_then(|p| p.parent()) {
+            if runtime_root.join("lib").is_dir() {
+                cmd.env("PYTHONHOME", runtime_root);
+            }
+        }
+    }
     match language {
         "php" => {
             if let Some(php_dir) = Path::new(&exe_path).parent() {

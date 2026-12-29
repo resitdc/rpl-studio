@@ -1,5 +1,5 @@
 use std::fs;
-#[cfg(desktop)]
+#[cfg(not(feature = "playstore"))]
 use std::net::TcpListener as StdTcpListener;
 use std::net::UdpSocket;
 use std::path::{Component, Path, PathBuf};
@@ -15,7 +15,7 @@ use crate::features::local_server::models::{
     DetectProjectTypeResponse, LocalServerStatus, StartPhpServerRequest, StartStaticServerRequest,
 };
 
-#[cfg(desktop)]
+#[cfg(not(feature = "playstore"))]
 use crate::features::runtime::service as runtime_service;
 
 #[cfg(target_os = "windows")]
@@ -139,7 +139,7 @@ enum RunningBackend {
     Static {
         shutdown_tx: Option<oneshot::Sender<()>>,
     },
-    #[cfg(desktop)]
+    #[cfg(not(feature = "playstore"))]
     Php {
         child: std::process::Child,
         proxy_shutdown_tx: Option<oneshot::Sender<()>>,
@@ -154,7 +154,7 @@ impl Drop for RunningBackend {
                     let _ = tx.send(());
                 }
             }
-            #[cfg(desktop)]
+            #[cfg(not(feature = "playstore"))]
             RunningBackend::Php {
                 child,
                 proxy_shutdown_tx,
@@ -201,7 +201,7 @@ impl LocalServerState {
             .lock()
             .map_err(|_| AppError::Internal("Server state lock poisoned".into()))?;
 
-        #[cfg(desktop)]
+        #[cfg(not(feature = "playstore"))]
         if let Some(active) = guard.as_mut() {
             if let RunningBackend::Php { ref mut child, .. } = active.backend {
                 if let Ok(Some(_)) = child.try_wait() {
@@ -328,15 +328,15 @@ impl LocalServerState {
         app_data_dir: &Path,
         req: &StartPhpServerRequest,
     ) -> AppResult<LocalServerStatus> {
-        #[cfg(any(not(desktop), feature = "playstore"))]
+        #[cfg(feature = "playstore")]
         {
             let _ = (app_data_dir, req);
             return Err(AppError::NotSupported(
-                "PHP built-in server tidak tersedia pada edisi ini.".into(),
+                "PHP built-in server tidak tersedia pada edisi Google Play Store.".into(),
             ));
         }
 
-        #[cfg(all(desktop, not(feature = "playstore")))]
+        #[cfg(not(feature = "playstore"))]
         {
             self.stop()?;
 
@@ -381,7 +381,15 @@ impl LocalServerState {
             let internal_php_port = find_available_port(0)?;
             let php_bind = format!("127.0.0.1:{internal_php_port}");
 
-            let mut cmd = std::process::Command::new(&php_exe);
+            let (php_program, php_prefix_args, php_ld_path) =
+                runtime_service::prepare_runtime_command_parts(Path::new(&php_exe));
+            let mut cmd = std::process::Command::new(&php_program);
+            for arg in &php_prefix_args {
+                cmd.arg(arg);
+            }
+            if let Some(ld) = &php_ld_path {
+                cmd.env("LD_LIBRARY_PATH", ld);
+            }
             cmd.args([
                 "-d",
                 "opcache.enable=0",
@@ -572,7 +580,7 @@ pub fn detect_project_type(root_path: &str) -> DetectProjectTypeResponse {
     }
 }
 
-#[cfg(desktop)]
+#[cfg(not(feature = "playstore"))]
 fn find_available_port(preferred: u16) -> AppResult<u16> {
     if preferred != 0 {
         if let Ok(listener) = StdTcpListener::bind(("127.0.0.1", preferred)) {
@@ -594,7 +602,7 @@ fn detect_local_ip() -> String {
     "127.0.0.1".to_string()
 }
 
-#[cfg(desktop)]
+#[cfg(not(feature = "playstore"))]
 enum RawHttpRead {
     Empty,
     PayloadTooLarge,
@@ -604,7 +612,7 @@ enum RawHttpRead {
     },
 }
 
-#[cfg(desktop)]
+#[cfg(not(feature = "playstore"))]
 fn decode_chunked_body(raw: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut pos = 0;
@@ -632,7 +640,7 @@ fn decode_chunked_body(raw: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-#[cfg(desktop)]
+#[cfg(not(feature = "playstore"))]
 async fn read_raw_http_request(stream: &mut TcpStream) -> std::io::Result<RawHttpRead> {
     let mut data = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -724,7 +732,7 @@ async fn read_raw_http_request(stream: &mut TcpStream) -> std::io::Result<RawHtt
     Ok(RawHttpRead::Request { header_text, body })
 }
 
-#[cfg(desktop)]
+#[cfg(not(feature = "playstore"))]
 async fn handle_php_proxy_connection(
     mut stream: TcpStream,
     php_port: u16,

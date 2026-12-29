@@ -111,6 +111,7 @@ jobs:
         if: ${{ inputs.build_playstore_aab == true }}
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          RPL_PLAYSTORE_BUILD: "true"
         run: |
           node scripts/prepare-android-agy.mjs --clean
           pnpm tauri android build --aab --target aarch64 --features playstore

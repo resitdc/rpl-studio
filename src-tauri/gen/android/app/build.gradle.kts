@@ -23,6 +23,9 @@ val keystoreProperties = Properties().apply {
 }
 val hasReleaseKeystore = keystorePropertiesFile.exists() &&
     !keystoreProperties.getProperty("storeFile").isNullOrBlank()
+val isPlaystoreBuild = (project.hasProperty("playstoreBuild") &&
+    project.property("playstoreBuild").toString().equals("true", ignoreCase = true)) ||
+    System.getenv("RPL_PLAYSTORE_BUILD").equals("true", ignoreCase = true)
 
 android {
     compileSdk = 36
@@ -40,7 +43,10 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.rakoda.rplstudio"
         minSdk = 24
-        targetSdk = 36
+        // Direct Website APK uses targetSdk 28 (same as Termux & Flutter RPL Studio) so Android 10+
+        // SELinux allows executing downloaded PHP/Node/Python/Java runtimes from app data dir.
+        // Play Store AAB uses targetSdk 36 to comply with Google Play target API requirements.
+        targetSdk = if (isPlaystoreBuild) 36 else 28
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }

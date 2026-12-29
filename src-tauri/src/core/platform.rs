@@ -21,7 +21,7 @@ impl PlatformCapabilities {
             arch: std::env::consts::ARCH,
             is_mobile,
             supports_pty: !is_mobile,
-            supports_external_runtimes: !is_mobile,
+            supports_external_runtimes: cfg!(not(any(feature = "playstore", target_os = "ios"))),
             supports_local_fs: true,
         }
     }
