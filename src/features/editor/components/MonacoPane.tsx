@@ -34,8 +34,7 @@ function supportsHtmlAutoClose(filePath: string): boolean {
   return (
     lower.endsWith('.html') ||
     lower.endsWith('.htm') ||
-    lower.endsWith('.xml') ||
-    lower.endsWith('.rpl')
+    lower.endsWith('.xml')
   );
 }
 
@@ -148,9 +147,13 @@ export default function MonacoPane({
     configureMonacoPerformanceMode(useEditorStore.getState().isLowEndMode);
 
     // Cross-OS shortcuts inside Monaco (macOS Cmd/Option & Windows/Linux Ctrl/Alt)
-    editor.addCommand?.(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyA, () => {
-      triggerMonacoSelectAll();
-    });
+    editor.addCommand?.(
+      monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyA,
+      () => {
+        triggerMonacoSelectAll();
+      },
+      'editorTextFocus',
+    );
     editor.addCommand?.(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () => {
       eventBus.emit('settings:toggleWordWrap');
     });

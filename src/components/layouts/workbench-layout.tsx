@@ -82,6 +82,10 @@ export function WorkbenchLayout() {
   useEffect(() => {
     if (activeScreen !== 'project') return;
     const onKeyDown = (event: KeyboardEvent) => {
+      const targetEl = event.target instanceof HTMLElement ? event.target : null;
+      const inTerminal = Boolean(targetEl?.closest('.xterm'));
+      const inMonaco = Boolean(targetEl?.closest('.monaco-editor'));
+
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'j') {
         event.preventDefault();
         togglePanel();
@@ -91,6 +95,9 @@ export function WorkbenchLayout() {
         event.key.toLowerCase() === 'l' &&
         rightPanels.length > 0
       ) {
+        // Never hijack Ctrl+L (clear screen) inside Terminal or native Monaco Expand Line on Ctrl+L
+        if (inTerminal && event.ctrlKey) return;
+        if (inMonaco && event.ctrlKey && !event.metaKey) return;
         event.preventDefault();
         toggleRightPanel();
       }
@@ -111,9 +118,11 @@ export function WorkbenchLayout() {
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   if (activeScreen === 'welcome' && welcomeScreen) {

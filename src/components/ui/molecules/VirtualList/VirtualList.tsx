@@ -68,14 +68,22 @@ export function VirtualList<T>({
 
   const totalCount = items.length;
   const totalHeight = totalCount * rowHeight;
+  const maxScrollTop = Math.max(0, totalHeight - viewportHeight);
+  const effectiveScrollTop = Math.min(scrollTop, maxScrollTop);
   const visibleCount = Math.ceil(viewportHeight / rowHeight);
-  const rawStart = Math.floor(scrollTop / rowHeight) - overscan;
+  const rawStart = Math.floor(effectiveScrollTop / rowHeight) - overscan;
   const startIndex = Math.max(0, Math.min(rawStart, Math.max(0, totalCount - 1)));
   const endIndex = Math.min(
     totalCount,
-    Math.floor(scrollTop / rowHeight) + visibleCount + overscan,
+    Math.floor(effectiveScrollTop / rowHeight) + visibleCount + overscan,
   );
   const offsetY = startIndex * rowHeight;
+
+  useLayoutEffect(() => {
+    if (viewportRef.current && viewportRef.current.scrollTop > maxScrollTop) {
+      viewportRef.current.scrollTop = maxScrollTop;
+    }
+  }, [maxScrollTop]);
 
   useLayoutEffect(() => {
     spacerRef.current?.style.setProperty(

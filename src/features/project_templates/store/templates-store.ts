@@ -86,6 +86,13 @@ export const useProjectTemplatesStore = create<ProjectTemplatesState>(
       try {
         const picked = await pickParentFolder();
         if (picked) {
+          if (/^content:\/\//i.test(picked.trim())) {
+            set({
+              errorMessage:
+                'Android tidak mendukung pembuatan proyek langsung di URI content://. Gunakan folder default aplikasi.',
+            });
+            return;
+          }
           set({ parentPath: picked, errorMessage: null });
         }
       } catch (err) {

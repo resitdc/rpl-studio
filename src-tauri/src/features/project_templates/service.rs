@@ -85,6 +85,20 @@ fn has_runtime_binary(entry: &Path, language: &str) -> bool {
     candidates.iter().any(|p| p.is_file())
 }
 
+fn escape_string_literal(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', " ")
+        .replace('\r', " ")
+}
+
+fn escape_html_text(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 fn validate_project_name(raw: &str) -> AppResult<&str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -94,13 +108,48 @@ fn validate_project_name(raw: &str) -> AppResult<&str> {
     }
     if trimmed == "."
         || trimmed == ".."
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains('\0')
+        || trimmed.ends_with('.')
+        || trimmed.chars().any(|c| {
+            matches!(
+                c,
+                '/' | '\\' | '\0' | '<' | '>' | ':' | '"' | '|' | '?' | '*'
+            ) || c.is_control()
+        })
     {
         return Err(AppError::InvalidInput(
-            "Nama project tidak valid (tidak boleh mengandung / atau \\).".to_string(),
+            "Nama project mengandung karakter tidak valid untuk sistem file.".to_string(),
         ));
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    let stem = upper.split('.').next().unwrap_or(&upper);
+    if matches!(
+        stem,
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        return Err(AppError::InvalidInput(format!(
+            "Nama project \"{trimmed}\" termasuk nama tercadang sistem."
+        )));
     }
     Ok(trimmed)
 }
@@ -269,9 +318,9 @@ async fn generate_template_files(
         }
         "php_laravel12" => {
             download_and_extract_zip(
-                "https://github.com/laravel/laravel/archive/refs/heads/11.x.zip",
+                "https://github.com/laravel/laravel/archive/refs/heads/12.x.zip",
                 project_path,
-                Some("laravel-11.x"),
+                Some("laravel-12.x"),
             )
             .await?;
             write_laravel_readme(project_path, project_name, "Laravel 12")?;
@@ -297,40 +346,36 @@ async fn generate_template_files(
             generate_express_template(project_path, project_name, use_type_script)?;
         }
         "node_react" => {
-            write_cli_readme(
-                project_path,
-                project_name,
-                "React",
-                "npx create-react-app .",
-                use_type_script,
-            )?;
+            let cmd = if use_type_script {
+                "npx create-react-app . --template typescript"
+            } else {
+                "npx create-react-app ."
+            };
+            write_cli_readme(project_path, project_name, "React", cmd, use_type_script)?;
         }
         "node_vue" => {
-            write_cli_readme(
-                project_path,
-                project_name,
-                "Vue 3",
-                "npx create-vue@latest .",
-                use_type_script,
-            )?;
+            let cmd = if use_type_script {
+                "npx create-vue@latest . --ts"
+            } else {
+                "npx create-vue@latest ."
+            };
+            write_cli_readme(project_path, project_name, "Vue 3", cmd, use_type_script)?;
         }
         "node_next" => {
-            write_cli_readme(
-                project_path,
-                project_name,
-                "Next.js",
-                "npx create-next-app@latest .",
-                use_type_script,
-            )?;
+            let cmd = if use_type_script {
+                "npx create-next-app@latest . --typescript"
+            } else {
+                "npx create-next-app@latest . --javascript"
+            };
+            write_cli_readme(project_path, project_name, "Next.js", cmd, use_type_script)?;
         }
         "node_nest" => {
-            write_cli_readme(
-                project_path,
-                project_name,
-                "NestJS",
-                "npx @nestjs/cli new .",
-                use_type_script,
-            )?;
+            let cmd = if use_type_script {
+                "npx @nestjs/cli new ."
+            } else {
+                "npx @nestjs/cli new . --language js"
+            };
+            write_cli_readme(project_path, project_name, "NestJS", cmd, use_type_script)?;
         }
 
         // ── Python ──────────────────────────────────────────────────
@@ -413,9 +458,14 @@ async fn download_and_extract_zip(
     let bytes = response
         .bytes()
         .await
-        .map_err(|e| AppError::ExecutionFailed(format!("Gagal membaca data template: {e}")))?;
+        .map_err(|e| AppError::ExecutionFailed(format!("Gagal membaca data template: {e}")))?
+        .to_vec();
 
-    extract_zip_bytes(&bytes, dest_path, extract_subfolder)
+    let dest_owned = dest_path.to_path_buf();
+    let sub_owned = extract_subfolder.map(|s| s.to_string());
+    tokio::task::spawn_blocking(move || extract_zip_bytes(&bytes, &dest_owned, sub_owned.as_deref()))
+        .await
+        .map_err(|e| AppError::Internal(format!("Gagal mengekstrak ZIP template: {e}")))?
 }
 
 fn extract_zip_bytes(
@@ -488,17 +538,29 @@ async fn configure_wordpress(project_path: &Path, use_sqlite: bool) -> AppResult
             .build()
             .map_err(|e| AppError::Internal(format!("Gagal membuat HTTP client: {e}")))?;
 
-        if let Ok(resp) = client
+        let resp = client
             .get("https://raw.githubusercontent.com/aaemnnosttv/wp-sqlite-db/master/src/db.php")
             .send()
             .await
-        {
-            if resp.status().is_success() {
-                if let Ok(bytes) = resp.bytes().await {
-                    fs::write(wp_content.join("db.php"), bytes)?;
-                }
-            }
+            .map_err(|e| {
+                AppError::ExecutionFailed(format!(
+                    "Gagal mengunduh driver SQLite WordPress (db.php): {e}"
+                ))
+            })?;
+
+        if !resp.status().is_success() {
+            return Err(AppError::ExecutionFailed(format!(
+                "Gagal mengunduh driver SQLite WordPress (HTTP {})",
+                resp.status().as_u16()
+            )));
         }
+
+        let bytes = resp.bytes().await.map_err(|e| {
+            AppError::ExecutionFailed(format!(
+                "Gagal membaca driver SQLite WordPress (db.php): {e}"
+            ))
+        })?;
+        fs::write(wp_content.join("db.php"), bytes)?;
 
         write_text(&project_path.join("wp-config.php"), WP_SQLITE_CONFIG)?;
     } else {
@@ -531,9 +593,8 @@ fn write_cli_readme(
     use_type_script: bool,
 ) -> AppResult<()> {
     let ts_label = if use_type_script { " (TypeScript)" } else { "" };
-    let ts_flag = if use_type_script { " --typescript" } else { "" };
     let content = format!(
-        "# {project_name}\n\nTemplate: {template_name}{ts_label}\n\nJalankan perintah berikut di terminal untuk mengunduh framework:\n\n```\n{cli_command}{ts_flag}\n```\n"
+        "# {project_name}\n\nTemplate: {template_name}{ts_label}\n\nJalankan perintah berikut di terminal untuk mengunduh framework:\n\n```\n{cli_command}\n```\n"
     );
     write_text(&project_path.join("README.md"), &content)
 }
@@ -568,6 +629,7 @@ fn generate_express_template(
             &serde_json::to_string_pretty(&pkg).map_err(|e| AppError::Internal(e.to_string()))?,
         )?;
 
+        let safe_name = escape_string_literal(project_name);
         let index_ts = format!(
             r#"import express from "express";
 
@@ -575,7 +637,7 @@ const app = express();
 const PORT = 3000;
 
 app.get("/", (req, res) => {{
-  res.json({{ message: "Halo Dunia dari {project_name}! 🚀" }});
+  res.json({{ message: "Halo Dunia dari {safe_name}! 🚀" }});
 }});
 
 app.listen(PORT, () => {{
@@ -618,6 +680,7 @@ app.listen(PORT, () => {{
             &serde_json::to_string_pretty(&pkg).map_err(|e| AppError::Internal(e.to_string()))?,
         )?;
 
+        let safe_name = escape_string_literal(project_name);
         let index_js = format!(
             r#"const express = require("express");
 
@@ -625,7 +688,7 @@ const app = express();
 const PORT = 3000;
 
 app.get("/", (req, res) => {{
-  res.json({{ message: "Halo Dunia dari {project_name}! 🚀" }});
+  res.json({{ message: "Halo Dunia dari {safe_name}! 🚀" }});
 }});
 
 app.listen(PORT, () => {{
@@ -644,18 +707,19 @@ app.listen(PORT, () => {{
 }
 
 fn html_empty_template(project_name: &str) -> String {
+    let safe = escape_html_text(project_name);
     format!(
         r#"<!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{project_name}</title>
+    <title>{safe}</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <div class="container">
-        <h1>Selamat Datang di {project_name}! 🎉</h1>
+        <h1>Selamat Datang di {safe}! 🎉</h1>
         <p>Edit file <code>index.html</code> untuk memulai.</p>
     </div>
 </body>
@@ -758,35 +822,38 @@ fn html_semantic_template(project_name: &str) -> String {
 }
 
 fn php_empty_template(project_name: &str) -> String {
+    let safe = escape_string_literal(project_name);
     format!(
         r#"<?php
 /**
- * {project_name}
+ * {safe}
  * Dibuat dengan RPL Studio
  */
 
-echo "Halo Dunia dari {project_name}!\n";
+echo "Halo Dunia dari {safe}!\n";
 "#
     )
 }
 
 fn node_empty_template(project_name: &str) -> String {
+    let safe = escape_string_literal(project_name);
     format!(
-        r#"// {project_name}
+        r#"// {safe}
 // Dibuat dengan RPL Studio
 
-console.log("Halo Dunia dari {project_name}! 🚀");
+console.log("Halo Dunia dari {safe}! 🚀");
 "#
     )
 }
 
 fn python_empty_template(project_name: &str) -> String {
+    let safe = escape_string_literal(project_name);
     format!(
-        r#"# {project_name}
+        r#"# {safe}
 # Dibuat dengan RPL Studio
 
 def main():
-    print(f"Halo Dunia dari {project_name}! 🐍")
+    print("Halo Dunia dari {safe}! 🐍")
 
 if __name__ == "__main__":
     main()
@@ -795,13 +862,14 @@ if __name__ == "__main__":
 }
 
 fn java_empty_template(project_name: &str) -> String {
+    let safe = escape_string_literal(project_name);
     format!(
-        r#"// {project_name}
+        r#"// {safe}
 // Dibuat dengan RPL Studio
 
 public class Main {{
     public static void main(String[] args) {{
-        System.out.println("Halo Dunia dari {project_name}! ☕");
+        System.out.println("Halo Dunia dari {safe}! ☕");
     }}
 }}
 "#
@@ -983,7 +1051,18 @@ mod tests {
             .await;
             assert!(bad.is_err());
 
-            // React CLI README includes --typescript flag
+            // Windows reserved name must be rejected
+            let reserved = create_project_from_template(&CreateProjectRequest {
+                name: "CON".to_string(),
+                parent_path: root.to_string_lossy().to_string(),
+                template_id: "rakoda_empty".to_string(),
+                use_type_script: false,
+                use_sqlite: false,
+            })
+            .await;
+            assert!(reserved.is_err());
+
+            // React CLI README includes correct --template typescript flag
             let react = create_project_from_template(&CreateProjectRequest {
                 name: "web_react".to_string(),
                 parent_path: root.to_string_lossy().to_string(),
@@ -994,7 +1073,7 @@ mod tests {
             .await
             .unwrap();
             let readme = fs::read_to_string(Path::new(&react.path).join("README.md")).unwrap();
-            assert!(readme.contains("npx create-react-app . --typescript"));
+            assert!(readme.contains("npx create-react-app . --template typescript"));
         });
 
         let _ = fs::remove_dir_all(root);

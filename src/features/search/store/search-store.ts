@@ -96,11 +96,12 @@ export const useSearchStore = create<SearchState>((set, get) => ({
 
   runReplaceAll: async () => {
     const { rootPath, query, replacement } = get();
-    if (!rootPath || !query.trim()) return;
+    const trimmed = query.trim();
+    if (!rootPath || !trimmed) return;
 
     set({ isReplacing: true, errorMessage: null });
     try {
-      const res = await replaceInWorkspace(rootPath, query, replacement);
+      const res = await replaceInWorkspace(rootPath, trimmed, replacement);
       set({
         isReplacing: false,
         toastMessage: `${res.replacedCount} kecocokan diganti di ${res.fileCount} file`,

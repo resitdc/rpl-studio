@@ -288,7 +288,11 @@ export function disposeDocument(path: string): void {
   cursorPositions.delete(path);
 }
 
-export function renameDocument(oldPath: string, newPath: string): void {
+export function renameDocument(
+  oldPath: string,
+  newPath: string,
+  wasModified = false,
+): void {
   const existingContent = getLiveDocumentContent(oldPath);
   const existingView = viewStates.get(oldPath);
   const existingCursor = cursorPositions.get(oldPath);
@@ -296,6 +300,11 @@ export function renameDocument(oldPath: string, newPath: string): void {
   disposeDocument(oldPath);
 
   contentBuffers.set(newPath, existingContent);
+  bumpBufferVersion(newPath);
+  if (wasModified) {
+    // Keep a distinct savedVersionId so dirty baseline survives until explicitly saved.
+    savedVersionIds.set(newPath, -1);
+  }
   if (existingView) viewStates.set(newPath, existingView);
   if (existingCursor) cursorPositions.set(newPath, existingCursor);
 }

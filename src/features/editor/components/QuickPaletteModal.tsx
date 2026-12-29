@@ -45,10 +45,13 @@ export function QuickPaletteModal() {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 'p') {
+        if (!usePaletteStore.getState().workspaceRoot) return;
         e.preventDefault();
         openPalette(e.shiftKey ? 'commands' : 'files');
       } else if (e.key === 'Escape' && usePaletteStore.getState().isOpen) {
         e.preventDefault();
+        setQuery('');
+        setSelectedIndex(0);
         closePalette();
       }
     };
@@ -69,6 +72,8 @@ export function QuickPaletteModal() {
         } catch {
           if (active) setFiles([]);
         }
+      } else if (active) {
+        setFiles([]);
       }
     };
     void load();

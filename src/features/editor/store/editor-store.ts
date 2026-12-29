@@ -550,28 +550,58 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   cancelClose: () => set({ pendingClosePath: null }),
 
   handleFileRenamed: (oldPath, newPath, newName) => {
-    const existingTab = get().tabs.find((t) => t.path === oldPath);
-    if (!existingTab) return;
+    const cleanOld = oldPath.replace(/[\\/]+$/, '');
+    const cleanNew = newPath.replace(/[\\/]+$/, '');
+    const affected = get().tabs.filter(
+      (t) =>
+        t.path === cleanOld ||
+        t.path.startsWith(`${cleanOld}/`) ||
+        t.path.startsWith(`${cleanOld}\\`),
+    );
+    if (affected.length === 0) return;
 
-    clearAutoSaveTimer(oldPath);
-    renameDocument(oldPath, newPath);
-    const lang = detectLanguageFromPath(newPath);
-    set((state) => ({
-      tabs: state.tabs.map((tab) =>
-        tab.path === oldPath
-          ? {
-              ...tab,
-              path: newPath,
-              fileName: newName,
-              language: lang.monacoLanguage,
-              languageLabel: lang.displayLabel,
-            }
-          : tab,
-      ),
-      activePath: state.activePath === oldPath ? newPath : state.activePath,
-    }));
-    if (existingTab.isModified && get().isAutoSave) {
-      get().scheduleAutoSave(newPath);
+    const reschedulePaths: string[] = [];
+    for (const tab of affected) {
+      const targetPath =
+        tab.path === cleanOld
+          ? cleanNew
+          : `${cleanNew}${tab.path.slice(cleanOld.length)}`;
+      clearAutoSaveTimer(tab.path);
+      renameDocument(tab.path, targetPath, tab.isModified);
+      if (tab.isModified && get().isAutoSave) {
+        reschedulePaths.push(targetPath);
+      }
+    }
+
+    set((state) => {
+      const remapPath = (p: string): string => {
+        if (p === cleanOld) return cleanNew;
+        if (p.startsWith(`${cleanOld}/`) || p.startsWith(`${cleanOld}\\`)) {
+          return `${cleanNew}${p.slice(cleanOld.length)}`;
+        }
+        return p;
+      };
+      return {
+        tabs: state.tabs.map((tab) => {
+          const nextPath = remapPath(tab.path);
+          if (nextPath === tab.path) return tab;
+          const lang = detectLanguageFromPath(nextPath);
+          const nextFileName =
+            tab.path === cleanOld ? newName : extractFileName(nextPath);
+          return {
+            ...tab,
+            path: nextPath,
+            fileName: nextFileName,
+            language: lang.monacoLanguage,
+            languageLabel: lang.displayLabel,
+          };
+        }),
+        activePath: state.activePath ? remapPath(state.activePath) : null,
+      };
+    });
+
+    for (const p of reschedulePaths) {
+      get().scheduleAutoSave(p);
     }
   },
 

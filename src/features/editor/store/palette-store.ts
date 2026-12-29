@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { eventBus } from '@/core/events';
 
 export type PaletteMode = 'files' | 'commands';
 
@@ -19,3 +20,11 @@ export const usePaletteStore = create<PaletteState>((set) => ({
   openPalette: (mode) => set({ isOpen: true, mode }),
   closePalette: () => set({ isOpen: false }),
 }));
+
+eventBus.on('workspace:opened', ({ path }) => {
+  usePaletteStore.setState({ workspaceRoot: path });
+});
+
+eventBus.on('workspace:closed', () => {
+  usePaletteStore.setState({ workspaceRoot: '', isOpen: false });
+});

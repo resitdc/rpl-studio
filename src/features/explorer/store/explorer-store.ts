@@ -41,8 +41,14 @@ function extractBaseName(fullPath: string): string {
 function getParentPath(fullPath: string): string | null {
   const normalized = fullPath.replace(/[\\/]+$/, '');
   const lastSep = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'));
-  if (lastSep <= 0) return null;
-  return normalized.slice(0, lastSep);
+  if (lastSep < 0) return null;
+  if (lastSep === 0) return '/';
+  const parent = normalized.slice(0, lastSep);
+  // Preserve Windows drive root separator (e.g. C:\file.txt -> C:\ instead of C:)
+  if (/^[a-zA-Z]:$/.test(parent)) {
+    return `${parent}\\`;
+  }
+  return parent;
 }
 
 function toRelativePath(fullPath: string, rootPath: string | null): string {

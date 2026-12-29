@@ -112,24 +112,44 @@ export function ExplorerSidebar() {
   }, []);
 
   const getNodeKey = useCallback((node: FlattenedTreeNode) => node.key, []);
+  const sidebarRef = useRef<HTMLDivElement | null>(null);
 
-  // Native Tauri v2 Drag-and-Drop file import (matching Flutter desktop_drop)
+  // Native Tauri v2 Drag-and-Drop file import scoped strictly to the Explorer sidebar
   useEffect(() => {
     if (!rootPath || !isTauriRuntime()) return;
     let disposed = false;
     let unlisten: (() => void) | null = null;
+
+    const isInsideSidebar = (pos?: { x: number; y: number }): boolean => {
+      const el = sidebarRef.current;
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      if (!pos) return true;
+      const dpr = window.devicePixelRatio || 1;
+      const x = pos.x / dpr;
+      const y = pos.y / dpr;
+      return (
+        x >= rect.left &&
+        x <= rect.right &&
+        y >= rect.top &&
+        y <= rect.bottom
+      );
+    };
 
     void getCurrentWebview()
       .onDragDropEvent((event) => {
         if (disposed) return;
         const payload = event.payload;
         if (payload.type === 'enter' || payload.type === 'over') {
-          setDragOver(true);
+          setDragOver(isInsideSidebar(payload.position));
         } else if (payload.type === 'leave') {
           setDragOver(false);
         } else if (payload.type === 'drop') {
           setDragOver(false);
-          void importDroppedPaths(payload.paths);
+          if (isInsideSidebar(payload.position)) {
+            void importDroppedPaths(payload.paths);
+          }
         }
       })
       .then((fn) => {
@@ -187,7 +207,10 @@ export function ExplorerSidebar() {
   };
 
   return (
-    <div className={cn(styles.container, isDragOver && styles.dragOver)}>
+    <div
+      ref={sidebarRef}
+      className={cn(styles.container, isDragOver && styles.dragOver)}
+    >
       <div className={styles.toolbar}>
         <span className={styles.projectName} title={rootPath}>
           {rootName}
