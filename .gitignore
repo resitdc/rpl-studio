@@ -20,6 +20,8 @@ src-tauri/gen/android/local.properties
 src-tauri/gen/android/key.properties
 src-tauri/gen/android/**/*.jks
 src-tauri/gen/android/**/*.keystore
+src-tauri/gen/android/app/src/main/jniLibs/**/libagy.so
+src-tauri/gen/android/app/src/main/jniLibs/**/.libagy.version
 
 # Editor & OS
 .vscode/*

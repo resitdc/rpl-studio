@@ -14,7 +14,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::core::error::{AppError, AppResult};
 use crate::features::antigravity::binary::{
-    build_enhanced_path, current_agy_platform, find_agy_binary, is_android_platform,
+    configure_agy_env, current_agy_platform, find_agy_binary, is_android_platform,
 };
 use crate::features::antigravity::models::{
     AgyAccountInfo, AgyChatMessage, AgyEditedFile, AgyLoginStartResult, AgyModel, AgyPlanStep,
@@ -41,9 +41,9 @@ fn now_iso_approx() -> String {
     format!("{secs}")
 }
 
-fn build_agy_command(bin: &Path) -> Command {
+fn build_agy_command(bin: &Path, app: Option<&AppHandle>) -> Command {
     let mut cmd = Command::new(bin);
-    cmd.env("PATH", build_enhanced_path());
+    configure_agy_env(&mut cmd, app);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -184,7 +184,7 @@ impl AntigravityState {
         if let Some(ref bin_path) = bin {
             if let Ok(Ok(out)) = tokio::time::timeout(
                 Duration::from_secs(4),
-                build_agy_command(bin_path).arg("--version").output(),
+                build_agy_command(bin_path, Some(app)).arg("--version").output(),
             )
             .await
             {
@@ -228,7 +228,7 @@ impl AntigravityState {
         let status_fut = async {
             let res = tokio::time::timeout(
                 Duration::from_secs(8),
-                build_agy_command(&bin).args(["login", "--status"]).output(),
+                build_agy_command(&bin, Some(app)).args(["login", "--status"]).output(),
             )
             .await;
             match res {
@@ -249,7 +249,7 @@ impl AntigravityState {
             }
             let res = tokio::time::timeout(
                 Duration::from_secs(12),
-                build_agy_command(&bin).args(["usage", "--json"]).output(),
+                build_agy_command(&bin, Some(app)).args(["usage", "--json"]).output(),
             )
             .await;
             match res {
@@ -297,7 +297,7 @@ impl AntigravityState {
 
         let out = tokio::time::timeout(
             Duration::from_secs(10),
-            build_agy_command(&bin).arg("models").output(),
+            build_agy_command(&bin, Some(app)).arg("models").output(),
         )
         .await
         .map_err(|_| AppError::ExecutionFailed("Timeout mengambil daftar model agy.".into()))?
@@ -336,7 +336,7 @@ impl AntigravityState {
         if logout_first {
             let _ = tokio::time::timeout(
                 Duration::from_secs(8),
-                build_agy_command(&bin).arg("logout").output(),
+                build_agy_command(&bin, Some(&app)).arg("logout").output(),
             )
             .await;
             self.invalidate_models_cache();
@@ -353,7 +353,7 @@ impl AntigravityState {
         // On Android (or explicit code flow), use `agy login --no-browser` so user signs in via
         // phone browser and pastes the authorization code directly in our GUI.
         if use_code_flow || is_android_platform() {
-            let mut child = build_agy_command(&bin)
+            let mut child = build_agy_command(&bin, Some(&app))
                 .args(["login", "--no-browser"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -431,7 +431,7 @@ impl AntigravityState {
         }
 
         // Desktop standard OAuth browser flow (`agy login`)
-        let mut child = build_agy_command(&bin)
+        let mut child = build_agy_command(&bin, Some(&app))
             .arg("login")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -505,7 +505,7 @@ impl AntigravityState {
 
         let out = tokio::time::timeout(
             Duration::from_secs(10),
-            build_agy_command(&bin).arg("logout").output(),
+            build_agy_command(&bin, Some(app)).arg("logout").output(),
         )
         .await
         .map_err(|_| AppError::ExecutionFailed("Timeout saat logout.".into()))?
@@ -627,7 +627,7 @@ impl AntigravityState {
             }
         }
 
-        let mut child = build_agy_command(&bin)
+        let mut child = build_agy_command(&bin, Some(&app))
             .args(&args)
             .current_dir(&project_path)
             .stdin(Stdio::piped())

@@ -74,10 +74,28 @@ fn is_executable_file(path: &Path) -> bool {
     fs::metadata(path).map(|m| m.is_file()).unwrap_or(false)
 }
 
+pub(crate) fn is_agy_archive_entry_name(entry_name: &str, bin_name: &str) -> bool {
+    entry_name == bin_name
+        || matches!(
+            entry_name,
+            "agy" | "agy.exe" | "antigravity" | "antigravity.exe"
+        )
+}
+
 #[cfg(target_os = "android")]
 fn find_android_native_lib_agy() -> Option<PathBuf> {
-    // On Android 10+, binaries bundled inside jniLibs/arm64-v8a/libagy.so are extracted
-    // into nativeLibraryDir where SELinux allows execution.
+    // 1. Prefer the exact nativeLibraryDir exported by MainActivity.kt via Os.setenv.
+    if let Ok(native_dir) = env::var("RPL_ANDROID_NATIVE_LIB_DIR") {
+        let trimmed = native_dir.trim();
+        if !trimmed.is_empty() {
+            let candidate = Path::new(trimmed).join("libagy.so");
+            if is_executable_file(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+
+    // 2. Fallback: discover nativeLibraryDir from /proc/self/maps where SELinux permits execution.
     if let Ok(maps) = fs::read_to_string("/proc/self/maps") {
         for line in maps.lines() {
             if let Some(idx) = line.find('/') {
@@ -96,6 +114,49 @@ fn find_android_native_lib_agy() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Ensures writable `HOME`, `XDG_*`, and `TMPDIR` environment variables when running
+/// Antigravity CLI on Android so OAuth tokens, sessions, and temporary files persist
+/// inside the app's private storage instead of failing on read-only root paths.
+pub fn configure_agy_env(cmd: &mut tokio::process::Command, app: Option<&AppHandle>) {
+    cmd.env("PATH", build_enhanced_path());
+
+    #[cfg(target_os = "android")]
+    {
+        if let Some(handle) = app {
+            if let Ok(base) = handle.path().app_data_dir() {
+                let home = base.join("antigravity_home");
+                let config = home.join(".config");
+                let data = home.join(".local").join("share");
+                let cache = base.join("antigravity_cache");
+                let tmp = base.join("antigravity_tmp");
+                let _ = fs::create_dir_all(&config);
+                let _ = fs::create_dir_all(&data);
+                let _ = fs::create_dir_all(&cache);
+                let _ = fs::create_dir_all(&tmp);
+
+                if env::var_os("HOME").is_none() {
+                    cmd.env("HOME", &home);
+                }
+                if env::var_os("XDG_CONFIG_HOME").is_none() {
+                    cmd.env("XDG_CONFIG_HOME", &config);
+                }
+                if env::var_os("XDG_DATA_HOME").is_none() {
+                    cmd.env("XDG_DATA_HOME", &data);
+                }
+                if env::var_os("XDG_CACHE_HOME").is_none() {
+                    cmd.env("XDG_CACHE_HOME", &cache);
+                }
+                if env::var_os("TMPDIR").is_none() {
+                    cmd.env("TMPDIR", &tmp);
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
 }
 
 pub fn find_agy_binary(app: Option<&AppHandle>) -> Option<PathBuf> {
@@ -209,6 +270,17 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 pub async fn install_agy_binary(app: &AppHandle) -> AppResult<PathBuf> {
+    #[cfg(target_os = "android")]
+    if let Some(native) = find_android_native_lib_agy() {
+        emit_progress(
+            app,
+            "done",
+            "Binary Antigravity Android (libagy.so) sudah terpasang di APK!",
+            100,
+        );
+        return Ok(native);
+    }
+
     let platform = current_agy_platform();
     let manifest_url = format!("{AGY_MANIFEST_BASE}/{platform}.json");
 
@@ -296,7 +368,7 @@ pub async fn install_agy_binary(app: &AppHandle) -> AppResult<PathBuf> {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("");
-            if entry_name == bin_name || entry_name == "agy" || entry_name == "agy.exe" {
+            if is_agy_archive_entry_name(entry_name, bin_name) {
                 let mut out = File::create(&temp_bin)?;
                 std::io::copy(&mut entry, &mut out)?;
                 out.flush()?;
@@ -320,7 +392,7 @@ pub async fn install_agy_binary(app: &AppHandle) -> AppResult<PathBuf> {
                 .path()
                 .map_err(|e| AppError::ExecutionFailed(format!("Path tar tidak valid: {e}")))?;
             let entry_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if entry_name == bin_name || entry_name == "agy" {
+            if is_agy_archive_entry_name(entry_name, bin_name) {
                 let mut out = File::create(&temp_bin)?;
                 std::io::copy(&mut entry, &mut out)?;
                 out.flush()?;
@@ -347,6 +419,20 @@ pub async fn install_agy_binary(app: &AppHandle) -> AppResult<PathBuf> {
 
     fs::rename(&temp_bin, &target_bin)?;
 
+    #[cfg(target_os = "android")]
+    {
+        let mut probe = tokio::process::Command::new(&target_bin);
+        configure_agy_env(&mut probe, Some(app));
+        if let Err(err) = probe.arg("--version").output().await {
+            if err.kind() == std::io::ErrorKind::PermissionDenied {
+                let _ = fs::remove_file(&target_bin);
+                return Err(AppError::ExecutionFailed(
+                    "Android 10+ (SELinux) memblokir eksekusi binary yang diunduh ke folder data. Build APK dengan `pnpm tauri:android:build` (otomatis membundel jniLibs/arm64-v8a/libagy.so).".into(),
+                ));
+            }
+        }
+    }
+
     emit_progress(
         app,
         "done",
@@ -355,4 +441,19 @@ pub async fn install_agy_binary(app: &AppHandle) -> AppResult<PathBuf> {
     );
 
     Ok(target_bin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_both_agy_and_antigravity_archive_binary_names() {
+        assert!(is_agy_archive_entry_name("antigravity", "agy"));
+        assert!(is_agy_archive_entry_name("antigravity.exe", "agy.exe"));
+        assert!(is_agy_archive_entry_name("agy", "agy"));
+        assert!(is_agy_archive_entry_name("agy.exe", "agy.exe"));
+        assert!(!is_agy_archive_entry_name("README.md", "agy"));
+        assert!(!is_agy_archive_entry_name("LICENSE", "agy"));
+    }
 }

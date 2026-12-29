@@ -17,8 +17,10 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "tauri:android:init": "tauri android init",
-    "tauri:android:dev": "tauri android dev",
-    "tauri:android:build": "tauri android build"
+    "tauri:android:dev": "node scripts/prepare-android-agy.mjs && tauri android dev",
+    "tauri:android:build": "node scripts/prepare-android-agy.mjs && tauri android build",
+    "android:prepare-agy": "node scripts/prepare-android-agy.mjs",
+    "android:clean-agy": "node scripts/prepare-android-agy.mjs --clean"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

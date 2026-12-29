@@ -17,6 +17,13 @@ val tauriProperties = Properties().apply {
 android {
     compileSdk = 37
     namespace = "com.rakoda.rplstudio"
+    packaging {
+        // Extract jniLibs (including bundled libagy.so) into nativeLibraryDir so Android 10+
+        // SELinux allows executing the Antigravity CLI binary without W^X violations.
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.rakoda.rplstudio"
