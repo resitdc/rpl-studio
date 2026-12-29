@@ -372,17 +372,21 @@ export function WorkbenchLayout() {
                   ) : null}
                 </div>
 
-                {isPanelOpen ? (
-                  <div className={styles.terminalBody}>
-                    {PanelComponent ? (
-                      <PanelComponent />
-                    ) : (
-                      <div className={styles.terminalPlaceholder}>
-                        Terminal tidak tersedia.
-                      </div>
-                    )}
-                  </div>
-                ) : null}
+                <div
+                  className={cn(
+                    styles.terminalBody,
+                    !isPanelOpen && styles.terminalBodyHidden,
+                  )}
+                  aria-hidden={!isPanelOpen}
+                >
+                  {PanelComponent ? (
+                    <PanelComponent />
+                  ) : (
+                    <div className={styles.terminalPlaceholder}>
+                      Terminal tidak tersedia.
+                    </div>
+                  )}
+                </div>
               </section>
 
               {bottomAccessories.map((acc) =>

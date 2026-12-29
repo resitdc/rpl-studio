@@ -106,6 +106,9 @@ export interface RuntimeState {
 
   activeFilePath: string | null;
   activeFileName: string | null;
+  serverIsRunning: boolean;
+  serverPort: number | null;
+  detectedWebProjectType: string;
   isRunningCode: boolean;
   versionPicker: VersionPickerState | null;
   generatedImage: GeneratedImageInfo | null;
@@ -120,6 +123,11 @@ export interface RuntimeState {
   applyProgressEvent: (payload: RuntimeProgressPayload) => void;
 
   setActiveFile: (path: string | null, fileName: string | null) => void;
+  setServerState: (
+    isRunning: boolean,
+    port: number | null,
+    detectedWebProjectType: string,
+  ) => void;
   runActiveFile: () => Promise<void>;
   selectVersionAndRun: (exePath: string) => Promise<void>;
   cancelVersionPicker: () => void;

@@ -23,6 +23,20 @@ const EMPTY_SERVER: LocalServerStatus = {
   rootPath: null,
 };
 
+function toRelativeWebPath(filePath: string, rootPath: string): string {
+  const normFile = filePath.replace(/\\/g, '/');
+  const normRoot = rootPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (normFile.startsWith(`${normRoot}/`)) {
+    return normFile
+      .slice(normRoot.length + 1)
+      .split('/')
+      .map(encodeURIComponent)
+      .join('/');
+  }
+  const base = normFile.split('/').pop() ?? '';
+  return encodeURIComponent(base);
+}
+
 let logCounter = 0;
 
 export const useBrowserStore = create<BrowserState>((set, get) => ({
@@ -149,6 +163,11 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
         detectedProjectType: 'none',
         activeEditorFile: null,
       });
+      eventBus.emit('browser:serverStateChanged', {
+        isRunning: false,
+        port: null,
+        detectedProjectType: 'none',
+      });
       return;
     }
 
@@ -158,8 +177,18 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
     try {
       const res = await detectWebProjectType(rootPath);
       set({ detectedProjectType: res.projectType });
+      eventBus.emit('browser:serverStateChanged', {
+        isRunning: get().serverStatus.isRunning,
+        port: get().serverStatus.port,
+        detectedProjectType: res.projectType,
+      });
     } catch {
       set({ detectedProjectType: 'none' });
+      eventBus.emit('browser:serverStateChanged', {
+        isRunning: get().serverStatus.isRunning,
+        port: get().serverStatus.port,
+        detectedProjectType: 'none',
+      });
     }
   },
 
@@ -173,15 +202,46 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
     set({ preferredPort: clamped });
   },
 
-  startLocalServer: async () => {
-    const { workspaceRoot, preferredPort, detectedProjectType, activeEditorFile, isServerBusy } =
-      get();
+  startLocalServer: async (targetFilePath) => {
+    const {
+      workspaceRoot,
+      preferredPort,
+      detectedProjectType,
+      activeEditorFile,
+      serverStatus,
+      isServerBusy,
+    } = get();
     if (!workspaceRoot || isServerBusy) return;
 
-    set({ isServerBusy: true });
+    const lowerTarget = (targetFilePath ?? activeEditorFile ?? '').toLowerCase();
+    const isPureHtml =
+      (lowerTarget.endsWith('.html') || lowerTarget.endsWith('.htm')) &&
+      detectedProjectType !== 'php-web';
     const usePhp =
-      detectedProjectType === 'php-web' ||
-      Boolean(activeEditorFile?.toLowerCase().endsWith('.php'));
+      !isPureHtml &&
+      (detectedProjectType === 'php-web' || lowerTarget.endsWith('.php'));
+
+    const buildEntryUrl = (baseUrl: string): string => {
+      const cleanBase = baseUrl.replace(/\/+$/, '');
+      if (isPureHtml && targetFilePath) {
+        const rel = toRelativeWebPath(targetFilePath, workspaceRoot);
+        return rel ? `${cleanBase}/${rel}` : `${cleanBase}/`;
+      }
+      if (isPureHtml && activeEditorFile) {
+        return `${cleanBase}/${encodeURIComponent(activeEditorFile)}`;
+      }
+      return baseUrl;
+    };
+
+    // If static server is already running and user plays an HTML file, jump right to it
+    if (serverStatus.isRunning && serverStatus.localUrl && isPureHtml) {
+      const targetUrl = buildEntryUrl(serverStatus.localUrl);
+      get().navigate(targetUrl);
+      eventBus.emit('browser:openUrl', { url: targetUrl });
+      return;
+    }
+
+    set({ isServerBusy: true });
 
     try {
       const status = usePhp
@@ -189,16 +249,22 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
         : await startStaticServer(workspaceRoot, preferredPort);
 
       set({ serverStatus: status, isServerBusy: false });
+      eventBus.emit('browser:serverStateChanged', {
+        isRunning: status.isRunning,
+        port: status.port,
+        detectedProjectType,
+      });
 
       if (status.localUrl) {
+        const targetUrl = buildEntryUrl(status.localUrl);
         const lines = [
           '\r\n>_ Web Server berjalan di:\r\n',
           `>_ - Lokal:   ${status.localUrl}\r\n`,
           status.networkUrl ? `>_ - Network: ${status.networkUrl}\r\n` : '',
         ].join('');
-        eventBus.emit('terminal:write', { text: lines, openPanel: true });
-        get().navigate(status.localUrl);
-        eventBus.emit('browser:openUrl', { url: status.localUrl });
+        eventBus.emit('terminal:write', { text: lines, openPanel: false });
+        get().navigate(targetUrl);
+        eventBus.emit('browser:openUrl', { url: targetUrl });
       }
     } catch (err) {
       set({ isServerBusy: false });
@@ -216,12 +282,22 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
     try {
       const status = await stopLocalServerIpc();
       set({ serverStatus: status, isServerBusy: false });
+      eventBus.emit('browser:serverStateChanged', {
+        isRunning: status.isRunning,
+        port: status.port,
+        detectedProjectType: get().detectedProjectType,
+      });
       eventBus.emit('terminal:write', {
         text: '\r\n>_ Server dihentikan.\r\n',
         openPanel: true,
       });
     } catch {
       set({ serverStatus: EMPTY_SERVER, isServerBusy: false });
+      eventBus.emit('browser:serverStateChanged', {
+        isRunning: false,
+        port: null,
+        detectedProjectType: get().detectedProjectType,
+      });
     }
   },
 

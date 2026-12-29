@@ -5,10 +5,23 @@ interface XtermBridgeHandle {
   getText: () => string;
 }
 
+const MAX_HISTORY_CHARS = 120_000;
+
 let activeHandle: XtermBridgeHandle | null = null;
-let pendingOutput: string[] = [];
+let sessionHistory: string[] = [];
+let sessionHistoryChars = 0;
 let frameBatchBuffer: string[] = [];
 let flushScheduled = false;
+
+function appendToSessionHistory(data: string): void {
+  if (!data) return;
+  sessionHistory.push(data);
+  sessionHistoryChars += data.length;
+  while (sessionHistoryChars > MAX_HISTORY_CHARS && sessionHistory.length > 1) {
+    const removed = sessionHistory.shift();
+    if (removed) sessionHistoryChars -= removed.length;
+  }
+}
 
 function flushFrameBatch(): void {
   flushScheduled = false;
@@ -33,9 +46,11 @@ function scheduleBatchFlush(): void {
 
 export function attachXtermHandle(handle: XtermBridgeHandle | null): void {
   activeHandle = handle;
-  if (handle && pendingOutput.length > 0) {
-    handle.write(pendingOutput.join(''));
-    pendingOutput = [];
+  // Replay accumulated session output whenever XtermPane attaches/remounts
+  // (e.g. after switching between Browser/Database and Editor workspaces).
+  if (handle && sessionHistory.length > 0) {
+    frameBatchBuffer = [];
+    handle.write(sessionHistory.join(''));
   }
 }
 
@@ -44,19 +59,16 @@ export function attachXtermHandle(handle: XtermBridgeHandle | null): void {
  * print loops never freeze the WebView on 4GB RAM PCs or Android.
  */
 export function writeToXterm(data: string): void {
+  appendToSessionHistory(data);
   if (activeHandle) {
     frameBatchBuffer.push(data);
     scheduleBatchFlush();
-  } else {
-    pendingOutput.push(data);
-    if (pendingOutput.length > 200) {
-      pendingOutput = pendingOutput.slice(-200);
-    }
   }
 }
 
 export function clearXtermBuffer(): void {
-  pendingOutput = [];
+  sessionHistory = [];
+  sessionHistoryChars = 0;
   frameBatchBuffer = [];
   activeHandle?.clear();
 }
@@ -70,6 +82,7 @@ export function getXtermText(): string | null {
 }
 
 export function resetXtermQueue(): void {
-  pendingOutput = [];
+  sessionHistory = [];
+  sessionHistoryChars = 0;
   frameBatchBuffer = [];
 }

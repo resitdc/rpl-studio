@@ -42,7 +42,16 @@ export default function XtermPane({ fontSize, isLowEndMode }: XtermPaneProps) {
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.open(container);
-    fitAddon.fit();
+    const fitIfVisible = () => {
+      if (container.clientWidth < 10 || container.clientHeight < 10) return;
+      try {
+        fitAddon.fit();
+      } catch {
+        // Ignore resize during collapse.
+      }
+    };
+
+    fitIfVisible();
 
     terminalRef.current = term;
     fitAddonRef.current = fitAddon;
@@ -62,14 +71,18 @@ export default function XtermPane({ fontSize, isLowEndMode }: XtermPaneProps) {
       },
     });
 
-    void resizePty(term.cols, term.rows);
+    if (container.clientWidth >= 10 && container.clientHeight >= 10) {
+      void resizePty(term.cols, term.rows);
+    }
 
     const dataDisposable = term.onData((data) => {
       void writeRawInput(data);
     });
 
     const resizeDisposable = term.onResize(({ cols, rows }) => {
-      void resizePty(cols, rows);
+      if (cols > 0 && rows > 0) {
+        void resizePty(cols, rows);
+      }
     });
 
     const onFocusIn = () => setTerminalFocused(true);
@@ -80,11 +93,7 @@ export default function XtermPane({ fontSize, isLowEndMode }: XtermPaneProps) {
     const observer =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
-            try {
-              fitAddon.fit();
-            } catch {
-              // Ignore resize during collapse.
-            }
+            fitIfVisible();
           })
         : null;
     observer?.observe(container);

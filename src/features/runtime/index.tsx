@@ -52,8 +52,17 @@ export const runtimeFeature: FeatureModule = {
       eventBus.on('editor:activeFileChanged', ({ path, fileName }) => {
         useRuntimeStore.getState().setActiveFile(path, fileName);
       }),
+      eventBus.on(
+        'browser:serverStateChanged',
+        ({ isRunning, port, detectedProjectType }) => {
+          useRuntimeStore
+            .getState()
+            .setServerState(isRunning, port, detectedProjectType);
+        },
+      ),
       eventBus.on('workspace:closed', () => {
         useRuntimeStore.getState().setActiveFile(null, null);
+        useRuntimeStore.getState().setServerState(false, null, 'none');
       }),
     ];
 

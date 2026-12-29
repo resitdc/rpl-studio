@@ -363,6 +363,10 @@
   @include custom-scrollbar();
 }
 
+.terminalBodyHidden {
+  display: none;
+}
+
 .terminalPlaceholder {
   padding: $space-3;
   font-family: $font-mono;
