@@ -6,6 +6,8 @@
   height: 100%;
   overflow-y: auto;
   background-color: var(--color-bg-base);
+  user-select: none;
+  -webkit-user-select: none;
   @include custom-scrollbar();
 }
 
@@ -33,6 +35,7 @@
   width: 64px;
   height: 64px;
   margin-bottom: $space-3;
+  -webkit-user-drag: none;
 }
 
 .brandTitle {
