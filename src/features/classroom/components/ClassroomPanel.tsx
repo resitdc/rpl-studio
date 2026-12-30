@@ -134,9 +134,19 @@ export function ClassroomPanel() {
     void hostRoom();
   };
 
+  const handleChatSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!chatInput.trim() && !pendingAttachment) return;
+    void sendChat();
+  };
+
   const handleChatKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+        return;
+      }
+      if (!chatInput.trim() && !pendingAttachment) return;
       void sendChat();
     }
   };
@@ -627,7 +637,7 @@ export function ClassroomPanel() {
                 </div>
               ) : null}
 
-              <div className={styles.chatInputBar}>
+              <form className={styles.chatInputBar} onSubmit={handleChatSubmit}>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -636,33 +646,37 @@ export function ClassroomPanel() {
                 />
                 <button
                   type="button"
-                  className={styles.iconBtn}
+                  className={cn(styles.iconBtn, styles.chatAttachBtn)}
                   title="Lampirkan File (maks 20 MB)"
                   aria-label="Lampirkan File"
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <Paperclip size={15} />
                 </button>
-                <textarea
-                  rows={1}
-                  className={styles.chatTextarea}
-                  placeholder="Ketik pesan..."
-                  aria-label="Pesan Chat"
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={handleChatKeyDown}
-                />
+                <div
+                  className={styles.chatTextareaWrap}
+                  data-replicated-value={chatInput}
+                >
+                  <textarea
+                    rows={1}
+                    className={styles.chatTextarea}
+                    placeholder="Ketik pesan..."
+                    aria-label="Pesan Chat"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={handleChatKeyDown}
+                  />
+                </div>
                 <button
-                  type="button"
+                  type="submit"
                   className={styles.sendCircleBtn}
                   title="Kirim Pesan"
                   aria-label="Kirim Pesan"
                   disabled={!chatInput.trim() && !pendingAttachment}
-                  onClick={() => void sendChat()}
                 >
                   <Send size={14} />
                 </button>
-              </div>
+              </form>
             </div>
           )}
         </>

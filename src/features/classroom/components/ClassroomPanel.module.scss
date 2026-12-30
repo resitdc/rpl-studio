@@ -612,24 +612,74 @@
   display: none;
 }
 
-.chatTextarea {
+.chatAttachBtn {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+.chatTextareaWrap {
+  display: flex;
   flex: 1;
   min-width: 0;
-  min-height: 32px;
-  max-height: 96px;
-  padding: 7px 10px;
+}
+
+.chatTextarea {
+  field-sizing: content;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  min-block-size: 32px;
+  max-block-size: 160px;
+  padding: 7px 12px;
   border: 1px solid var(--color-border);
   border-radius: 16px;
   background-color: var(--color-bg-base);
   color: var(--color-text-primary);
   font-family: inherit;
   font-size: 12px;
-  line-height: 1.35;
+  line-height: 1.4;
+  overflow-y: auto;
+  overflow-wrap: break-word;
+  word-break: break-word;
   resize: none;
   outline: none;
+  @include custom-scrollbar();
 
   &:focus {
     border-color: #00a884;
+  }
+}
+
+@supports not (field-sizing: content) {
+  .chatTextareaWrap {
+    display: grid;
+
+    &::after {
+      content: attr(data-replicated-value) ' ';
+      grid-area: 1 / 1 / 2 / 2;
+      width: 100%;
+      min-width: 0;
+      min-block-size: 32px;
+      max-block-size: 160px;
+      padding: 7px 12px;
+      border: 1px solid transparent;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.4;
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
+      word-break: break-word;
+      overflow: hidden;
+      visibility: hidden;
+      pointer-events: none;
+      box-sizing: border-box;
+    }
+
+    > .chatTextarea {
+      grid-area: 1 / 1 / 2 / 2;
+      height: 100%;
+    }
   }
 }
 

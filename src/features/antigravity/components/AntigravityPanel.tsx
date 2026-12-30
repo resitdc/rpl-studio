@@ -432,8 +432,11 @@ export function AntigravityPanel() {
   };
 
   const handleComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+        return;
+      }
       if ((input.trim() || attachments.length > 0) && !isStreaming) {
         const promptVal = input;
         const atts = attachments;
@@ -1127,15 +1130,20 @@ export function AntigravityPanel() {
               </div>
             ) : null}
 
-            <textarea
-              className={styles.composerInput}
-              rows={2}
-              placeholder="Tanya Antigravity tentang proyek ini..."
-              aria-label="Ketik pesan untuk Antigravity"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleComposerKeyDown}
-            />
+            <div
+              className={styles.composerInputWrap}
+              data-replicated-value={input}
+            >
+              <textarea
+                className={styles.composerInput}
+                rows={1}
+                placeholder="Tanya Antigravity tentang proyek ini..."
+                aria-label="Ketik pesan untuk Antigravity"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleComposerKeyDown}
+              />
+            </div>
 
             <div className={styles.composerBar}>
               <div className={styles.composerTools}>
