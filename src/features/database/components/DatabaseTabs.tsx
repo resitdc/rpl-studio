@@ -143,6 +143,7 @@ function TableDataTabView({ tab }: { tab: DbTab }) {
   const loadTableTabPage = useDatabaseStore((s) => s.loadTableTabPage);
   const openInsertRowModal = useDatabaseStore((s) => s.openInsertRowModal);
   const openEditRowModal = useDatabaseStore((s) => s.openEditRowModal);
+  const openEditTableModal = useDatabaseStore((s) => s.openEditTableModal);
   const requestDeleteSelectedRow = useDatabaseStore(
     (s) => s.requestDeleteSelectedRow,
   );
@@ -226,6 +227,27 @@ function TableDataTabView({ tab }: { tab: DbTab }) {
           >
             Structure
           </button>
+
+          {subTab === 'structure' && tab.table ? (
+            <>
+              <span className={styles.vDivider} />
+              <button
+                type="button"
+                className={cn(styles.toolActionBtn, styles.toolActionYellow)}
+                onClick={() =>
+                  void openEditTableModal(
+                    tab.connectionId,
+                    tab.database,
+                    tab.table!,
+                    tab.schema,
+                  )
+                }
+              >
+                <Pencil size={12} />
+                <span>Edit Tabel</span>
+              </button>
+            </>
+          ) : null}
 
           {subTab === 'data' ? (
             <>
@@ -976,6 +998,8 @@ function QueryHistoryTabView() {
 }
 
 export function DatabaseActiveTabView({ tab }: { tab: DbTab }) {
+  const openEditTableModal = useDatabaseStore((s) => s.openEditTableModal);
+
   switch (tab.kind) {
     case 'table-data':
       return <TableDataTabView tab={tab} />;
@@ -983,9 +1007,28 @@ export function DatabaseActiveTabView({ tab }: { tab: DbTab }) {
       return (
         <>
           <div className={styles.toolbar}>
-            <span className={styles.infoHeaderTitle}>
-              Struktur Tabel: {tab.table}
-            </span>
+            <div className={styles.toolbarGroup}>
+              <span className={styles.infoHeaderTitle}>
+                Struktur Tabel: {tab.table}
+              </span>
+              {tab.table ? (
+                <button
+                  type="button"
+                  className={cn(styles.toolActionBtn, styles.toolActionYellow)}
+                  onClick={() =>
+                    void openEditTableModal(
+                      tab.connectionId,
+                      tab.database,
+                      tab.table!,
+                      tab.schema,
+                    )
+                  }
+                >
+                  <Pencil size={12} />
+                  <span>Edit Tabel</span>
+                </button>
+              ) : null}
+            </div>
           </div>
           {tab.error ? (
             <div className={styles.errorBanner} role="alert">

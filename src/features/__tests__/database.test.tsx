@@ -25,6 +25,7 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
       queryHistory: [],
       connectionModal: { open: false, editing: null },
       createTableModal: null,
+      editTableModal: null,
       rowModal: null,
       dropTableTarget: null,
       deleteRowTabId: null,
@@ -419,5 +420,121 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
     );
     expect((sqlBox as HTMLTextAreaElement).value).toBe('SELECT * FROM Siswa LIMIT 1');
     expect(screen.queryByText(/Salah ketik kata kunci SQL/i)).not.toBeInTheDocument();
+  });
+
+  it('visually edits an existing table structure (rename table, rename column, add column) and refreshes open tabs', async () => {
+    const conn = {
+      id: 'c1',
+      name: 'School DB',
+      engine: 'sqlite' as const,
+      filePath: '/demo-db/school.db',
+    };
+    useDatabaseStore.setState({
+      connections: [conn],
+      expandedNodes: { 'conn:c1': true, 'db:c1:main': true },
+      databasesByConn: { c1: ['main'] },
+      tablesByKey: { 'c1::main::': ['students'] },
+    });
+
+    const initialCols = [
+      {
+        name: 'id',
+        dataType: 'INTEGER',
+        notNull: true,
+        defaultValue: null,
+        primaryKey: true,
+        autoIncrement: true,
+        unique: false,
+      },
+      {
+        name: 'name',
+        dataType: 'VARCHAR(100)',
+        notNull: true,
+        defaultValue: null,
+        primaryKey: false,
+        autoIncrement: false,
+        unique: false,
+      },
+    ];
+    const updatedCols = [
+      initialCols[0]!,
+      { ...initialCols[1]!, name: 'nama', unique: true },
+      {
+        name: 'kelas',
+        dataType: 'TEXT',
+        notNull: false,
+        defaultValue: null,
+        primaryKey: false,
+        autoIncrement: false,
+        unique: false,
+      },
+    ];
+
+    vi.spyOn(dbIpc, 'getTableStructureIpc')
+      .mockResolvedValueOnce(initialCols)
+      .mockResolvedValueOnce(initialCols)
+      .mockResolvedValue(updatedCols);
+    vi.spyOn(dbIpc, 'getTableDataIpc').mockResolvedValue({
+      columns: ['id', 'nama', 'kelas'],
+      rows: [[1, 'Ayu', '11 RPL']],
+      affectedRows: 0,
+      durationMs: 2,
+      totalCount: 1,
+      hasMore: false,
+      isResultSet: true,
+    });
+    const alterSpy = vi
+      .spyOn(dbIpc, 'alterTableIpc')
+      .mockResolvedValue('ALTER TABLE "students" ...');
+    vi.spyOn(dbIpc, 'listTablesIpc').mockResolvedValue(['siswa']);
+    vi.spyOn(dbIpc, 'saveQueryHistoryIpc').mockResolvedValue(undefined);
+
+    render(<App />);
+
+    // Open table and switch to Structure sub-tab
+    await act(async () => {
+      fireEvent.click(screen.getByText('students'));
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Structure' }));
+
+    // Click Edit Tabel button in Structure toolbar
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Tabel' }));
+    });
+
+    expect(await screen.findByText('Edit Tabel: students')).toBeInTheDocument();
+    expect((screen.getByLabelText('Edit panjang kolom 2') as HTMLInputElement).value).toBe('100');
+
+    // Rename table students -> siswa, rename column 2 name -> nama, add column 3 kelas
+    fireEvent.change(screen.getByLabelText('Nama Tabel'), {
+      target: { value: 'siswa' },
+    });
+    fireEvent.change(screen.getByLabelText('Edit nama kolom 2'), {
+      target: { value: 'nama' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Tambah Kolom/i }));
+    fireEvent.change(screen.getByLabelText('Edit nama kolom 3'), {
+      target: { value: 'kelas' },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Simpan Perubahan' }));
+    });
+
+    await waitFor(() => {
+      expect(alterSpy).toHaveBeenCalledWith(
+        conn,
+        'main',
+        null,
+        'students',
+        'siswa',
+        expect.arrayContaining([
+          expect.objectContaining({ originalName: 'id', name: 'id' }),
+          expect.objectContaining({ originalName: 'name', name: 'nama', dataType: 'VARCHAR(100)' }),
+          expect.objectContaining({ originalName: null, name: 'kelas', dataType: 'TEXT' }),
+        ]),
+      );
+      expect(screen.getAllByText('siswa').length).toBeGreaterThanOrEqual(1);
+    });
   });
 });

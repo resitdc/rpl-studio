@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  alterTableIpc,
   createTableIpc,
   deleteRowIpc,
   dropTableIpc,
@@ -155,6 +156,7 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
 
     connectionModal: { open: false, editing: null },
     createTableModal: null,
+    editTableModal: null,
     rowModal: null,
     dropTableTarget: null,
     deleteRowTabId: null,
@@ -756,6 +758,142 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
       set({ createTableModal, errorMessage: null }),
 
     closeCreateTableModal: () => set({ createTableModal: null }),
+
+    openEditTableModal: async (connectionId, database, table, schema) => {
+      const conn = findConn(connectionId);
+      if (!conn) return;
+      try {
+        const columns = await getTableStructureIpc(
+          conn,
+          database,
+          schema ?? null,
+          table,
+        );
+        set({
+          editTableModal: {
+            connectionId,
+            database,
+            schema,
+            table,
+            columns,
+          },
+          errorMessage: null,
+        });
+      } catch (err) {
+        set({ errorMessage: formatErr(err) });
+      }
+    },
+
+    closeEditTableModal: () => set({ editTableModal: null }),
+
+    submitEditTable: async (newTableName, columns) => {
+      const modal = get().editTableModal;
+      if (!modal) return false;
+      const conn = findConn(modal.connectionId);
+      if (!conn) return false;
+
+      try {
+        const alteredSql = await alterTableIpc(
+          conn,
+          modal.database,
+          modal.schema ?? null,
+          modal.table,
+          newTableName,
+          columns,
+        );
+        await appendHistory({
+          id: nextId('qh'),
+          connectionId: conn.id,
+          connectionName: conn.name,
+          database: modal.database,
+          sql: alteredSql || `ALTER TABLE "${modal.table}" ...`,
+          durationMs: 0,
+          rowCount: 0,
+          error: null,
+          timestamp: Date.now(),
+        });
+
+        const [tables, nextStructure] = await Promise.all([
+          listTablesIpc(conn, modal.database, modal.schema ?? null),
+          getTableStructureIpc(
+            conn,
+            modal.database,
+            modal.schema ?? null,
+            newTableName,
+          ),
+        ]);
+
+        const affectedTabIds: string[] = [];
+        set((s) => {
+          const nextCols = { ...s.columnsByTableKey };
+          if (modal.table !== newTableName) {
+            delete nextCols[
+              columnCacheKey(
+                modal.connectionId,
+                modal.database,
+                modal.schema,
+                modal.table,
+              )
+            ];
+          }
+          nextCols[
+            columnCacheKey(
+              modal.connectionId,
+              modal.database,
+              modal.schema,
+              newTableName,
+            )
+          ] = nextStructure;
+
+          const nextTabs = s.tabs.map((t) => {
+            if (
+              t.connectionId === modal.connectionId &&
+              t.database === modal.database &&
+              (t.schema ?? '') === (modal.schema ?? '') &&
+              t.table === modal.table
+            ) {
+              affectedTabIds.push(t.id);
+              return {
+                ...t,
+                table: newTableName,
+                title:
+                  t.kind === 'table-structure'
+                    ? `${newTableName} (Structure)`
+                    : newTableName,
+                structure: nextStructure,
+                selectedRowIndex: null,
+              };
+            }
+            return t;
+          });
+
+          return {
+            editTableModal: null,
+            tabs: nextTabs,
+            tablesByKey: {
+              ...s.tablesByKey,
+              [tableKey(modal.connectionId, modal.database, modal.schema)]:
+                tables,
+            },
+            columnsByTableKey: nextCols,
+            errorMessage: null,
+          };
+        });
+
+        for (const tabId of affectedTabIds) {
+          const t = get().tabs.find((x) => x.id === tabId);
+          if (t?.kind === 'table-data') {
+            await get().loadTableTabPage(tabId, t.page ?? 1);
+          }
+        }
+
+        showToast(`Tabel '${newTableName}' berhasil diperbarui`);
+        return true;
+      } catch (err) {
+        set({ errorMessage: formatErr(err) });
+        return false;
+      }
+    },
 
     submitCreateTable: async (tableName, columns) => {
       const modal = get().createTableModal;

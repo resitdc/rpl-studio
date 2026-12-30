@@ -62,6 +62,25 @@ pub struct CreateColumnSpec {
     pub default_value: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlterColumnSpec {
+    #[serde(default)]
+    pub original_name: Option<String>,
+    pub name: String,
+    pub data_type: String,
+    #[serde(default)]
+    pub primary_key: bool,
+    #[serde(default)]
+    pub not_null: bool,
+    #[serde(default)]
+    pub auto_increment: bool,
+    #[serde(default)]
+    pub unique: bool,
+    #[serde(default)]
+    pub default_value: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryResult {

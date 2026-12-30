@@ -6,6 +6,8 @@ import { isTauriRuntime } from '@/core/ipc';
 import { cn } from '@/utils/cn';
 import { useDatabaseStore } from '../store/database-store';
 import type {
+  AlterColumnSpec,
+  ColumnInfo,
   CreateColumnSpec,
   DbConnectionConfig,
   DbEngine,
@@ -31,6 +33,40 @@ const TYPE_PRESETS = [
 
 interface DraftColumn extends CreateColumnSpec {
   length: string;
+  originalName?: string | null;
+}
+
+function splitDataTypeAndLength(rawType: string): {
+  baseType: string;
+  length: string;
+} {
+  const trimmed = rawType.trim();
+  const match = /^([A-Za-z_ ]+)\(([^)]+)\)$/.exec(trimmed);
+  if (match) {
+    return {
+      baseType: match[1]!.trim().toUpperCase(),
+      length: match[2]!.trim(),
+    };
+  }
+  return {
+    baseType: trimmed.toUpperCase() || 'TEXT',
+    length: '',
+  };
+}
+
+function columnInfoToDraft(col: ColumnInfo): DraftColumn {
+  const { baseType, length } = splitDataTypeAndLength(col.dataType);
+  return {
+    originalName: col.name,
+    name: col.name,
+    dataType: TYPE_PRESETS.includes(baseType) ? baseType : 'TEXT',
+    length,
+    primaryKey: col.primaryKey,
+    notNull: col.notNull,
+    autoIncrement: col.autoIncrement,
+    unique: col.unique,
+    defaultValue: col.defaultValue ?? undefined,
+  };
 }
 
 function resolveSqlitePath(input: string, projectPath: string): string {
@@ -616,6 +652,308 @@ function CreateTableModalInner({ onClose }: { onClose: () => void }) {
   );
 }
 
+function EditTableModalInner({ onClose }: { onClose: () => void }) {
+  const editTableModal = useDatabaseStore((s) => s.editTableModal);
+  const connections = useDatabaseStore((s) => s.connections);
+  const submitEditTable = useDatabaseStore((s) => s.submitEditTable);
+
+  const engine: DbEngine =
+    connections.find((c) => c.id === editTableModal?.connectionId)?.engine ??
+    'sqlite';
+
+  const [tableName, setTableName] = useState(editTableModal?.table ?? '');
+  const [columns, setColumns] = useState<DraftColumn[]>(() =>
+    editTableModal && editTableModal.columns.length > 0
+      ? editTableModal.columns.map(columnInfoToDraft)
+      : [
+          {
+            originalName: null,
+            name: 'id',
+            dataType:
+              engine === 'postgres'
+                ? 'SERIAL'
+                : engine === 'mysql'
+                  ? 'INT'
+                  : 'INTEGER',
+            length: '',
+            primaryKey: true,
+            notNull: true,
+            autoIncrement: true,
+            unique: false,
+          },
+        ],
+  );
+  const [saving, setSaving] = useState(false);
+
+  const updateCol = (idx: number, patch: Partial<DraftColumn>) => {
+    setColumns((prev) =>
+      prev.map((col, i) => (i === idx ? { ...col, ...patch } : col)),
+    );
+  };
+
+  const addCol = () => {
+    setColumns((prev) => [
+      ...prev,
+      {
+        originalName: null,
+        name: '',
+        dataType: 'TEXT',
+        length: '',
+        primaryKey: false,
+        notNull: false,
+        autoIncrement: false,
+        unique: false,
+      },
+    ]);
+  };
+
+  const removeCol = (idx: number) => {
+    setColumns((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const finalCols = useMemo<AlterColumnSpec[]>(
+    () =>
+      columns
+        .filter((c) => c.name.trim().length > 0)
+        .map((c) => ({
+          originalName: c.originalName ?? null,
+          name: c.name.trim(),
+          dataType:
+            c.length.trim().length > 0 && !c.dataType.includes('(')
+              ? `${c.dataType.trim()}(${c.length.trim()})`
+              : c.dataType.trim() || 'TEXT',
+          primaryKey: c.primaryKey,
+          notNull: c.notNull,
+          autoIncrement: c.autoIncrement,
+          unique: c.unique,
+          ...(c.defaultValue !== undefined
+            ? { defaultValue: c.defaultValue }
+            : {}),
+        })),
+    [columns],
+  );
+
+  const previewSql = useMemo(() => {
+    const oldName = editTableModal?.table ?? 'tabel';
+    const nextName = tableName.trim() || oldName;
+    const colLines = finalCols.map((c) => {
+      const flags = [
+        c.primaryKey ? 'PRIMARY KEY' : '',
+        c.autoIncrement
+          ? engine === 'mysql'
+            ? 'AUTO_INCREMENT'
+            : engine === 'sqlite'
+              ? 'AUTOINCREMENT'
+              : ''
+          : '',
+        c.notNull ? 'NOT NULL' : '',
+        c.unique ? 'UNIQUE' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const tag = c.originalName
+        ? c.originalName !== c.name
+          ? ` -- rename dari "${c.originalName}"`
+          : ''
+        : ' -- kolom baru';
+      return `  "${c.name}" ${c.dataType}${flags ? ` ${flags}` : ''}${tag}`;
+    });
+    const header =
+      oldName !== nextName
+        ? `-- Rename tabel "${oldName}" -> "${nextName}" (data tetap aman)\n`
+        : `-- Perbarui struktur tabel "${nextName}" (data tetap aman)\n`;
+    return `${header}CREATE TABLE "${nextName}" (\n${colLines.join(',\n')}\n);`;
+  }, [editTableModal?.table, tableName, finalCols, engine]);
+
+  const handleSubmit = async () => {
+    if (!tableName.trim() || finalCols.length === 0 || saving) return;
+    setSaving(true);
+    try {
+      await submitEditTable(tableName.trim(), finalCols);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      title={`Edit Tabel: ${editTableModal?.table ?? ''}`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" size="sm" onClick={onClose}>
+            Batal
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!tableName.trim() || finalCols.length === 0 || saving}
+            onClick={() => void handleSubmit()}
+          >
+            {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
+          </Button>
+        </>
+      }
+    >
+      <div className={styles.modalForm}>
+        <div className={styles.formRow}>
+          <label className={styles.fieldLabel} htmlFor="edit-table-name">
+            Nama Tabel
+          </label>
+          <input
+            id="edit-table-name"
+            type="text"
+            className={styles.textInput}
+            placeholder="Nama tabel"
+            value={tableName}
+            onChange={(e) => setTableName(e.target.value)}
+          />
+        </div>
+
+        <div className={styles.columnsHeaderRow}>
+          <span className={styles.fieldLabel}>Kolom ({columns.length})</span>
+          <button
+            type="button"
+            className={cn(styles.toolActionBtn, styles.toolActionTeal)}
+            onClick={addCol}
+          >
+            <Plus size={12} />
+            <span>Tambah Kolom</span>
+          </button>
+        </div>
+
+        <div className={styles.columnsCardScroll}>
+          {columns.map((col, idx) => (
+            <div key={col.originalName ?? `new-${idx}`} className={styles.createColRow}>
+              <div className={styles.createColTop}>
+                <span className={styles.colIndexBadge}>{idx + 1}</span>
+                <input
+                  type="text"
+                  className={cn(styles.textInput, styles.colNameInput)}
+                  placeholder="Nama kolom"
+                  aria-label={`Edit nama kolom ${idx + 1}`}
+                  value={col.name}
+                  onChange={(e) => updateCol(idx, { name: e.target.value })}
+                />
+                <Select
+                  size="sm"
+                  fullWidth
+                  wrapperClassName={styles.colTypeSelect}
+                  aria-label={`Edit tipe data kolom ${idx + 1}`}
+                  value={
+                    TYPE_PRESETS.includes(col.dataType.toUpperCase())
+                      ? col.dataType.toUpperCase()
+                      : 'TEXT'
+                  }
+                  onChange={(e) => updateCol(idx, { dataType: e.target.value })}
+                >
+                  {TYPE_PRESETS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </Select>
+                <input
+                  type="text"
+                  className={cn(styles.textInput, styles.colLengthInput)}
+                  placeholder="Panjang"
+                  aria-label={`Edit panjang kolom ${idx + 1}`}
+                  value={col.length}
+                  onChange={(e) => updateCol(idx, { length: e.target.value })}
+                />
+                <button
+                  type="button"
+                  className={cn(
+                    styles.iconBtn,
+                    styles.iconBtnDanger,
+                    styles.colRemoveBtn,
+                  )}
+                  aria-label={`Hapus kolom ${idx + 1}`}
+                  disabled={columns.length <= 1}
+                  onClick={() => removeCol(idx)}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+              <div className={styles.chipRow}>
+                <button
+                  type="button"
+                  aria-pressed={col.primaryKey}
+                  className={cn(
+                    styles.constraintChip,
+                    col.primaryKey && styles.chipPkActive,
+                  )}
+                  onClick={() =>
+                    updateCol(idx, {
+                      primaryKey: !col.primaryKey,
+                      notNull: !col.primaryKey ? true : col.notNull,
+                    })
+                  }
+                >
+                  Primary Key
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={col.notNull}
+                  className={cn(
+                    styles.constraintChip,
+                    col.notNull && styles.chipNnActive,
+                  )}
+                  onClick={() => updateCol(idx, { notNull: !col.notNull })}
+                >
+                  Not Null
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={col.autoIncrement}
+                  className={cn(
+                    styles.constraintChip,
+                    col.autoIncrement && styles.chipAiActive,
+                  )}
+                  onClick={() => {
+                    const nextAi = !col.autoIncrement;
+                    updateCol(idx, {
+                      autoIncrement: nextAi,
+                      ...(nextAi
+                        ? {
+                            primaryKey: true,
+                            notNull: true,
+                            dataType:
+                              engine === 'postgres'
+                                ? 'SERIAL'
+                                : engine === 'mysql'
+                                  ? 'INT'
+                                  : 'INTEGER',
+                          }
+                        : {}),
+                    });
+                  }}
+                >
+                  Auto Increment
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={col.unique}
+                  className={cn(
+                    styles.constraintChip,
+                    col.unique && styles.chipUqActive,
+                  )}
+                  onClick={() => updateCol(idx, { unique: !col.unique })}
+                >
+                  Unique
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <pre className={styles.ddlPreview}>{previewSql}</pre>
+      </div>
+    </Modal>
+  );
+}
+
 function RowModalInner() {
   const rowModal = useDatabaseStore((s) => s.rowModal);
   const closeRowModal = useDatabaseStore((s) => s.closeRowModal);
@@ -690,6 +1028,8 @@ export function DatabaseDialogs() {
   const closeConnectionModal = useDatabaseStore((s) => s.closeConnectionModal);
   const createTableModal = useDatabaseStore((s) => s.createTableModal);
   const closeCreateTableModal = useDatabaseStore((s) => s.closeCreateTableModal);
+  const editTableModal = useDatabaseStore((s) => s.editTableModal);
+  const closeEditTableModal = useDatabaseStore((s) => s.closeEditTableModal);
   const rowModal = useDatabaseStore((s) => s.rowModal);
   const dropTableTarget = useDatabaseStore((s) => s.dropTableTarget);
   const cancelDropTable = useDatabaseStore((s) => s.cancelDropTable);
@@ -729,6 +1069,13 @@ export function DatabaseDialogs() {
         <CreateTableModalInner
           key={`${createTableModal.connectionId}-${createTableModal.database}`}
           onClose={closeCreateTableModal}
+        />
+      ) : null}
+
+      {editTableModal ? (
+        <EditTableModalInner
+          key={`${editTableModal.connectionId}-${editTableModal.database}-${editTableModal.table}`}
+          onClose={closeEditTableModal}
         />
       ) : null}
 

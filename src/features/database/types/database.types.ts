@@ -32,6 +32,10 @@ export interface CreateColumnSpec {
   defaultValue?: string;
 }
 
+export interface AlterColumnSpec extends CreateColumnSpec {
+  originalName?: string | null;
+}
+
 export interface QueryResult {
   columns: string[];
   rows: Array<Array<unknown>>;
@@ -90,6 +94,14 @@ export interface CreateTableModalState {
   schema?: string;
 }
 
+export interface EditTableModalState {
+  connectionId: string;
+  database: string;
+  schema?: string;
+  table: string;
+  columns: ColumnInfo[];
+}
+
 export interface RowModalState {
   mode: 'insert' | 'edit';
   tabId: string;
@@ -121,6 +133,7 @@ export interface DatabaseState {
 
   connectionModal: { open: boolean; editing: DbConnectionConfig | null };
   createTableModal: CreateTableModalState | null;
+  editTableModal: EditTableModalState | null;
   rowModal: RowModalState | null;
   dropTableTarget: {
     connectionId: string;
@@ -195,6 +208,18 @@ export interface DatabaseState {
   submitCreateTable: (
     tableName: string,
     columns: CreateColumnSpec[],
+  ) => Promise<boolean>;
+
+  openEditTableModal: (
+    connectionId: string,
+    database: string,
+    table: string,
+    schema?: string,
+  ) => Promise<void>;
+  closeEditTableModal: () => void;
+  submitEditTable: (
+    newTableName: string,
+    columns: AlterColumnSpec[],
   ) => Promise<boolean>;
 
   requestDropTable: (target: {

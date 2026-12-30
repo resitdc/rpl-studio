@@ -1,5 +1,6 @@
 import { invokeCommand } from '@/core/ipc';
 import type {
+  AlterColumnSpec,
   ColumnInfo,
   CreateColumnSpec,
   DbConnectionConfig,
@@ -205,6 +206,34 @@ export function createTableIpc(
       columns: CreateColumnSpec[];
     }
   >('db_create_table', { connection, database, schema, table, columns });
+}
+
+export function alterTableIpc(
+  connection: DbConnectionConfig,
+  database: string,
+  schema: string | null,
+  oldTable: string,
+  newTable: string,
+  columns: AlterColumnSpec[],
+): Promise<string> {
+  return invokeCommand<
+    string,
+    {
+      connection: DbConnectionConfig;
+      database: string;
+      schema: string | null;
+      oldTable: string;
+      newTable: string;
+      columns: AlterColumnSpec[];
+    }
+  >('db_alter_table', {
+    connection,
+    database,
+    schema,
+    oldTable,
+    newTable,
+    columns,
+  });
 }
 
 export function dropTableIpc(

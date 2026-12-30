@@ -1,6 +1,7 @@
 use crate::core::error::AppResult;
 use crate::features::database::models::{
-    ColumnInfo, CreateColumnSpec, DbConnectionConfig, QueryHistoryItem, QueryResult, RowMap,
+    AlterColumnSpec, ColumnInfo, CreateColumnSpec, DbConnectionConfig, QueryHistoryItem,
+    QueryResult, RowMap,
 };
 use crate::features::database::{service, storage};
 
@@ -138,6 +139,26 @@ pub async fn db_create_table(
     columns: Vec<CreateColumnSpec>,
 ) -> AppResult<String> {
     service::create_table(&connection, &database, schema.as_deref(), &table, columns).await
+}
+
+#[tauri::command]
+pub async fn db_alter_table(
+    connection: DbConnectionConfig,
+    database: String,
+    schema: Option<String>,
+    old_table: String,
+    new_table: String,
+    columns: Vec<AlterColumnSpec>,
+) -> AppResult<String> {
+    service::alter_table(
+        &connection,
+        &database,
+        schema.as_deref(),
+        &old_table,
+        &new_table,
+        columns,
+    )
+    .await
 }
 
 #[tauri::command]

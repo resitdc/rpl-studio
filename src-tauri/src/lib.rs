@@ -94,6 +94,7 @@ pub fn run() {
             features::database::commands::db_update_row,
             features::database::commands::db_delete_row,
             features::database::commands::db_create_table,
+            features::database::commands::db_alter_table,
             features::database::commands::db_drop_table,
             features::database::commands::db_execute_query,
             features::fs_editor::commands::fs_read_file,

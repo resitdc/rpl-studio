@@ -49,6 +49,7 @@ export function DatabaseSidebar() {
   const openDatabaseInfoTab = useDatabaseStore((s) => s.openDatabaseInfoTab);
   const openQueryHistoryTab = useDatabaseStore((s) => s.openQueryHistoryTab);
   const openCreateTableModal = useDatabaseStore((s) => s.openCreateTableModal);
+  const openEditTableModal = useDatabaseStore((s) => s.openEditTableModal);
   const requestDropTable = useDatabaseStore((s) => s.requestDropTable);
 
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
@@ -376,6 +377,46 @@ export function DatabaseSidebar() {
                                             <span className={styles.nodeLabel}>
                                               {tbl}
                                             </span>
+                                            <span
+                                              className={styles.rowHoverActions}
+                                              onClick={(e) => e.stopPropagation()}
+                                            >
+                                              <button
+                                                type="button"
+                                                className={styles.iconBtn}
+                                                title="Edit Table"
+                                                aria-label={`Edit Tabel ${tbl}`}
+                                                onClick={() =>
+                                                  void openEditTableModal(
+                                                    conn.id,
+                                                    dbName,
+                                                    tbl,
+                                                    schemaName,
+                                                  )
+                                                }
+                                              >
+                                                <Pencil size={12} />
+                                              </button>
+                                              <button
+                                                type="button"
+                                                className={cn(
+                                                  styles.iconBtn,
+                                                  styles.iconBtnDanger,
+                                                )}
+                                                title="Drop Table"
+                                                aria-label={`Drop ${tbl}`}
+                                                onClick={() =>
+                                                  requestDropTable({
+                                                    connectionId: conn.id,
+                                                    database: dbName,
+                                                    schema: schemaName,
+                                                    table: tbl,
+                                                  })
+                                                }
+                                              >
+                                                <Trash2 size={12} />
+                                              </button>
+                                            </span>
                                           </div>
                                         ))
                                       : null}
@@ -418,6 +459,21 @@ export function DatabaseSidebar() {
                                     className={styles.rowHoverActions}
                                     onClick={(e) => e.stopPropagation()}
                                   >
+                                    <button
+                                      type="button"
+                                      className={styles.iconBtn}
+                                      title="Edit Table"
+                                      aria-label={`Edit Tabel ${tbl}`}
+                                      onClick={() =>
+                                        void openEditTableModal(
+                                          conn.id,
+                                          dbName,
+                                          tbl,
+                                        )
+                                      }
+                                    >
+                                      <Pencil size={12} />
+                                    </button>
                                     <button
                                       type="button"
                                       className={styles.iconBtn}
@@ -542,6 +598,23 @@ export function DatabaseSidebar() {
               >
                 <Table2 size={13} className={styles.tableIcon} />
                 <span>View Data</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.ctxItem}
+                onClick={() => {
+                  void openEditTableModal(
+                    ctxMenu.connection.id,
+                    ctxMenu.database ?? 'main',
+                    ctxMenu.table!,
+                    ctxMenu.schema,
+                  );
+                  setCtxMenu(null);
+                }}
+              >
+                <Pencil size={13} />
+                <span>Edit Table</span>
               </button>
               <button
                 type="button"

@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mysql_async::prelude::*;
 use mysql_async::{Conn as MysqlConn, OptsBuilder, Value as MysqlValue};
@@ -11,7 +11,8 @@ use tokio_postgres::{Config as PgConfig, NoTls, SimpleQueryMessage};
 
 use crate::core::error::{AppError, AppResult};
 use crate::features::database::models::{
-    ColumnInfo, CreateColumnSpec, DbConnectionConfig, DbEngine, QueryResult, RowMap,
+    AlterColumnSpec, ColumnInfo, CreateColumnSpec, DbConnectionConfig, DbEngine, QueryResult,
+    RowMap,
 };
 
 fn quote_double(ident: &str) -> String {
@@ -1305,6 +1306,335 @@ pub async fn create_table(
     Ok(sql)
 }
 
+fn is_numeric_sql_type(dtype: &str) -> bool {
+    let upper = dtype.trim().to_ascii_uppercase();
+    upper.starts_with("INT")
+        || upper.starts_with("BIGINT")
+        || upper.starts_with("SMALLINT")
+        || upper.starts_with("TINYINT")
+        || upper.starts_with("SERIAL")
+        || upper.starts_with("REAL")
+        || upper.starts_with("FLOAT")
+        || upper.starts_with("DOUBLE")
+        || upper.starts_with("DECIMAL")
+        || upper.starts_with("NUMERIC")
+        || upper.starts_with("BOOL")
+}
+
+pub async fn alter_table(
+    cfg: &DbConnectionConfig,
+    database: &str,
+    schema: Option<&str>,
+    old_table: &str,
+    new_table: &str,
+    columns: Vec<AlterColumnSpec>,
+) -> AppResult<String> {
+    let old_name = validate_identifier(old_table, "Nama tabel asal")?;
+    let new_name = validate_identifier(new_table, "Nama tabel baru")?;
+    if columns.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Minimal satu kolom diperlukan.".into(),
+        ));
+    }
+
+    let mut seen_names = HashSet::new();
+    for col in &columns {
+        let cname = validate_identifier(&col.name, "Nama kolom")?;
+        validate_data_type(&col.data_type)?;
+        if !seen_names.insert(cname.to_ascii_lowercase()) {
+            return Err(AppError::InvalidInput(format!(
+                "Nama kolom \"{cname}\" duplikat."
+            )));
+        }
+    }
+
+    let existing_cols = get_table_structure(cfg, database, schema, &old_name).await?;
+    if existing_cols.is_empty() {
+        return Err(AppError::InvalidInput(format!(
+            "Tabel \"{old_name}\" tidak ditemukan."
+        )));
+    }
+
+    match cfg.engine {
+        DbEngine::Sqlite => {
+            let columns_unchanged = existing_cols.len() == columns.len()
+                && existing_cols.iter().zip(columns.iter()).all(|(cur, next)| {
+                    cur.name == next.name.trim()
+                        && next
+                            .original_name
+                            .as_deref()
+                            .map(|o| o == cur.name)
+                            .unwrap_or(false)
+                        && cur.data_type.eq_ignore_ascii_case(next.data_type.trim())
+                        && cur.primary_key == next.primary_key
+                        && cur.not_null == next.not_null
+                        && cur.auto_increment == next.auto_increment
+                        && cur.unique == next.unique
+                });
+
+            if columns_unchanged {
+                if old_name == new_name {
+                    return Ok(format!("-- Tidak ada perubahan pada tabel \"{old_name}\""));
+                }
+                let rename_sql = format!(
+                    "ALTER TABLE {} RENAME TO {};",
+                    quote_double(&old_name),
+                    quote_double(&new_name)
+                );
+                execute_query(cfg, database, schema, &rename_sql, 10).await?;
+                return Ok(rename_sql);
+            }
+
+            let existing_name_set: HashSet<String> =
+                existing_cols.iter().map(|c| c.name.clone()).collect();
+
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let tmp_table = format!("__rpl_edit_{ts}");
+
+            let create_specs: Vec<CreateColumnSpec> = columns
+                .iter()
+                .map(|c| CreateColumnSpec {
+                    name: c.name.trim().to_string(),
+                    data_type: c.data_type.trim().to_string(),
+                    primary_key: c.primary_key,
+                    not_null: c.not_null,
+                    auto_increment: c.auto_increment,
+                    unique: c.unique,
+                    default_value: c.default_value.clone(),
+                })
+                .collect();
+
+            let create_tmp_sql =
+                build_create_table_sql(&DbEngine::Sqlite, None, &tmp_table, &create_specs)?;
+
+            let mut dst_cols: Vec<String> = Vec::new();
+            let mut src_exprs: Vec<String> = Vec::new();
+            for col in &columns {
+                let cname = col.name.trim();
+                if let Some(orig) = col.original_name.as_deref() {
+                    if existing_name_set.contains(orig) {
+                        dst_cols.push(quote_double(cname));
+                        src_exprs.push(quote_double(orig));
+                    }
+                } else if col.not_null
+                    && col
+                        .default_value
+                        .as_deref()
+                        .map(|d| d.trim().is_empty())
+                        .unwrap_or(true)
+                    && !col.auto_increment
+                {
+                    dst_cols.push(quote_double(cname));
+                    src_exprs.push(if is_numeric_sql_type(&col.data_type) {
+                        "0".to_string()
+                    } else {
+                        "''".to_string()
+                    });
+                }
+            }
+
+            let copy_sql = if !dst_cols.is_empty() {
+                format!(
+                    "INSERT INTO {} ({}) SELECT {} FROM {};",
+                    quote_double(&tmp_table),
+                    dst_cols.join(", "),
+                    src_exprs.join(", "),
+                    quote_double(&old_name)
+                )
+            } else {
+                String::new()
+            };
+
+            let drop_old_sql = format!("DROP TABLE {};", quote_double(&old_name));
+            let rename_tmp_sql = format!(
+                "ALTER TABLE {} RENAME TO {};",
+                quote_double(&tmp_table),
+                quote_double(&new_name)
+            );
+
+            let batch = format!(
+                "PRAGMA foreign_keys = OFF;\nBEGIN TRANSACTION;\n{create_tmp_sql};\n{copy_sql}\n{drop_old_sql}\n{rename_tmp_sql}\nCOMMIT;\nPRAGMA foreign_keys = ON;"
+            );
+
+            let path = sqlite_path_from_config(cfg)?;
+            let batch_owned = batch.clone();
+            tokio::task::spawn_blocking(move || {
+                let conn = SqliteConn::open(&path)
+                    .map_err(|e| AppError::ExecutionFailed(e.to_string()))?;
+                if let Err(err) = conn.execute_batch(&batch_owned) {
+                    let _ = conn.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
+                    return Err(AppError::ExecutionFailed(err.to_string()));
+                }
+                Ok::<(), AppError>(())
+            })
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))??;
+
+            Ok(batch)
+        }
+        DbEngine::Mysql => {
+            let mut stmts: Vec<String> = Vec::new();
+            let mut active_table = old_name.clone();
+            if old_name != new_name {
+                stmts.push(format!(
+                    "ALTER TABLE {} RENAME TO {}",
+                    quote_backtick(&old_name),
+                    quote_backtick(&new_name)
+                ));
+                active_table = new_name.clone();
+            }
+
+            let kept_originals: HashSet<String> = columns
+                .iter()
+                .filter_map(|c| c.original_name.clone())
+                .collect();
+
+            for cur in &existing_cols {
+                if !kept_originals.contains(&cur.name) {
+                    stmts.push(format!(
+                        "ALTER TABLE {} DROP COLUMN {}",
+                        quote_backtick(&active_table),
+                        quote_backtick(&cur.name)
+                    ));
+                }
+            }
+
+            for col in &columns {
+                let cname = col.name.trim();
+                let dtype = validate_data_type(&col.data_type)?;
+                let mut col_def = format!("{} {}", quote_backtick(cname), dtype);
+                if col.not_null {
+                    col_def.push_str(" NOT NULL");
+                }
+                if col.auto_increment {
+                    col_def.push_str(" AUTO_INCREMENT");
+                }
+                if col.unique && !col.primary_key {
+                    col_def.push_str(" UNIQUE");
+                }
+
+                if let Some(orig) = col.original_name.as_deref() {
+                    if let Some(cur) = existing_cols.iter().find(|c| c.name == orig) {
+                        let changed = cur.name != cname
+                            || !cur.data_type.eq_ignore_ascii_case(&dtype)
+                            || cur.not_null != col.not_null
+                            || cur.auto_increment != col.auto_increment;
+                        if changed {
+                            stmts.push(format!(
+                                "ALTER TABLE {} CHANGE COLUMN {} {}",
+                                quote_backtick(&active_table),
+                                quote_backtick(orig),
+                                col_def
+                            ));
+                        }
+                    }
+                } else {
+                    stmts.push(format!(
+                        "ALTER TABLE {} ADD COLUMN {}",
+                        quote_backtick(&active_table),
+                        col_def
+                    ));
+                }
+            }
+
+            for sql in &stmts {
+                execute_query(cfg, database, schema, sql, 10).await?;
+            }
+            Ok(stmts.join(";\n"))
+        }
+        DbEngine::Postgres => {
+            let s = schema.filter(|x| !x.trim().is_empty()).unwrap_or("public");
+            let mut stmts: Vec<String> = Vec::new();
+            let mut active_table = old_name.clone();
+            if old_name != new_name {
+                stmts.push(format!(
+                    "ALTER TABLE {}.{} RENAME TO {}",
+                    quote_double(s),
+                    quote_double(&old_name),
+                    quote_double(&new_name)
+                ));
+                active_table = new_name.clone();
+            }
+
+            let tbl_ref = format!("{}.{}", quote_double(s), quote_double(&active_table));
+            let kept_originals: HashSet<String> = columns
+                .iter()
+                .filter_map(|c| c.original_name.clone())
+                .collect();
+
+            for cur in &existing_cols {
+                if !kept_originals.contains(&cur.name) {
+                    stmts.push(format!(
+                        "ALTER TABLE {tbl_ref} DROP COLUMN {}",
+                        quote_double(&cur.name)
+                    ));
+                }
+            }
+
+            for col in &columns {
+                let cname = col.name.trim();
+                let dtype = validate_data_type(&col.data_type)?;
+
+                if let Some(orig) = col.original_name.as_deref() {
+                    if let Some(cur) = existing_cols.iter().find(|c| c.name == orig) {
+                        let mut current_col = orig.to_string();
+                        if cur.name != cname {
+                            stmts.push(format!(
+                                "ALTER TABLE {tbl_ref} RENAME COLUMN {} TO {}",
+                                quote_double(&current_col),
+                                quote_double(cname)
+                            ));
+                            current_col = cname.to_string();
+                        }
+                        if !cur.data_type.eq_ignore_ascii_case(&dtype) {
+                            stmts.push(format!(
+                                "ALTER TABLE {tbl_ref} ALTER COLUMN {} TYPE {dtype}",
+                                quote_double(&current_col)
+                            ));
+                        }
+                        if cur.not_null != col.not_null {
+                            let op = if col.not_null {
+                                "SET NOT NULL"
+                            } else {
+                                "DROP NOT NULL"
+                            };
+                            stmts.push(format!(
+                                "ALTER TABLE {tbl_ref} ALTER COLUMN {} {op}",
+                                quote_double(&current_col)
+                            ));
+                        }
+                    }
+                } else {
+                    let mut col_def = format!(
+                        "{} {}",
+                        quote_double(cname),
+                        if col.auto_increment {
+                            "SERIAL".to_string()
+                        } else {
+                            dtype
+                        }
+                    );
+                    if col.not_null {
+                        col_def.push_str(" NOT NULL");
+                    }
+                    if col.unique && !col.primary_key {
+                        col_def.push_str(" UNIQUE");
+                    }
+                    stmts.push(format!("ALTER TABLE {tbl_ref} ADD COLUMN {col_def}"));
+                }
+            }
+
+            for sql in &stmts {
+                execute_query(cfg, database, schema, sql, 10).await?;
+            }
+            Ok(stmts.join(";\n"))
+        }
+    }
+}
+
 pub async fn drop_table(
     cfg: &DbConnectionConfig,
     database: &str,
@@ -1815,5 +2145,140 @@ mod tests {
         .unwrap();
         assert!(good.contains("DEFAULT 'student'"));
         assert!(good.contains("DEFAULT CURRENT_TIMESTAMP"));
+    }
+
+    #[tokio::test]
+    async fn sqlite_alter_table_preserves_data_across_rename_add_drop_and_constraint_changes() {
+        let dir = std::env::temp_dir().join(format!("rpl_db_alter_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let db_file = dir.join("alter_test.db");
+
+        let cfg = DbConnectionConfig {
+            id: "c-alter".into(),
+            name: "Alter SQLite".into(),
+            engine: DbEngine::Sqlite,
+            file_path: Some(db_file.to_string_lossy().to_string()),
+            host: None,
+            port: None,
+            username: None,
+            password: None,
+            database: None,
+        };
+
+        create_table(
+            &cfg,
+            "main",
+            None,
+            "students",
+            vec![
+                CreateColumnSpec {
+                    name: "id".into(),
+                    data_type: "INTEGER".into(),
+                    primary_key: true,
+                    not_null: true,
+                    auto_increment: true,
+                    unique: false,
+                    default_value: None,
+                },
+                CreateColumnSpec {
+                    name: "name".into(),
+                    data_type: "TEXT".into(),
+                    primary_key: false,
+                    not_null: true,
+                    auto_increment: false,
+                    unique: false,
+                    default_value: None,
+                },
+                CreateColumnSpec {
+                    name: "score".into(),
+                    data_type: "INTEGER".into(),
+                    primary_key: false,
+                    not_null: false,
+                    auto_increment: false,
+                    unique: false,
+                    default_value: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+
+        let mut row1 = RowMap::new();
+        row1.insert("name".into(), JsonValue::String("Ayu".into()));
+        row1.insert("score".into(), JsonValue::Number(Number::from(90)));
+        insert_row(&cfg, "main", None, "students", row1)
+            .await
+            .unwrap();
+
+        let mut row2 = RowMap::new();
+        row2.insert("name".into(), JsonValue::String("Budi".into()));
+        row2.insert("score".into(), JsonValue::Number(Number::from(85)));
+        insert_row(&cfg, "main", None, "students", row2)
+            .await
+            .unwrap();
+
+        // Edit table: rename table students -> siswa, rename name -> nama (+UNIQUE), add kelas NOT NULL, drop score
+        alter_table(
+            &cfg,
+            "main",
+            None,
+            "students",
+            "siswa",
+            vec![
+                AlterColumnSpec {
+                    original_name: Some("id".into()),
+                    name: "id".into(),
+                    data_type: "INTEGER".into(),
+                    primary_key: true,
+                    not_null: true,
+                    auto_increment: true,
+                    unique: false,
+                    default_value: None,
+                },
+                AlterColumnSpec {
+                    original_name: Some("name".into()),
+                    name: "nama".into(),
+                    data_type: "TEXT".into(),
+                    primary_key: false,
+                    not_null: true,
+                    auto_increment: false,
+                    unique: true,
+                    default_value: None,
+                },
+                AlterColumnSpec {
+                    original_name: None,
+                    name: "kelas".into(),
+                    data_type: "TEXT".into(),
+                    primary_key: false,
+                    not_null: true,
+                    auto_increment: false,
+                    unique: false,
+                    default_value: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+
+        let tables = list_tables(&cfg, "main", None).await.unwrap();
+        assert_eq!(tables, vec!["siswa".to_string()]);
+
+        let cols = get_table_structure(&cfg, "main", None, "siswa")
+            .await
+            .unwrap();
+        let col_names: Vec<&str> = cols.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(col_names, vec!["id", "nama", "kelas"]);
+        assert!(cols[1].unique);
+
+        let data = get_table_data(&cfg, "main", None, "siswa", 20, 0)
+            .await
+            .unwrap();
+        assert_eq!(data.rows.len(), 2);
+        assert_eq!(data.rows[0][1], JsonValue::String("Ayu".into()));
+        assert_eq!(data.rows[0][2], JsonValue::String(String::new()));
+        assert_eq!(data.rows[1][1], JsonValue::String("Budi".into()));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
