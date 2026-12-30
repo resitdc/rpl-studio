@@ -475,8 +475,15 @@
 }
 
 .modeSelectWrap {
-  width: 78px;
+  width: 96px;
   flex-shrink: 0;
+}
+
+.modeSelectTurbo {
+  select {
+    border-color: rgba(78, 201, 176, 0.55);
+    color: #4ec9b0;
+  }
 }
 
 .usageBtn {

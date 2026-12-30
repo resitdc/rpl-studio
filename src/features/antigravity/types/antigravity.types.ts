@@ -1,4 +1,4 @@
-export type AgyExecutionMode = 'auto' | 'plan' | 'accept-edits';
+export type AgyExecutionMode = 'turbo' | 'accept-edits' | 'ask' | 'plan';
 
 export interface AgyStatus {
   installed: boolean;

@@ -21,7 +21,7 @@ describe('Antigravity Right Panel (Pure Chat, Google Login Gate, 1-Chat-per-Proj
       account: null,
       models: [],
       selectedModel: '',
-      mode: 'auto',
+      mode: 'ask',
       isInitializing: false,
       isLoadingAccount: false,
       isInstalling: false,
@@ -344,6 +344,32 @@ describe('Antigravity Right Panel (Pure Chat, Google Login Gate, 1-Chat-per-Proj
       fireEvent.click(screen.getByRole('button', { name: 'Reset Chat' }));
     });
     expect(resetSpy).toHaveBeenCalledWith('/demo-proj-b');
+
+    // Verify Turbo permission mode replaces Auto and auto-allows permissions without prompt
+    const permSelect = screen.getByLabelText('Mode izin Antigravity') as HTMLSelectElement;
+    expect(screen.queryByRole('option', { name: 'Auto' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Turbo' })).toBeInTheDocument();
+
+    permSpy.mockClear();
+    fireEvent.change(permSelect, { target: { value: 'turbo' } });
+    expect(useAntigravityStore.getState().mode).toBe('turbo');
+
+    await act(async () => {
+      useAntigravityStore.getState().handleStreamEvent({
+        event: 'permission_request',
+        runId: 'run-99',
+        projectPath: '/demo-proj-b',
+        permId: 'perm-turbo-1',
+        toolCall: { name: 'write_file', title: 'Write index.html' },
+        options: [
+          { optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
+          { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+        ],
+      });
+    });
+
+    expect(screen.queryByText('Butuh Persetujuan')).not.toBeInTheDocument();
+    expect(permSpy).toHaveBeenCalledWith('run-99', 'perm-turbo-1', 'allow_once');
 
     unsubOpen();
     unsubReplaced();

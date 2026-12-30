@@ -622,17 +622,31 @@ export function AntigravityPanel() {
                 ) : null}
               </div>
 
-              <div className={styles.modeSelectWrap}>
+              <div
+                className={cn(
+                  styles.modeSelectWrap,
+                  mode === 'turbo' && styles.modeSelectTurbo,
+                )}
+                title={
+                  mode === 'turbo'
+                    ? 'Mode Turbo: Izinkan semua edit file & perintah secara otomatis'
+                    : mode === 'accept-edits'
+                      ? 'Edit Auto: Edit file otomatis diizinkan, perintah tetap minta izin'
+                      : mode === 'ask'
+                        ? 'Tanya Izin: Minta persetujuan manual untuk setiap edit file & perintah'
+                        : 'Plan: Hanya merencanakan tanpa mengubah file'
+                }
+              >
                 <Select
                   size="sm"
                   value={mode}
-                  disabled={isStreaming}
-                  aria-label="Mode eksekusi Antigravity"
+                  aria-label="Mode izin Antigravity"
                   onChange={(e) => setMode(e.target.value as AgyExecutionMode)}
                 >
-                  <option value="auto">Auto</option>
+                  <option value="turbo">Turbo</option>
+                  <option value="accept-edits">Edit Auto</option>
+                  <option value="ask">Tanya Izin</option>
                   <option value="plan">Plan</option>
-                  <option value="accept-edits">Edits</option>
                 </Select>
               </div>
 

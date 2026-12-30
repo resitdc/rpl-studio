@@ -187,7 +187,7 @@ pub struct AgySendMessageRequest {
     pub prompt: String,
     #[serde(default)]
     pub model: Option<String>,
-    /// auto | plan | accept-edits
+    /// turbo | accept-edits | ask | plan
     #[serde(default)]
     pub mode: Option<String>,
     #[serde(default)]

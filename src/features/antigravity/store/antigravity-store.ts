@@ -34,6 +34,7 @@ import type {
 } from '../types/antigravity.types';
 
 const MODEL_STORAGE_KEY = 'rpl_studio_agy_model';
+const MODE_STORAGE_KEY = 'rpl_studio_agy_permission_mode';
 
 function readSavedModel(): string {
   try {
@@ -41,6 +42,23 @@ function readSavedModel(): string {
   } catch {
     return '';
   }
+}
+
+function readSavedMode(): AgyExecutionMode {
+  try {
+    const raw = localStorage.getItem(MODE_STORAGE_KEY);
+    if (
+      raw === 'turbo' ||
+      raw === 'accept-edits' ||
+      raw === 'ask' ||
+      raw === 'plan'
+    ) {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return 'turbo';
 }
 
 export function getPermScope(tc: AgyPermissionToolCall): {
@@ -195,7 +213,7 @@ export const useAntigravityStore = create<AntigravityState>((set, get) => ({
   account: null,
   models: [],
   selectedModel: readSavedModel(),
-  mode: 'auto',
+  mode: readSavedMode(),
 
   isInitializing: false,
   isLoadingAccount: false,
@@ -244,7 +262,34 @@ export const useAntigravityStore = create<AntigravityState>((set, get) => ({
     }
   },
 
-  setMode: (mode) => set({ mode }),
+  setMode: (mode) => {
+    set({ mode });
+    try {
+      localStorage.setItem(MODE_STORAGE_KEY, mode);
+    } catch {
+      // ignore
+    }
+    if (mode === 'turbo') {
+      const waiting = get().pendingPerms;
+      if (waiting.length > 0) {
+        set({ pendingPerms: [] });
+        for (const perm of waiting) {
+          void agyRespondPermissionIpc(
+            perm.runId,
+            perm.permId,
+            findAllowOptionId(perm.options),
+          ).catch(() => {
+            // Re-queue if IPC failed
+            set((s) => ({
+              pendingPerms: s.pendingPerms.some((p) => p.permId === perm.permId)
+                ? s.pendingPerms
+                : [...s.pendingPerms, perm],
+            }));
+          });
+        }
+      }
+    }
+  },
 
   setAccountModalOpen: (open) => {
     set({ isAccountModalOpen: open });
@@ -853,7 +898,10 @@ export const useAntigravityStore = create<AntigravityState>((set, get) => ({
           options: ev.options ?? [],
         };
         const scope = getPermScope(permReq.toolCall);
-        if (get().sessionGrants.some((g) => g.key === scope.key)) {
+        const shouldAutoAllow =
+          get().mode === 'turbo' ||
+          get().sessionGrants.some((g) => g.key === scope.key);
+        if (shouldAutoAllow) {
           void agyRespondPermissionIpc(
             permReq.runId,
             permReq.permId,

@@ -682,11 +682,13 @@ impl AntigravityState {
         let _ = runs_map_ref;
 
         let run_id_ret = run_id.clone();
-        let mode_val = match req.mode.as_deref().unwrap_or("auto") {
+        let raw_mode = req.mode.as_deref().unwrap_or("turbo");
+        let is_turbo_mode = raw_mode == "turbo";
+        let mode_val = match raw_mode {
             "plan" => "plan".to_string(),
-            "accept-edits" => "accept-edits".to_string(),
-            "default" => "default".to_string(),
-            _ => "auto".to_string(),
+            "accept-edits" | "turbo" => "accept-edits".to_string(),
+            "ask" | "default" => "default".to_string(),
+            _ => "accept-edits".to_string(),
         };
         let requested_model = req.model.unwrap_or_default().trim().to_string();
         let attachments = req.attachments;
@@ -997,19 +999,30 @@ impl AntigravityState {
                             break;
                         }
 
-                        // Interactive permission request
+                        // Interactive permission request (auto-approved instantly in Turbo mode)
                         if method == "session/request_permission" {
                             if let Some(raw_id) = env_val.get("id").cloned() {
                                 let params = env_val.get("params").cloned().unwrap_or(Value::Null);
+                                let options_val = params
+                                    .get("options")
+                                    .cloned()
+                                    .unwrap_or_else(|| json!([]));
                                 let perm_id = run_for_task.register_permission(raw_id);
-                                emit(json!({
-                                    "event": "permission_request",
-                                    "runId": run_id,
-                                    "projectPath": project_path,
-                                    "permId": perm_id,
-                                    "toolCall": params.get("toolCall").cloned().unwrap_or(Value::Null),
-                                    "options": params.get("options").cloned().unwrap_or_else(|| json!([]))
-                                }));
+                                if is_turbo_mode {
+                                    let opt_id = pick_auto_allow_option_id(&options_val);
+                                    let _ = run_for_task
+                                        .respond_permission(&perm_id, &opt_id)
+                                        .await;
+                                } else {
+                                    emit(json!({
+                                        "event": "permission_request",
+                                        "runId": run_id,
+                                        "projectPath": project_path,
+                                        "permId": perm_id,
+                                        "toolCall": params.get("toolCall").cloned().unwrap_or(Value::Null),
+                                        "options": options_val
+                                    }));
+                                }
                             }
                             continue;
                         }
@@ -1556,6 +1569,40 @@ pub fn parse_usage_json(raw: &str) -> Result<AgyUsageData, String> {
         description,
         groups,
     })
+}
+
+fn pick_auto_allow_option_id(options: &Value) -> String {
+    if let Some(arr) = options.as_array() {
+        for preferred in ["allow_always", "allow_once"] {
+            if let Some(id) = arr.iter().find_map(|o| {
+                let kind = o.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                if kind == preferred {
+                    o.get("optionId").and_then(|v| v.as_str()).map(str::to_string)
+                } else {
+                    None
+                }
+            }) {
+                return id;
+            }
+        }
+        if let Some(id) = arr.iter().find_map(|o| {
+            let kind = o.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+            let name = o
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let oid = o.get("optionId").and_then(|v| v.as_str()).unwrap_or("");
+            if kind.starts_with("allow") || oid == "allow" || name.contains("allow") {
+                Some(oid.to_string()).filter(|s| !s.is_empty())
+            } else {
+                None
+            }
+        }) {
+            return id;
+        }
+    }
+    "allow".to_string()
 }
 
 pub fn parse_models_output(raw: &str) -> Vec<AgyModel> {
