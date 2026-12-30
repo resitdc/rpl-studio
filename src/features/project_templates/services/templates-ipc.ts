@@ -1,4 +1,5 @@
 import { open } from '@tauri-apps/plugin-dialog';
+import { commandRegistry } from '@/core/commands';
 import { invokeCommand, isTauriRuntime } from '@/core/ipc';
 import type {
   CreateProjectRequest,
@@ -38,10 +39,29 @@ export function createProjectFromTemplate(
 
 export async function pickParentFolder(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
-  const selected = await open({
-    directory: true,
-    multiple: false,
-    title: 'Pilih Folder Penyimpanan Project',
-  });
-  return typeof selected === 'string' ? selected : null;
+  const isAndroid =
+    typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
+  if (isAndroid) {
+    return commandRegistry.execute<string | null>(
+      'explorer.pickFolder',
+      'Pilih Folder Penyimpanan Project',
+    );
+  }
+  try {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: 'Pilih Folder Penyimpanan Project',
+    });
+    return typeof selected === 'string' ? selected : null;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/not implemented|unsupported|mobile/i.test(msg)) {
+      return commandRegistry.execute<string | null>(
+        'explorer.pickFolder',
+        'Pilih Folder Penyimpanan Project',
+      );
+    }
+    throw err;
+  }
 }

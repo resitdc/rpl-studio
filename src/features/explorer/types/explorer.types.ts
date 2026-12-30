@@ -28,6 +28,12 @@ export interface ExplorerContextMenuState {
   entry: FsEntry;
 }
 
+export interface ExplorerFolderPickerState {
+  open: boolean;
+  title: string;
+  mode: 'open-workspace' | 'pick-only';
+}
+
 export interface ExplorerState {
   rootPath: string | null;
   rootName: string | null;
@@ -44,8 +50,14 @@ export interface ExplorerState {
   errorMessage: string | null;
   toastMessage: string | null;
   dialog: ExplorerDialogState;
+  folderPicker: ExplorerFolderPickerState | null;
 
   openFolderDialog: () => Promise<void>;
+  openFolderPicker: (options?: {
+    title?: string;
+    mode?: 'open-workspace' | 'pick-only';
+  }) => Promise<string | null>;
+  resolveFolderPicker: (path: string | null) => void;
   setRootPath: (path: string) => Promise<void>;
   syncWorkspaceOpened: (path: string) => Promise<void>;
   resetWorkspace: () => void;

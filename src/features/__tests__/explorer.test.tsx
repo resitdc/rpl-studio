@@ -35,6 +35,7 @@ describe('Explorer Feature & Project Workbench', () => {
       dropTargetDir: null,
       errorMessage: null,
       dialog: null,
+      folderPicker: null,
     });
     useAntigravityStore.setState({
       composerAttachments: [],
@@ -432,5 +433,82 @@ describe('Explorer Feature & Project Workbench', () => {
     expect(moveSpy).not.toHaveBeenCalled();
 
     unsubRenamed();
+  });
+
+  it('opens in-app FolderPickerModal on Android when clicking Buka Project on Welcome screen and opens selected project', async () => {
+    const win = window as unknown as {
+      __RPL_ANDROID_PICKER__?: { pickExternalFolder: () => void };
+    };
+    const pickExternalSpy = vi.fn(() => {
+      window.dispatchEvent(
+        new CustomEvent('rpl-android-folder-picked', {
+          detail: { path: '/data/user/0/com.rakoda.rplstudio/files/RPLProjects/WebImported', imported: true },
+        }),
+      );
+    });
+    win.__RPL_ANDROID_PICKER__ = { pickExternalFolder: pickExternalSpy };
+
+    try {
+      vi.spyOn(explorerIpc, 'getDefaultProjectsDirIpc').mockResolvedValue(
+        '/data/user/0/com.rakoda.rplstudio/files/RPLProjects',
+      );
+      vi.spyOn(explorerIpc, 'readDirectory').mockImplementation(async (dir) => {
+        if (dir === '/data/user/0/com.rakoda.rplstudio/files/RPLProjects') {
+          return [
+            {
+              name: 'Web1',
+              path: '/data/user/0/com.rakoda.rplstudio/files/RPLProjects/Web1',
+              isDir: true,
+              extension: null,
+            },
+          ];
+        }
+        return [
+          {
+            name: 'index.html',
+            path: `${dir}/index.html`,
+            isDir: false,
+            extension: 'html',
+          },
+        ];
+      });
+      vi.spyOn(editorIpc, 'findWorkspaceEntryFile').mockResolvedValue(null);
+
+      render(<App />);
+
+      // On Welcome screen, tap "Buka Project"
+      fireEvent.click(screen.getByText('Buka Project'));
+
+      // FolderPickerModal opens listing RPLProjects + File Manager HP button
+      expect(await screen.findByText('Web1')).toBeInTheDocument();
+      expect(screen.getByText('File Manager HP')).toBeInTheDocument();
+
+      // Clicking "Buka" on Web1 opens that project and transitions to Project Workbench
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Buka' }));
+      });
+
+      await waitFor(() => {
+        expect(useExplorerStore.getState().rootPath).toBe(
+          '/data/user/0/com.rakoda.rplstudio/files/RPLProjects/Web1',
+        );
+        expect(useLayoutStore.getState().activeScreen).toBe('project');
+      });
+
+      // Also verify File Manager HP native bridge picks & opens external folder
+      fireEvent.click(screen.getByLabelText('Buka Folder Lain'));
+      expect(await screen.findByText('File Manager HP')).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByText('File Manager HP'));
+      });
+      expect(pickExternalSpy).toHaveBeenCalled();
+      await waitFor(() => {
+        expect(useExplorerStore.getState().rootPath).toBe(
+          '/data/user/0/com.rakoda.rplstudio/files/RPLProjects/WebImported',
+        );
+      });
+    } finally {
+      delete win.__RPL_ANDROID_PICKER__;
+    }
   });
 });

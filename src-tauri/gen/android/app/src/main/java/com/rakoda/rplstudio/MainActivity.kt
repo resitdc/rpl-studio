@@ -1,8 +1,12 @@
 package com.rakoda.rplstudio
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
+import android.provider.DocumentsContract
 import android.system.Os
 import android.view.Gravity
 import android.view.View
@@ -16,10 +20,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
@@ -27,6 +33,11 @@ class MainActivity : TauriActivity() {
   private var embeddedBrowserView: WebView? = null
   private var lastLoadedUrl: String? = null
   private var lastRequestedUrl: String? = null
+
+  private val openDocumentTreeLauncher =
+    registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+      handlePickedFolderUri(uri)
+    }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -52,6 +63,7 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     hostWebView = webView
     webView.addJavascriptInterface(AndroidBrowserBridge(), "__RPL_ANDROID_BROWSER__")
+    webView.addJavascriptInterface(AndroidPickerBridge(), "__RPL_ANDROID_PICKER__")
   }
 
   override fun onDestroy() {
@@ -217,6 +229,166 @@ class MainActivity : TauriActivity() {
           "forward" -> if (browser.canGoForward()) browser.goForward()
           "reload" -> browser.reload()
           "eval" -> if (script.isNotBlank()) browser.evaluateJavascript(script, null)
+        }
+      }
+    }
+  }
+
+  private inner class AndroidPickerBridge {
+    @JavascriptInterface
+    fun pickExternalFolder() {
+      runOnUiThread {
+        try {
+          openDocumentTreeLauncher.launch(null)
+        } catch (t: Throwable) {
+          dispatchFolderPickedEvent(
+            JSONObject().apply {
+              put("error", t.message ?: "Gagal membuka pemilih folder Android.")
+            },
+          )
+        }
+      }
+    }
+  }
+
+  private fun dispatchFolderPickedEvent(payload: JSONObject) {
+    val host = hostWebView ?: return
+    val js = "window.dispatchEvent(new CustomEvent('rpl-android-folder-picked', { detail: $payload }));"
+    host.post {
+      host.evaluateJavascript(js, null)
+    }
+  }
+
+  private fun handlePickedFolderUri(treeUri: Uri?) {
+    if (treeUri == null) {
+      dispatchFolderPickedEvent(JSONObject().apply { put("cancelled", true) })
+      return
+    }
+
+    Thread {
+      try {
+        try {
+          contentResolver.takePersistableUriPermission(
+            treeUri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+          )
+        } catch (_: Throwable) {
+          // Persistable permission is optional when importing into app-private storage.
+        }
+
+        val docId = DocumentsContract.getTreeDocumentId(treeUri)
+        val directDir = resolveAccessiblePosixDir(docId)
+        if (directDir != null) {
+          dispatchFolderPickedEvent(
+            JSONObject().apply {
+              put("path", directDir.absolutePath)
+              put("imported", false)
+            },
+          )
+          return@Thread
+        }
+
+        val folderName = resolveTreeDisplayName(treeUri, docId)
+        val projectsRoot = File(filesDir, "RPLProjects").apply { mkdirs() }
+        var destDir = File(projectsRoot, folderName)
+        var suffix = 2
+        while (destDir.exists()) {
+          destDir = File(projectsRoot, "${folderName}_$suffix")
+          suffix += 1
+        }
+        destDir.mkdirs()
+
+        copyTreeDocument(treeUri, docId, destDir, 0)
+        dispatchFolderPickedEvent(
+          JSONObject().apply {
+            put("path", destDir.absolutePath)
+            put("imported", true)
+          },
+        )
+      } catch (t: Throwable) {
+        dispatchFolderPickedEvent(
+          JSONObject().apply {
+            put("error", t.message ?: "Gagal membaca folder yang dipilih.")
+          },
+        )
+      }
+    }.start()
+  }
+
+  private fun resolveAccessiblePosixDir(docId: String): File? {
+    if (!docId.startsWith("primary:")) return null
+    val rel = docId.removePrefix("primary:").trimStart('/')
+    val base = Environment.getExternalStorageDirectory() ?: return null
+    val candidate = if (rel.isEmpty()) base else File(base, rel)
+    return if (candidate.isDirectory && candidate.canRead() && candidate.canWrite() && candidate.listFiles() != null) {
+      candidate
+    } else {
+      null
+    }
+  }
+
+  private fun resolveTreeDisplayName(treeUri: Uri, docId: String): String {
+    var displayName: String? = null
+    try {
+      val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+      contentResolver.query(
+        rootDocUri,
+        arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+        null,
+        null,
+        null,
+      )?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          displayName = cursor.getString(0)
+        }
+      }
+    } catch (_: Throwable) {
+      // Fall back to docId segment.
+    }
+    val raw = displayName
+      ?.takeIf { it.isNotBlank() }
+      ?: docId.substringAfterLast(':').substringAfterLast('/').takeIf { it.isNotBlank() }
+      ?: "Project"
+    return raw.replace(Regex("[/\\\\:*?\"<>|]"), "_").trim().ifEmpty { "Project" }
+  }
+
+  private fun copyTreeDocument(treeUri: Uri, parentDocId: String, targetDir: File, depth: Int) {
+    if (depth > 14) return
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+    val projection = arrayOf(
+      DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+      DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+      DocumentsContract.Document.COLUMN_MIME_TYPE,
+    )
+    contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+      val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+      val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+      val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+
+      while (cursor.moveToNext()) {
+        val childId = if (idCol >= 0) cursor.getString(idCol) else null
+        val rawName = if (nameCol >= 0) cursor.getString(nameCol) else null
+        val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+        if (childId.isNullOrBlank() || rawName.isNullOrBlank()) continue
+        if (rawName == "." || rawName == "..") continue
+
+        val safeName = rawName.replace('/', '_').replace('\\', '_')
+        val destFile = File(targetDir, safeName)
+
+        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+          destFile.mkdirs()
+          copyTreeDocument(treeUri, childId, destFile, depth + 1)
+        } else {
+          val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+          try {
+            contentResolver.openInputStream(childUri)?.use { input ->
+              FileOutputStream(destFile).use { output ->
+                input.copyTo(output)
+              }
+            }
+          } catch (_: Throwable) {
+            // Skip unreadable individual files so the rest of the project imports cleanly.
+          }
         }
       }
     }

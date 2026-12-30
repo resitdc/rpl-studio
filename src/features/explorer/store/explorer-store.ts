@@ -7,6 +7,7 @@ import {
   createFile,
   deleteEntry,
   importFiles,
+  isAndroidPlatform,
   moveEntryIpc,
   pickFilesToImport,
   pickWorkspaceFolder,
@@ -23,6 +24,7 @@ const LOW_END_MODE_KEY = 'setting_low_end_mode';
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let isSelfEmittingWorkspaceOpened = false;
 let rootLoadSequence = 0;
+let pendingFolderPickerResolver: ((path: string | null) => void) | null = null;
 
 function isLowEndModeEnabled(): boolean {
   try {
@@ -130,15 +132,65 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
     errorMessage: null,
     toastMessage: null,
     dialog: null,
+    folderPicker: null,
+
+    openFolderPicker: (options) => {
+      if (pendingFolderPickerResolver) {
+        pendingFolderPickerResolver(null);
+        pendingFolderPickerResolver = null;
+      }
+      return new Promise<string | null>((resolve) => {
+        pendingFolderPickerResolver = resolve;
+        set({
+          folderPicker: {
+            open: true,
+            title: options?.title ?? 'Buka Project',
+            mode: options?.mode ?? 'open-workspace',
+          },
+          errorMessage: null,
+        });
+      });
+    },
+
+    resolveFolderPicker: (path) => {
+      const mode = get().folderPicker?.mode ?? 'open-workspace';
+      const resolver = pendingFolderPickerResolver;
+      pendingFolderPickerResolver = null;
+      set({ folderPicker: null });
+      resolver?.(path);
+      if (path && mode === 'open-workspace') {
+        void get().setRootPath(path);
+      }
+    },
 
     openFolderDialog: async () => {
+      // On Android, tauri-plugin-dialog's open({ directory: true }) returns
+      // FolderPickerNotImplemented, so use our in-app FolderPickerModal (with
+      // native Android File Manager SAF bridge).
+      if (isAndroidPlatform()) {
+        await get().openFolderPicker({
+          title: 'Buka Project',
+          mode: 'open-workspace',
+        });
+        return;
+      }
+
       try {
         const folder = await pickWorkspaceFolder();
         if (folder) {
           await get().setRootPath(folder);
         }
       } catch (err) {
-        set({ errorMessage: formatError(err) });
+        const msg = formatError(err);
+        if (/not implemented|unsupported|mobile/i.test(msg)) {
+          await get().openFolderPicker({
+            title: 'Buka Project',
+            mode: 'open-workspace',
+          });
+          return;
+        }
+        set({ errorMessage: msg });
+        throw err;
       }
     },
 

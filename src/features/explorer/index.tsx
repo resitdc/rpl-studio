@@ -4,6 +4,7 @@ import { eventBus } from '@/core/events';
 import { isTauriRuntime } from '@/core/ipc';
 import type { FeatureModule } from '@/core/registry';
 import { ExplorerSidebar } from './components/ExplorerSidebar';
+import { FolderPickerModal } from './components/FolderPickerModal';
 import { useExplorerStore } from './store/explorer-store';
 
 let disposers: Array<() => void> = [];
@@ -20,12 +21,29 @@ export const explorerFeature: FeatureModule = {
       component: ExplorerSidebar,
     },
   ],
+  overlays: [
+    {
+      id: 'explorer.folderPicker',
+      order: 160,
+      component: FolderPickerModal,
+    },
+  ],
   commands: [
     {
       id: 'explorer.openFolder',
       title: 'Buka Folder Proyek',
       category: 'Explorer',
       handler: () => useExplorerStore.getState().openFolderDialog(),
+    },
+    {
+      id: 'explorer.pickFolder',
+      title: 'Pilih Folder',
+      category: 'Explorer',
+      handler: (title) =>
+        useExplorerStore.getState().openFolderPicker({
+          title: typeof title === 'string' ? title : 'Pilih Folder',
+          mode: 'pick-only',
+        }),
     },
     {
       id: 'explorer.openPath',
