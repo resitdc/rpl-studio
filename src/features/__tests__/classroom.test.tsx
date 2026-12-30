@@ -323,8 +323,13 @@ describe('Classroom & Live Share Feature', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Buat Room Baru' }));
     });
     await waitFor(() => {
-      expect(screen.getByText('Online (Cloudflare)')).toBeInTheDocument();
+      expect(screen.getByText('60N00-GM7WG')).toBeInTheDocument();
     });
+    // Advanced controls are collapsed by default to keep header minimalist like Flutter
+    expect(screen.queryByText('Online (Cloudflare)')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kontrol Room' }));
+    expect(screen.getByText('Online (Cloudflare)')).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Aktifkan' }));

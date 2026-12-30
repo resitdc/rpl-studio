@@ -1,6 +1,7 @@
 import {
   useEffect,
   useRef,
+  useState,
   type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
@@ -19,6 +20,7 @@ import {
   RefreshCw,
   ScreenShare,
   Send,
+  SlidersHorizontal,
   Users,
   Wifi,
   X,
@@ -111,6 +113,10 @@ export function ClassroomPanel() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const [isControlsOpen, setIsControlsOpen] = useState(false);
+
+  const isHostControlsExpanded =
+    status === 'connected' && isHost && isControlsOpen;
 
   useEffect(() => {
     if (activeTab === 'chat') {
@@ -167,15 +173,36 @@ export function ClassroomPanel() {
           <span className={styles.headerTitle}>Room</span>
         </div>
         {status === 'connected' ? (
-          <button
-            type="button"
-            className={styles.iconBtn}
-            title="Keluar Room"
-            aria-label="Keluar Room"
-            onClick={() => void disconnect()}
-          >
-            <LogOut size={15} />
-          </button>
+          <div className={styles.headerActions}>
+            {isHost ? (
+              <button
+                type="button"
+                className={cn(
+                  styles.iconBtn,
+                  isHostControlsExpanded && styles.iconBtnActive,
+                )}
+                title="Kontrol Room"
+                aria-label="Kontrol Room"
+                aria-expanded={isHostControlsExpanded}
+                onClick={() => setIsControlsOpen((prev) => !prev)}
+              >
+                <SlidersHorizontal size={14} />
+                {onlineCode ? <span className={styles.onlineDot} /> : null}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={styles.iconBtn}
+              title="Keluar Room"
+              aria-label="Keluar Room"
+              onClick={() => {
+                setIsControlsOpen(false);
+                void disconnect();
+              }}
+            >
+              <LogOut size={15} />
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -281,58 +308,21 @@ export function ClassroomPanel() {
               </button>
             </div>
 
-            {isHost && !isMobilePlatform ? (
-              <div className={styles.onlineTunnelCard}>
-                <div className={styles.onlineTunnelHeader}>
-                  <div className={styles.toggleLabelGroup}>
-                    <Globe size={13} className={styles.onlineGlobeIcon} />
-                    <span className={styles.onlineTitle}>
-                      Online (Cloudflare)
-                    </span>
-                  </div>
-                  {onlineCode ? (
-                    <button
-                      type="button"
-                      className={styles.onlineStopBtn}
-                      onClick={() => void disableOnlineTunnel()}
-                    >
-                      Matikan
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className={styles.onlineStartBtn}
-                      disabled={isOnlineTunnelBusy}
-                      onClick={() => void enableOnlineTunnel()}
-                    >
-                      {isOnlineTunnelBusy ? 'Membuka...' : 'Aktifkan'}
-                    </button>
-                  )}
-                </div>
-
-                {onlineTunnelStatus ? (
-                  <div className={styles.onlineStatusText} role="status">
-                    {onlineTunnelStatus}
-                  </div>
-                ) : null}
-
-                {onlineCode ? (
-                  <div className={styles.onlineCodeRow}>
-                    <span className={styles.onlineBadge}>ONLINE</span>
-                    <span className={styles.onlineCodeText} title={onlineCode}>
-                      {onlineCode}
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.iconBtn}
-                      title="Salin Kode Online"
-                      aria-label="Salin Kode Online"
-                      onClick={() => void copyOnlineCode()}
-                    >
-                      <Copy size={14} />
-                    </button>
-                  </div>
-                ) : null}
+            {isHost && onlineCode ? (
+              <div className={styles.onlineCodeCompactRow}>
+                <span className={styles.onlineBadge}>ONLINE</span>
+                <span className={styles.onlineCodeText} title={onlineCode}>
+                  {onlineCode}
+                </span>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  title="Salin Kode Online"
+                  aria-label="Salin Kode Online"
+                  onClick={() => void copyOnlineCode()}
+                >
+                  <Copy size={14} />
+                </button>
               </div>
             ) : null}
 
@@ -364,35 +354,77 @@ export function ClassroomPanel() {
                       label="Live Code"
                     />
                   </div>
-
-                  <div className={styles.liveCodeSwitchRow}>
-                    <div className={styles.toggleLabelGroup}>
-                      <MousePointer2 size={14} className={styles.toggleIcon} />
-                      <span>Multi-Kursor</span>
-                    </div>
-                    <ToggleSwitch
-                      checked={isCollaborativeMode}
-                      onChange={(val) => void toggleCollaborativeMode(val)}
-                      label="Multi-Kursor"
-                    />
-                  </div>
                 </div>
 
-                <div className={styles.syncProjectWrap}>
-                  <button
-                    type="button"
-                    className={styles.syncProjectBtn}
-                    disabled={isSyncingProject}
-                    onClick={() => void broadcastStarterProject()}
+                {isHostControlsExpanded ? (
+                  <div
+                    className={styles.hostControlsDrawer}
+                    aria-label="Menu Kontrol Room"
                   >
-                    <FolderArchive size={13} />
-                    <span>
-                      {isSyncingProject
-                        ? 'Mengirim Proyek...'
-                        : 'Kirim Starter Project'}
-                    </span>
-                  </button>
-                </div>
+                    {!isMobilePlatform ? (
+                      <div className={styles.onlineTunnelSection}>
+                        <div className={styles.onlineTunnelHeader}>
+                          <div className={styles.toggleLabelGroup}>
+                            <Globe size={13} className={styles.onlineGlobeIcon} />
+                            <span className={styles.onlineTitle}>
+                              Online (Cloudflare)
+                            </span>
+                          </div>
+                          {onlineCode ? (
+                            <button
+                              type="button"
+                              className={styles.onlineStopBtn}
+                              onClick={() => void disableOnlineTunnel()}
+                            >
+                              Matikan
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className={styles.onlineStartBtn}
+                              disabled={isOnlineTunnelBusy}
+                              onClick={() => void enableOnlineTunnel()}
+                            >
+                              {isOnlineTunnelBusy ? 'Membuka...' : 'Aktifkan'}
+                            </button>
+                          )}
+                        </div>
+
+                        {onlineTunnelStatus ? (
+                          <div className={styles.onlineStatusText} role="status">
+                            {onlineTunnelStatus}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    <div className={styles.liveCodeSwitchRow}>
+                      <div className={styles.toggleLabelGroup}>
+                        <MousePointer2 size={14} className={styles.toggleIcon} />
+                        <span>Multi-Kursor</span>
+                      </div>
+                      <ToggleSwitch
+                        checked={isCollaborativeMode}
+                        onChange={(val) => void toggleCollaborativeMode(val)}
+                        label="Multi-Kursor"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      className={styles.syncProjectBtn}
+                      disabled={isSyncingProject}
+                      onClick={() => void broadcastStarterProject()}
+                    >
+                      <FolderArchive size={13} />
+                      <span>
+                        {isSyncingProject
+                          ? 'Mengirim Proyek...'
+                          : 'Kirim Starter Project'}
+                      </span>
+                    </button>
+                  </div>
+                ) : null}
               </>
             ) : null}
 

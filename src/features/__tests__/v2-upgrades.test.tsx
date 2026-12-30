@@ -114,7 +114,8 @@ describe('V2 Exclusive Upgrades (#1 Editor/Rakoda, #4 Classroom, #5 HTTP)', () =
 
     render(<App />);
 
-    // Host toggles Multi-Kursor and sends Starter Project
+    // Open Kontrol Room menu, then Host toggles Multi-Kursor and sends Starter Project
+    fireEvent.click(screen.getByRole('button', { name: 'Kontrol Room' }));
     await act(async () => {
       fireEvent.click(screen.getByLabelText('Multi-Kursor'));
     });
