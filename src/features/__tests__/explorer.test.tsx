@@ -31,6 +31,8 @@ describe('Explorer Feature & Project Workbench', () => {
       renamingPath: null,
       contextMenu: null,
       isLoading: false,
+      draggingEntry: null,
+      dropTargetDir: null,
       errorMessage: null,
       dialog: null,
     });
@@ -269,5 +271,166 @@ describe('Explorer Feature & Project Workbench', () => {
           .composerAttachments.some((a) => a.path === '/demo/main.rpl'),
       ).toBe(true);
     });
+  });
+
+  it('supports pointer drag-and-drop of files/folders into another folder, out to root, Escape cancel, and self-drop guard', async () => {
+    vi.spyOn(explorerIpc, 'readDirectory').mockImplementation(async (dir) => {
+      if (dir === '/demo') {
+        return [
+          { name: 'assets', path: '/demo/assets', isDir: true, extension: null },
+          { name: 'index.html', path: '/demo/index.html', isDir: false, extension: 'html' },
+        ];
+      }
+      if (dir === '/demo/assets') {
+        return [
+          { name: 'css', path: '/demo/assets/css', isDir: true, extension: null },
+          { name: 'js', path: '/demo/assets/js', isDir: true, extension: null },
+        ];
+      }
+      if (dir === '/demo/assets/js') {
+        return [
+          { name: 'app.js', path: '/demo/assets/js/app.js', isDir: false, extension: 'js' },
+        ];
+      }
+      return [];
+    });
+    vi.spyOn(editorIpc, 'findWorkspaceEntryFile').mockResolvedValue(null);
+
+    const moveSpy = vi.spyOn(explorerIpc, 'moveEntryIpc').mockImplementation(
+      async (sourcePath, targetDir) => {
+        const name = sourcePath.split('/').pop()!;
+        const isDir = !name.includes('.');
+        return {
+          name,
+          path: `${targetDir}/${name}`,
+          isDir,
+          extension: isDir ? null : name.split('.').pop() ?? null,
+        };
+      },
+    );
+
+    const onRenamed = vi.fn();
+    const unsubRenamed = eventBus.on('file:renamed', onRenamed);
+
+    await act(async () => {
+      await useExplorerStore.getState().setRootPath('/demo');
+      await useExplorerStore.getState().toggleDir({
+        name: 'assets',
+        path: '/demo/assets',
+        isDir: true,
+        extension: null,
+      });
+      await useExplorerStore.getState().toggleDir({
+        name: 'js',
+        path: '/demo/assets/js',
+        isDir: true,
+        extension: null,
+      });
+    });
+
+    render(<App />);
+
+    const sidebarTree = screen.getByRole('tree', { name: 'File Explorer' });
+    const sidebarContainer = sidebarTree.parentElement!;
+    vi.spyOn(sidebarContainer, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 260,
+      bottom: 600,
+      width: 260,
+      height: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const assetsRow = screen.getByText('assets').closest('[role="treeitem"]') as HTMLElement;
+    const indexRow = screen.getByText('index.html').closest('[role="treeitem"]') as HTMLElement;
+    const appJsRow = screen.getByText('app.js').closest('[role="treeitem"]') as HTMLElement;
+    const jsRow = screen.getByText('js').closest('[role="treeitem"]') as HTMLElement;
+
+    let hitElement: Element | null = null;
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      value: vi.fn(() => hitElement),
+    });
+
+    const dispatchPointer = (
+      target: EventTarget,
+      type: 'pointerdown' | 'pointermove' | 'pointerup',
+      clientX: number,
+      clientY: number,
+    ) => {
+      const ev = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX,
+        clientY,
+      });
+      target.dispatchEvent(ev);
+    };
+
+    // 1. Drag index.html into assets folder
+    hitElement = assetsRow;
+    act(() => {
+      dispatchPointer(indexRow, 'pointerdown', 40, 120);
+      dispatchPointer(window, 'pointermove', 40, 40);
+    });
+    expect(useExplorerStore.getState().draggingEntry?.path).toBe('/demo/index.html');
+    expect(useExplorerStore.getState().dropTargetDir).toBe('/demo/assets');
+
+    await act(async () => {
+      dispatchPointer(window, 'pointerup', 40, 40);
+    });
+    expect(moveSpy).toHaveBeenCalledWith('/demo/index.html', '/demo/assets');
+    expect(onRenamed).toHaveBeenCalledWith({
+      oldPath: '/demo/index.html',
+      newPath: '/demo/assets/index.html',
+      newName: 'index.html',
+    });
+
+    // 2. Drag nested app.js OUT of assets/js into empty area (root /demo)
+    moveSpy.mockClear();
+    hitElement = sidebarTree;
+    act(() => {
+      dispatchPointer(appJsRow, 'pointerdown', 60, 100);
+      dispatchPointer(window, 'pointermove', 60, 450);
+    });
+    expect(useExplorerStore.getState().dropTargetDir).toBe('/demo');
+
+    await act(async () => {
+      dispatchPointer(window, 'pointerup', 60, 450);
+    });
+    expect(moveSpy).toHaveBeenCalledWith('/demo/assets/js/app.js', '/demo');
+
+    // 3. Guard: dragging assets folder into its own descendant (js) MUST be ignored
+    moveSpy.mockClear();
+    hitElement = jsRow;
+    act(() => {
+      dispatchPointer(assetsRow, 'pointerdown', 40, 40);
+      dispatchPointer(window, 'pointermove', 50, 80);
+    });
+    expect(useExplorerStore.getState().dropTargetDir).toBeNull();
+
+    await act(async () => {
+      dispatchPointer(window, 'pointerup', 50, 80);
+    });
+    expect(moveSpy).not.toHaveBeenCalled();
+
+    // 4. Pressing Escape cancels an active drag cleanly
+    hitElement = sidebarTree;
+    act(() => {
+      dispatchPointer(jsRow, 'pointerdown', 50, 80);
+      dispatchPointer(window, 'pointermove', 50, 450);
+    });
+    expect(useExplorerStore.getState().draggingEntry?.path).toBe('/demo/assets/js');
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(useExplorerStore.getState().draggingEntry).toBeNull();
+    expect(moveSpy).not.toHaveBeenCalled();
+
+    unsubRenamed();
   });
 });

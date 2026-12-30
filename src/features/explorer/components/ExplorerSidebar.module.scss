@@ -15,6 +15,21 @@
   background-color: rgba(37, 104, 231, 0.08);
 }
 
+.draggingActive {
+  cursor: grabbing;
+  -webkit-user-select: none;
+  user-select: none;
+
+  * {
+    cursor: grabbing !important;
+  }
+}
+
+.rootDropActive {
+  border-color: var(--color-accent);
+  background-color: rgba(37, 104, 231, 0.09);
+}
+
 .emptyWrapper {
   display: flex;
   flex-direction: column;
@@ -134,6 +149,49 @@
   font-weight: 500;
   color: var(--color-accent-hover);
   border-top: 1px dashed var(--color-accent);
+  @include truncate;
+}
+
+.dragGhost {
+  position: fixed;
+  left: var(--drag-x, -999px);
+  top: var(--drag-y, -999px);
+  z-index: $z-modal;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 5px 10px;
+  border-radius: $radius-sm;
+  background-color: #252526;
+  border: 1px solid #2568e7;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.ghostFolderIcon {
+  color: var(--color-accent-folder);
+  flex-shrink: 0;
+}
+
+.ghostFileIcon {
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.ghostName {
+  font-weight: 500;
+  @include truncate;
+}
+
+.ghostTarget {
+  font-size: 11px;
+  color: #61afef;
+  flex-shrink: 0;
+  max-width: 100px;
+  @include truncate;
 }
 
 .contextMenu {

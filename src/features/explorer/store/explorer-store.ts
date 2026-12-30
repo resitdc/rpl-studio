@@ -32,13 +32,19 @@ function isLowEndModeEnabled(): boolean {
   }
 }
 
-function extractBaseName(fullPath: string): string {
-  const normalized = fullPath.replace(/[\\/]+$/, '');
+function normalizePath(fullPath: string): string {
+  const trimmed = fullPath.replace(/[\\/]+$/, '');
+  if (!trimmed && fullPath.startsWith('/')) return '/';
+  return trimmed;
+}
+
+export function extractBaseName(fullPath: string): string {
+  const normalized = normalizePath(fullPath);
   const parts = normalized.split(/[\\/]/);
   return parts[parts.length - 1] || normalized;
 }
 
-function getParentPath(fullPath: string): string | null {
+export function getParentPath(fullPath: string): string | null {
   const normalized = fullPath.replace(/[\\/]+$/, '');
   const lastSep = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'));
   if (lastSep < 0) return null;
@@ -49,6 +55,30 @@ function getParentPath(fullPath: string): string | null {
     return `${parent}\\`;
   }
   return parent;
+}
+
+export function isSameOrDescendantPath(ancestor: string, candidate: string): boolean {
+  const a = normalizePath(ancestor);
+  const c = normalizePath(candidate);
+  if (!a || !c) return false;
+  return c === a || c.startsWith(`${a}/`) || c.startsWith(`${a}\\`);
+}
+
+export function canDropEntryIntoDir(
+  source: FsEntry,
+  targetDir: string | null | undefined,
+): boolean {
+  if (!targetDir) return false;
+  const cleanTarget = normalizePath(targetDir);
+  if (!cleanTarget) return false;
+  const currentParent = getParentPath(source.path);
+  if (currentParent && normalizePath(currentParent) === cleanTarget) {
+    return false;
+  }
+  if (source.isDir && isSameOrDescendantPath(source.path, cleanTarget)) {
+    return false;
+  }
+  return true;
 }
 
 function toRelativePath(fullPath: string, rootPath: string | null): string {
@@ -95,6 +125,8 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
     contextMenu: null,
     isLoading: false,
     isDragOver: false,
+    draggingEntry: null,
+    dropTargetDir: null,
     errorMessage: null,
     toastMessage: null,
     dialog: null,
@@ -226,6 +258,8 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
         contextMenu: null,
         isLoading: false,
         isDragOver: false,
+        draggingEntry: null,
+        dropTargetDir: null,
         errorMessage: null,
         dialog: null,
       });
@@ -447,6 +481,90 @@ export const useExplorerStore = create<ExplorerState>((set, get) => {
         id: 'antigravity.panel',
       });
       showToast(`Ditambahkan ke Antigravity: ${entry.name}`);
+    },
+
+    startInternalDrag: (entry) =>
+      set({
+        draggingEntry: entry,
+        dropTargetDir: null,
+        contextMenu: null,
+      }),
+
+    setDropTargetDir: (dirPath) => {
+      if (get().dropTargetDir !== dirPath) {
+        set({ dropTargetDir: dirPath });
+      }
+    },
+
+    endInternalDrag: () =>
+      set({
+        draggingEntry: null,
+        dropTargetDir: null,
+      }),
+
+    moveEntryByDrag: async (sourcePath, targetDir) => {
+      const cleanSrc = normalizePath(sourcePath);
+      const cleanTarget = normalizePath(targetDir);
+      const currentParent = getParentPath(cleanSrc);
+      if (
+        !cleanSrc ||
+        !cleanTarget ||
+        (currentParent && normalizePath(currentParent) === cleanTarget) ||
+        isSameOrDescendantPath(cleanSrc, cleanTarget)
+      ) {
+        set({ draggingEntry: null, dropTargetDir: null });
+        return false;
+      }
+
+      try {
+        const moved = await moveEntryIpc(sourcePath, targetDir);
+        const cleanMoved = normalizePath(moved.path);
+        set((state) => {
+          const nextExpanded: Record<string, boolean> = {};
+          for (const [dir, isExp] of Object.entries(state.expandedPaths)) {
+            if (!isExp) continue;
+            if (isSameOrDescendantPath(cleanSrc, dir)) {
+              const remapped =
+                normalizePath(dir) === cleanSrc
+                  ? cleanMoved
+                  : `${cleanMoved}${dir.slice(cleanSrc.length)}`;
+              nextExpanded[remapped] = true;
+            } else {
+              nextExpanded[dir] = true;
+            }
+          }
+          nextExpanded[targetDir] = true;
+          return {
+            expandedPaths: nextExpanded,
+            selectedPath: moved.path,
+            draggingEntry: null,
+            dropTargetDir: null,
+            errorMessage: null,
+          };
+        });
+
+        if (moved.path !== sourcePath) {
+          eventBus.emit('file:renamed', {
+            oldPath: sourcePath,
+            newPath: moved.path,
+            newName: moved.name,
+          });
+        }
+        await get().refreshAll(true);
+        const destLabel =
+          cleanTarget === normalizePath(get().rootPath ?? '')
+            ? (get().rootName ?? extractBaseName(cleanTarget))
+            : extractBaseName(cleanTarget);
+        showToast(`Dipindahkan ke ${destLabel}: ${moved.name}`);
+        return true;
+      } catch (err) {
+        set({
+          draggingEntry: null,
+          dropTargetDir: null,
+          errorMessage: formatError(err),
+        });
+        return false;
+      }
     },
 
     importFilesViaDialog: async () => {

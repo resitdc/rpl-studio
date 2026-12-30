@@ -1,4 +1,13 @@
-import { memo, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -10,7 +19,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { getFileIconSrc } from '@/utils/file-icon';
-import { useExplorerStore } from '../store/explorer-store';
+import { getParentPath, useExplorerStore } from '../store/explorer-store';
 import type { FsEntry } from '../types/explorer.types';
 import styles from './FileTreeItem.module.scss';
 
@@ -91,18 +100,32 @@ interface FileTreeItemProps {
   entry: FsEntry;
   depth?: number;
   isExpanded?: boolean;
+  onItemPointerDown?: (
+    entry: FsEntry,
+    e: ReactPointerEvent<HTMLDivElement>,
+  ) => void;
+  suppressClickUntilRef?: MutableRefObject<number>;
 }
 
 export const FileTreeItem = memo(function FileTreeItem({
   entry,
   depth = 0,
   isExpanded = false,
+  onItemPointerDown,
+  suppressClickUntilRef,
 }: FileTreeItemProps) {
   const isSelected = useExplorerStore((s) => s.selectedPath === entry.path);
   const isRenaming = useExplorerStore((s) => s.renamingPath === entry.path);
+  const isDraggingSource = useExplorerStore(
+    (s) => s.draggingEntry?.path === entry.path,
+  );
+  const isDropTarget = useExplorerStore(
+    (s) => entry.isDir && s.dropTargetDir === entry.path,
+  );
   const isCut = useExplorerStore(
     (s) => s.clipboard?.mode === 'cut' && s.clipboard.entry.path === entry.path,
   );
+  const rootPath = useExplorerStore((s) => s.rootPath);
   const toggleDir = useExplorerStore((s) => s.toggleDir);
   const selectEntry = useExplorerStore((s) => s.selectEntry);
   const openDialog = useExplorerStore((s) => s.openDialog);
@@ -115,14 +138,25 @@ export const FileTreeItem = memo(function FileTreeItem({
   const pasteIntoEntry = useExplorerStore((s) => s.pasteIntoEntry);
 
   const iconSrc = entry.isDir ? null : getFileIconSrc(entry.extension);
+  const dropDir = entry.isDir
+    ? entry.path
+    : (getParentPath(entry.path) ?? rootPath ?? '');
 
   const handleRowClick = () => {
     if (isRenaming) return;
+    if (suppressClickUntilRef && Date.now() < suppressClickUntilRef.current) {
+      return;
+    }
     if (entry.isDir) {
       void toggleDir(entry);
     } else {
       selectEntry(entry);
     }
+  };
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (isRenaming) return;
+    onItemPointerDown?.(entry, e);
   };
 
   const handleContextMenu = (e: MouseEvent<HTMLDivElement>) => {
@@ -158,13 +192,19 @@ export const FileTreeItem = memo(function FileTreeItem({
       aria-expanded={entry.isDir ? isExpanded : undefined}
       aria-level={depth + 1}
       tabIndex={0}
+      data-explorer-entry-path={entry.path}
+      data-explorer-is-dir={entry.isDir ? 'true' : 'false'}
+      data-explorer-drop-dir={dropDir}
       className={cn(
         styles.row,
         depthClassName(depth),
         isSelected && styles.selected,
         isCut && styles.cutPending,
+        isDraggingSource && styles.draggingSource,
+        isDropTarget && styles.dropTargetFolder,
       )}
       onClick={handleRowClick}
+      onPointerDown={handlePointerDown}
       onContextMenu={handleContextMenu}
       onKeyDown={handleKeyDown}
     >
@@ -229,9 +269,23 @@ export const FileTreeItem = memo(function FileTreeItem({
   );
 });
 
-export function EmptyFolderRow({ depth }: { depth: number }) {
+export function EmptyFolderRow({
+  depth,
+  parentPath,
+}: {
+  depth: number;
+  parentPath: string;
+}) {
+  const isDropTarget = useExplorerStore((s) => s.dropTargetDir === parentPath);
   return (
-    <div className={cn(styles.emptyFolder, depthClassName(depth))}>
+    <div
+      data-explorer-drop-dir={parentPath}
+      className={cn(
+        styles.emptyFolder,
+        depthClassName(depth),
+        isDropTarget && styles.dropTargetFolder,
+      )}
+    >
       Folder kosong
     </div>
   );

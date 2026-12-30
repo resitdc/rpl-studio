@@ -15,6 +15,7 @@
   border-radius: $radius-xs;
   color: var(--color-text-secondary);
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
   transition: background-color 0.1s ease, color 0.1s ease;
 
@@ -49,6 +50,17 @@
 
 .cutPending {
   opacity: 0.52;
+}
+
+.draggingSource {
+  opacity: 0.4;
+}
+
+.dropTargetFolder {
+  background-color: rgba(37, 104, 231, 0.24);
+  color: var(--color-text-primary);
+  outline: 1px solid #2568e7;
+  outline-offset: -1px;
 }
 
 .chevron {

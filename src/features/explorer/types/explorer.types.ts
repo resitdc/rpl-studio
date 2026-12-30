@@ -39,6 +39,8 @@ export interface ExplorerState {
   contextMenu: ExplorerContextMenuState | null;
   isLoading: boolean;
   isDragOver: boolean;
+  draggingEntry: FsEntry | null;
+  dropTargetDir: string | null;
   errorMessage: string | null;
   toastMessage: string | null;
   dialog: ExplorerDialogState;
@@ -63,6 +65,11 @@ export interface ExplorerState {
   startRename: (entry: FsEntry) => void;
   cancelInlineRename: () => void;
   addToAntigravityChat: (entry: FsEntry) => void;
+
+  startInternalDrag: (entry: FsEntry) => void;
+  setDropTargetDir: (dirPath: string | null) => void;
+  endInternalDrag: () => void;
+  moveEntryByDrag: (sourcePath: string, targetDir: string) => Promise<boolean>;
 
   importFilesViaDialog: () => Promise<void>;
   importDroppedPaths: (sourcePaths: string[]) => Promise<void>;

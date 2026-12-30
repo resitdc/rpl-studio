@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
   ClipboardPaste,
   Copy,
+  File as FileIcon,
   FileCode2,
   FilePlus,
+  Folder,
   FolderInput,
   FolderPlus,
   Link2,
@@ -18,7 +27,12 @@ import {
 import { Button, VirtualList } from '@/components/ui';
 import { isTauriRuntime } from '@/core/ipc';
 import { cn } from '@/utils/cn';
-import { useExplorerStore } from '../store/explorer-store';
+import {
+  canDropEntryIntoDir,
+  extractBaseName,
+  useExplorerStore,
+} from '../store/explorer-store';
+import type { FsEntry } from '../types/explorer.types';
 import {
   flattenExplorerTree,
   type FlattenedTreeNode,
@@ -28,6 +42,25 @@ import { EmptyFolderRow, FileTreeItem } from './FileTreeItem';
 import styles from './ExplorerSidebar.module.scss';
 
 const EXPLORER_ROW_HEIGHT = 26;
+const DRAG_THRESHOLD_PX = 6;
+const TOUCH_LONG_PRESS_MS = 220;
+const AUTO_EXPAND_HOVER_MS = 550;
+const EDGE_SCROLL_ZONE_PX = 28;
+
+interface ActivePointerDrag {
+  pointerId: number;
+  pointerType: string;
+  entry: FsEntry;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  isDragging: boolean;
+  longPressTimer: ReturnType<typeof setTimeout> | null;
+  autoExpandTimer: ReturnType<typeof setTimeout> | null;
+  autoExpandDir: string | null;
+  scrollRaf: number | null;
+}
 
 export function ExplorerSidebar() {
   const rootPath = useExplorerStore((s) => s.rootPath);
@@ -36,6 +69,8 @@ export function ExplorerSidebar() {
   const expandedPaths = useExplorerStore((s) => s.expandedPaths);
   const isLoading = useExplorerStore((s) => s.isLoading);
   const isDragOver = useExplorerStore((s) => s.isDragOver);
+  const draggingEntry = useExplorerStore((s) => s.draggingEntry);
+  const dropTargetDir = useExplorerStore((s) => s.dropTargetDir);
   const errorMessage = useExplorerStore((s) => s.errorMessage);
   const toastMessage = useExplorerStore((s) => s.toastMessage);
   const dialog = useExplorerStore((s) => s.dialog);
@@ -57,8 +92,17 @@ export function ExplorerSidebar() {
   const copyPath = useExplorerStore((s) => s.copyPath);
   const startRename = useExplorerStore((s) => s.startRename);
   const addToAntigravityChat = useExplorerStore((s) => s.addToAntigravityChat);
+  const startInternalDrag = useExplorerStore((s) => s.startInternalDrag);
+  const setDropTargetDir = useExplorerStore((s) => s.setDropTargetDir);
+  const endInternalDrag = useExplorerStore((s) => s.endInternalDrag);
+  const moveEntryByDrag = useExplorerStore((s) => s.moveEntryByDrag);
+  const toggleDir = useExplorerStore((s) => s.toggleDir);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const sidebarRef = useRef<HTMLDivElement | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<ActivePointerDrag | null>(null);
+  const suppressClickUntilRef = useRef<number>(0);
 
   useLayoutEffect(() => {
     if (!contextMenu || !menuRef.current) return;
@@ -98,21 +142,326 @@ export function ExplorerSidebar() {
     [rootPath, entriesByDir, expandedPaths],
   );
 
-  const renderTreeRow = useCallback((node: FlattenedTreeNode) => {
-    if (node.kind === 'empty') {
-      return <EmptyFolderRow depth={node.depth} />;
-    }
-    return (
-      <FileTreeItem
-        entry={node.entry}
-        depth={node.depth}
-        isExpanded={node.isExpanded}
-      />
-    );
+  const updateGhostPosition = useCallback((x: number, y: number) => {
+    const el = ghostRef.current;
+    if (!el) return;
+    el.style.setProperty('--drag-x', `${x + 12}px`);
+    el.style.setProperty('--drag-y', `${y + 12}px`);
   }, []);
 
+  const clearAutoExpand = useCallback((state: ActivePointerDrag) => {
+    if (state.autoExpandTimer) {
+      clearTimeout(state.autoExpandTimer);
+      state.autoExpandTimer = null;
+    }
+    state.autoExpandDir = null;
+  }, []);
+
+  const resolveDropDirAtPoint = useCallback(
+    (clientX: number, clientY: number, state: ActivePointerDrag): string | null => {
+      const sidebar = sidebarRef.current;
+      const currentRoot = useExplorerStore.getState().rootPath;
+      if (!sidebar || !currentRoot) {
+        clearAutoExpand(state);
+        return null;
+      }
+
+      const rect = sidebar.getBoundingClientRect();
+      const insideSidebar =
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom;
+
+      if (!insideSidebar) {
+        clearAutoExpand(state);
+        return null;
+      }
+
+      const hit =
+        typeof document.elementFromPoint === 'function'
+          ? (document.elementFromPoint(clientX, clientY) as HTMLElement | null)
+          : null;
+
+      let candidateDir: string | null = null;
+      const dropEl = hit?.closest<HTMLElement>('[data-explorer-drop-dir]');
+
+      if (dropEl && sidebar.contains(dropEl)) {
+        candidateDir = dropEl.getAttribute('data-explorer-drop-dir');
+        const entryPath = dropEl.getAttribute('data-explorer-entry-path');
+        const isDir = dropEl.getAttribute('data-explorer-is-dir') === 'true';
+        const isExpanded = Boolean(
+          entryPath && useExplorerStore.getState().expandedPaths[entryPath],
+        );
+
+        if (
+          isDir &&
+          entryPath &&
+          !isExpanded &&
+          canDropEntryIntoDir(state.entry, entryPath)
+        ) {
+          if (state.autoExpandDir !== entryPath) {
+            clearAutoExpand(state);
+            state.autoExpandDir = entryPath;
+            state.autoExpandTimer = setTimeout(() => {
+              const allEntries = Object.values(
+                useExplorerStore.getState().entriesByDir,
+              ).flat();
+              const folderEntry = allEntries.find((e) => e.path === entryPath);
+              if (folderEntry && folderEntry.isDir) {
+                void toggleDir(folderEntry);
+              }
+            }, AUTO_EXPAND_HOVER_MS);
+          }
+        } else {
+          clearAutoExpand(state);
+        }
+      } else {
+        // Empty space inside tree or project header -> move to workspace root folder
+        clearAutoExpand(state);
+        candidateDir = currentRoot;
+      }
+
+      if (candidateDir && canDropEntryIntoDir(state.entry, candidateDir)) {
+        return candidateDir;
+      }
+      return null;
+    },
+    [clearAutoExpand, toggleDir],
+  );
+
+  const cleanupDragSession = useCallback(
+    (
+      onMove: (ev: PointerEvent) => void,
+      onUp: (ev: PointerEvent) => void,
+      onCancel: (ev: PointerEvent) => void,
+      onKey: (ev: KeyboardEvent) => void,
+    ) => {
+      const state = dragRef.current;
+      if (state) {
+        if (state.longPressTimer) clearTimeout(state.longPressTimer);
+        clearAutoExpand(state);
+        if (state.scrollRaf !== null) cancelAnimationFrame(state.scrollRaf);
+      }
+      dragRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKey);
+    },
+    [clearAutoExpand],
+  );
+
+  // Ensure drag state is cleared on unmount
+  useEffect(() => {
+    return () => {
+      const state = dragRef.current;
+      if (state) {
+        if (state.longPressTimer) clearTimeout(state.longPressTimer);
+        if (state.autoExpandTimer) clearTimeout(state.autoExpandTimer);
+        if (state.scrollRaf !== null) cancelAnimationFrame(state.scrollRaf);
+        dragRef.current = null;
+      }
+      endInternalDrag();
+    };
+  }, [endInternalDrag]);
+
+  // Keep ghost positioned immediately on initial render of drag pill
+  useLayoutEffect(() => {
+    if (draggingEntry && dragRef.current) {
+      updateGhostPosition(dragRef.current.lastX, dragRef.current.lastY);
+    }
+  }, [draggingEntry, updateGhostPosition]);
+
+  const handleItemPointerDown = useCallback(
+    (entry: FsEntry, e: ReactPointerEvent<HTMLDivElement>) => {
+      if (typeof e.button === 'number' && e.button !== 0) return;
+      if (useExplorerStore.getState().renamingPath) return;
+      if (dragRef.current) return;
+
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('button, input')) return;
+
+      const pointerId = typeof e.pointerId === 'number' ? e.pointerId : 0;
+      const pointerType = e.pointerType || 'mouse';
+
+      const state: ActivePointerDrag = {
+        pointerId,
+        pointerType,
+        entry,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        isDragging: false,
+        longPressTimer: null,
+        autoExpandTimer: null,
+        autoExpandDir: null,
+        scrollRaf: null,
+      };
+      dragRef.current = state;
+
+      const startEdgeScrollLoop = () => {
+        let lastFrameTime = performance.now();
+        const tick = (now: number) => {
+          const cur = dragRef.current;
+          if (!cur || !cur.isDragging) return;
+          const dt = Math.min(48, Math.max(0, now - lastFrameTime));
+          lastFrameTime = now;
+
+          const treeEl =
+            sidebarRef.current?.querySelector<HTMLElement>('[role="tree"]');
+          if (treeEl && treeEl.scrollHeight > treeEl.clientHeight) {
+            const rect = treeEl.getBoundingClientRect();
+            const topDist = cur.lastY - rect.top;
+            const bottomDist = rect.bottom - cur.lastY;
+            let delta = 0;
+            if (topDist < EDGE_SCROLL_ZONE_PX && cur.lastY >= rect.top - 40) {
+              const intensity = Math.min(
+                1.5,
+                (EDGE_SCROLL_ZONE_PX - topDist) / EDGE_SCROLL_ZONE_PX,
+              );
+              delta = -intensity * 0.35 * dt;
+            } else if (
+              bottomDist < EDGE_SCROLL_ZONE_PX &&
+              cur.lastY <= rect.bottom + 40
+            ) {
+              const intensity = Math.min(
+                1.5,
+                (EDGE_SCROLL_ZONE_PX - bottomDist) / EDGE_SCROLL_ZONE_PX,
+              );
+              delta = intensity * 0.35 * dt;
+            }
+            if (delta !== 0) {
+              treeEl.scrollTop += delta;
+              const nextDir = resolveDropDirAtPoint(cur.lastX, cur.lastY, cur);
+              setDropTargetDir(nextDir);
+            }
+          }
+          cur.scrollRaf = requestAnimationFrame(tick);
+        };
+        state.scrollRaf = requestAnimationFrame(tick);
+      };
+
+      const activateDrag = () => {
+        if (dragRef.current !== state || state.isDragging) return;
+        state.isDragging = true;
+        startInternalDrag(state.entry);
+        updateGhostPosition(state.lastX, state.lastY);
+        const dir = resolveDropDirAtPoint(state.lastX, state.lastY, state);
+        setDropTargetDir(dir);
+        startEdgeScrollLoop();
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        const evId = typeof ev.pointerId === 'number' ? ev.pointerId : 0;
+        if (evId !== state.pointerId) return;
+        state.lastX = ev.clientX;
+        state.lastY = ev.clientY;
+
+        if (!state.isDragging) {
+          const dist = Math.hypot(
+            ev.clientX - state.startX,
+            ev.clientY - state.startY,
+          );
+          if (state.pointerType === 'touch') {
+            if (dist > 8) {
+              cleanupDragSession(onMove, onUp, onCancel, onKey);
+            }
+            return;
+          }
+          if (dist >= DRAG_THRESHOLD_PX) {
+            activateDrag();
+          }
+          return;
+        }
+
+        ev.preventDefault();
+        updateGhostPosition(ev.clientX, ev.clientY);
+        const nextDir = resolveDropDirAtPoint(ev.clientX, ev.clientY, state);
+        setDropTargetDir(nextDir);
+      };
+
+      const onUp = (ev: PointerEvent) => {
+        const evId = typeof ev.pointerId === 'number' ? ev.pointerId : 0;
+        if (evId !== state.pointerId) return;
+        const wasDragging = state.isDragging;
+        const finalTargetDir = wasDragging
+          ? (resolveDropDirAtPoint(ev.clientX, ev.clientY, state) ??
+            useExplorerStore.getState().dropTargetDir)
+          : null;
+        const draggedEntry = state.entry;
+
+        cleanupDragSession(onMove, onUp, onCancel, onKey);
+        if (wasDragging) {
+          suppressClickUntilRef.current = Date.now() + 250;
+          endInternalDrag();
+          if (finalTargetDir && canDropEntryIntoDir(draggedEntry, finalTargetDir)) {
+            void moveEntryByDrag(draggedEntry.path, finalTargetDir);
+          }
+        }
+      };
+
+      const onCancel = (ev: PointerEvent) => {
+        const evId = typeof ev.pointerId === 'number' ? ev.pointerId : 0;
+        if (evId !== state.pointerId) return;
+        const wasDragging = state.isDragging;
+        cleanupDragSession(onMove, onUp, onCancel, onKey);
+        if (wasDragging) {
+          endInternalDrag();
+        }
+      };
+
+      const onKey = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          const wasDragging = state.isDragging;
+          cleanupDragSession(onMove, onUp, onCancel, onKey);
+          if (wasDragging) {
+            endInternalDrag();
+          }
+        }
+      };
+
+      if (state.pointerType === 'touch') {
+        state.longPressTimer = setTimeout(activateDrag, TOUCH_LONG_PRESS_MS);
+      }
+
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+      window.addEventListener('keydown', onKey);
+    },
+    [
+      cleanupDragSession,
+      endInternalDrag,
+      moveEntryByDrag,
+      resolveDropDirAtPoint,
+      setDropTargetDir,
+      startInternalDrag,
+      updateGhostPosition,
+    ],
+  );
+
+  const renderTreeRow = useCallback(
+    (node: FlattenedTreeNode) => {
+      if (node.kind === 'empty') {
+        return <EmptyFolderRow depth={node.depth} parentPath={node.parentPath} />;
+      }
+      return (
+        <FileTreeItem
+          entry={node.entry}
+          depth={node.depth}
+          isExpanded={node.isExpanded}
+          onItemPointerDown={handleItemPointerDown}
+          suppressClickUntilRef={suppressClickUntilRef}
+        />
+      );
+    },
+    [handleItemPointerDown],
+  );
+
   const getNodeKey = useCallback((node: FlattenedTreeNode) => node.key, []);
-  const sidebarRef = useRef<HTMLDivElement | null>(null);
 
   // Native Tauri v2 Drag-and-Drop file import scoped strictly to the Explorer sidebar
   useEffect(() => {
@@ -206,12 +555,26 @@ export function ExplorerSidebar() {
     }
   };
 
+  const isRootDropTarget = Boolean(
+    draggingEntry && dropTargetDir && rootPath && dropTargetDir === rootPath,
+  );
+  const dropTargetLabel = dropTargetDir
+    ? dropTargetDir === rootPath
+      ? (rootName ?? extractBaseName(dropTargetDir))
+      : extractBaseName(dropTargetDir)
+    : null;
+
   return (
     <div
       ref={sidebarRef}
-      className={cn(styles.container, isDragOver && styles.dragOver)}
+      className={cn(
+        styles.container,
+        isDragOver && styles.dragOver,
+        draggingEntry && styles.draggingActive,
+        isRootDropTarget && styles.rootDropActive,
+      )}
     >
-      <div className={styles.toolbar}>
+      <div className={styles.toolbar} data-explorer-root-drop="true">
         <span className={styles.projectName} title={rootPath}>
           {rootName}
         </span>
@@ -302,6 +665,30 @@ export function ExplorerSidebar() {
 
       {isDragOver ? (
         <div className={styles.dropHint}>Lepas file untuk mengimpor ke proyek</div>
+      ) : draggingEntry ? (
+        <div className={styles.dropHint} role="status">
+          {dropTargetLabel
+            ? `Lepas untuk memindahkan "${draggingEntry.name}" ke ${dropTargetLabel}`
+            : `Geser "${draggingEntry.name}" ke folder tujuan atau area kosong (root)`}
+        </div>
+      ) : null}
+
+      {draggingEntry ? (
+        <div
+          ref={ghostRef}
+          className={styles.dragGhost}
+          aria-hidden="true"
+        >
+          {draggingEntry.isDir ? (
+            <Folder size={13} className={styles.ghostFolderIcon} />
+          ) : (
+            <FileIcon size={13} className={styles.ghostFileIcon} />
+          )}
+          <span className={styles.ghostName}>{draggingEntry.name}</span>
+          {dropTargetLabel ? (
+            <span className={styles.ghostTarget}>→ {dropTargetLabel}</span>
+          ) : null}
+        </div>
       ) : null}
 
       {contextMenu ? (
