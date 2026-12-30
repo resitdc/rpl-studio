@@ -1,9 +1,12 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useId, useMemo, useState, type FormEvent } from 'react';
 import {
+  Ban,
   Bookmark,
+  Braces,
   Code2,
   Copy,
   Download,
+  ListChecks,
   PanelLeft,
   Plug,
   Plus,
@@ -164,6 +167,7 @@ export function HttpWorkspace() {
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [curlModalOpen, setCurlModalOpen] = useState(false);
   const [snippetModalOpen, setSnippetModalOpen] = useState(false);
+  const bodyTypeGroupId = useId();
 
   const pathVarEntries = Object.entries(pathVariables);
 
@@ -595,35 +599,82 @@ export function HttpWorkspace() {
 
                   {activeRequestTab === 'body' ? (
                     <div className={styles.bodyPane}>
-                      <div className={styles.radioRow} role="radiogroup" aria-label="Tipe Body">
-                        {(
-                          [
-                            { id: 'none', label: 'None' },
-                            { id: 'json', label: 'JSON' },
-                            { id: 'form-data', label: 'Form-Data' },
-                          ] as Array<{ id: HttpBodyType; label: string }>
-                        ).map((opt) => (
-                          <label key={opt.id} className={styles.radioLabel}>
-                            <input
-                              type="radio"
-                              name="http-body-type"
-                              checked={bodyType === opt.id}
-                              onChange={() => setBodyType(opt.id)}
-                            />
-                            <span>{opt.label}</span>
-                          </label>
-                        ))}
+                      <div className={styles.bodyToolbar}>
+                        <fieldset className={styles.bodyTypeGroup}>
+                          <legend className={styles.visuallyHidden}>Tipe Body</legend>
+                          {(
+                            [
+                              { id: 'none', label: 'None', Icon: Ban },
+                              { id: 'json', label: 'JSON', Icon: Braces },
+                              { id: 'form-data', label: 'Form-Data', Icon: ListChecks },
+                            ] as Array<{
+                              id: HttpBodyType;
+                              label: string;
+                              Icon: typeof Ban;
+                            }>
+                          ).map(({ id, label, Icon }) => {
+                            const inputId = `${bodyTypeGroupId}-${id}`;
+                            const isSelected = bodyType === id;
+                            return (
+                              <span key={id} className={styles.bodyTypeItem}>
+                                <input
+                                  id={inputId}
+                                  type="radio"
+                                  name={`http-body-type-${bodyTypeGroupId}`}
+                                  value={id}
+                                  className={styles.visuallyHidden}
+                                  checked={isSelected}
+                                  onChange={() => setBodyType(id)}
+                                />
+                                <label
+                                  htmlFor={inputId}
+                                  className={cn(
+                                    styles.bodyTypeOption,
+                                    isSelected && styles.bodyTypeOptionActive,
+                                  )}
+                                >
+                                  <Icon
+                                    size={13}
+                                    aria-hidden="true"
+                                    className={styles.bodyTypeIcon}
+                                  />
+                                  <span>{label}</span>
+                                </label>
+                              </span>
+                            );
+                          })}
+                        </fieldset>
+
+                        {bodyType !== 'none' ? (
+                          <span className={styles.bodyContentTypeBadge}>
+                            {bodyType === 'json'
+                              ? 'application/json'
+                              : 'x-www-form-urlencoded'}
+                          </span>
+                        ) : null}
                       </div>
 
                       {bodyType === 'none' ? (
-                        <div className={styles.emptyBodyHint}>
-                          Request ini gapunya body
+                        <div className={styles.emptyBodyCard}>
+                          <Ban
+                            size={18}
+                            aria-hidden="true"
+                            className={styles.emptyBodyIcon}
+                          />
+                          <span className={styles.emptyBodyTitle}>
+                            Request ini gapunya body
+                          </span>
+                          <span className={styles.emptyBodySub}>
+                            Pilih JSON atau Form-Data untuk mengirim payload ke server.
+                          </span>
                         </div>
                       ) : bodyType === 'json' ? (
                         <textarea
                           className={styles.jsonTextarea}
                           aria-label="JSON Body"
                           placeholder='{"key": "value"}'
+                          autoCorrect="off"
+                          autoCapitalize="none"
                           spellCheck={false}
                           value={jsonBody}
                           onChange={(e) => setJsonBody(e.target.value)}
