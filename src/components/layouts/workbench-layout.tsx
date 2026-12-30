@@ -11,7 +11,6 @@ import {
   ChevronDown,
   ChevronUp,
   Code2,
-  Sparkles,
 } from 'lucide-react';
 import {
   ActivityApiIcon,
@@ -21,6 +20,7 @@ import {
   ActivityRoomIcon,
   ActivitySearchIcon,
   ActivitySettingsIcon,
+  AntigravityIcon,
   Button,
   Modal,
 } from '@/components/ui';
@@ -287,7 +287,7 @@ export function WorkbenchLayout() {
               aria-pressed={isRightPanelOpen}
               onClick={() => toggleRightPanel(currentRightPanel.id)}
             >
-              {currentRightPanel.icon ?? <Sparkles size={14} />}
+              {currentRightPanel.icon ?? <AntigravityIcon size={14} />}
               <span className={styles.rightPanelToggleLabel}>
                 {currentRightPanel.title}
               </span>

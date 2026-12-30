@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-react';
+import { AntigravityIcon } from '@/components/ui';
 import { eventBus } from '@/core/events';
 import type { FeatureModule } from '@/core/registry';
 import { AntigravityPanel } from './components/AntigravityPanel';
@@ -10,7 +10,7 @@ export const antigravityFeature: FeatureModule = {
     {
       id: 'antigravity.panel',
       title: 'Antigravity',
-      icon: <Sparkles size={13} />,
+      icon: <AntigravityIcon size={14} />,
       order: 10,
       component: AntigravityPanel,
     },

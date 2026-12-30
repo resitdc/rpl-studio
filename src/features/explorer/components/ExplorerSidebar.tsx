@@ -20,11 +20,10 @@ import {
   Pencil,
   RefreshCw,
   Scissors,
-  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { Button, VirtualList } from '@/components/ui';
+import { AntigravityIcon, Button, VirtualList } from '@/components/ui';
 import { isTauriRuntime } from '@/core/ipc';
 import { cn } from '@/utils/cn';
 import {
@@ -781,7 +780,7 @@ export function ExplorerSidebar() {
             className={cn(styles.ctxItem, styles.ctxItemAccent)}
             onClick={() => addToAntigravityChat(contextMenu.entry)}
           >
-            <Sparkles size={13} />
+            <AntigravityIcon size={13} />
             <span>Add to Antigravity Chat</span>
           </button>
         </div>

@@ -35,7 +35,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import { Button, Modal, Select } from '@/components/ui';
+import { AntigravityIcon, Button, Modal, Select } from '@/components/ui';
 import { eventBus } from '@/core/events';
 import { cn } from '@/utils/cn';
 import { pickAttachmentFilesIpc } from '../services/antigravity-ipc';
@@ -474,7 +474,7 @@ export function AntigravityPanel() {
       <header className={styles.panelHeader}>
         <div className={styles.headerLeft}>
           <span className={styles.brandBadge}>
-            <Sparkles size={13} />
+            <AntigravityIcon size={15} />
           </span>
           <span className={styles.brandTitle}>Antigravity</span>
           {status?.installed && status.version ? (
@@ -715,7 +715,7 @@ export function AntigravityPanel() {
             ) : messages.length === 0 ? (
               <div className={styles.emptyChat}>
                 <span className={styles.gateLogo}>
-                  <Sparkles size={20} />
+                  <AntigravityIcon size={24} />
                 </span>
                 <strong>Antigravity siap membantu</strong>
                 <p className={styles.emptyChatHint}>

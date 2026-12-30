@@ -5,9 +5,8 @@ import {
   ExternalLink,
   KeyRound,
   RefreshCw,
-  Sparkles,
 } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { AntigravityIcon, Button } from '@/components/ui';
 import { openExternalUrlIpc } from '../services/antigravity-ipc';
 import { useAntigravityStore } from '../store/antigravity-store';
 import styles from './AntigravityPanel.module.scss';
@@ -73,7 +72,7 @@ export function AuthGate() {
       <div className={styles.gateRoot}>
         <div className={styles.gateCard}>
           <span className={styles.gateLogo}>
-            <Sparkles size={24} />
+            <AntigravityIcon size={26} />
           </span>
           <h3 className={styles.gateTitle}>Pasang Antigravity</h3>
           <p className={styles.gateDesc}>
@@ -132,7 +131,7 @@ export function AuthGate() {
     <div className={styles.gateRoot}>
       <div className={styles.gateCard}>
         <span className={styles.gateLogo}>
-          <Sparkles size={24} />
+          <AntigravityIcon size={26} />
         </span>
         <h3 className={styles.gateTitle}>Masuk ke Antigravity</h3>
         <p className={styles.gateDesc}>

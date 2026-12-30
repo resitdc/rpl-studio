@@ -8,6 +8,8 @@ export {
   ActivitySettingsIcon,
 } from './ActivityIcons';
 export type { ActivityIconProps } from './ActivityIcons';
+export { AntigravityIcon } from './AntigravityIcon';
+export type { AntigravityIconProps } from './AntigravityIcon';
 export { Button } from './Button';
 export type { ButtonProps } from './Button';
 export { IconButton } from './IconButton';
