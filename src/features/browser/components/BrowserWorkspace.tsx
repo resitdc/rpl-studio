@@ -47,6 +47,7 @@ export function BrowserWorkspace() {
 
   const navigate = useBrowserStore((s) => s.navigate);
   const setAddressInput = useBrowserStore((s) => s.setAddressInput);
+  const syncNativeUrl = useBrowserStore((s) => s.syncNativeUrl);
   const goBack = useBrowserStore((s) => s.goBack);
   const goForward = useBrowserStore((s) => s.goForward);
   const reload = useBrowserStore((s) => s.reload);
@@ -205,18 +206,29 @@ export function BrowserWorkspace() {
   useEffect(() => {
     const handleAndroidBrowserEvent = (event: Event) => {
       const detail = (
-        event as CustomEvent<{ type?: string; url?: string }>
+        event as CustomEvent<{
+          type?: string;
+          url?: string;
+          progress?: number;
+        }>
       ).detail;
       if (!detail) return;
       if (detail.type === 'started') {
         setLoading(true);
         if (detail.url) {
-          setAddressInput(detail.url);
+          syncNativeUrl(detail.url);
+        }
+      } else if (detail.type === 'progress') {
+        if (typeof detail.progress === 'number') {
+          setLoading(detail.progress < 100);
+        }
+        if (detail.url) {
+          syncNativeUrl(detail.url);
         }
       } else if (detail.type === 'finished') {
         setLoading(false);
         if (detail.url) {
-          setAddressInput(detail.url);
+          syncNativeUrl(detail.url);
         }
       }
     };
@@ -228,7 +240,7 @@ export function BrowserWorkspace() {
         handleAndroidBrowserEvent,
       );
     };
-  }, [setLoading, setAddressInput]);
+  }, [setLoading, syncNativeUrl]);
 
   const sendBridgeCommand = useCallback(
     (command: Record<string, unknown>) => {
@@ -347,12 +359,15 @@ export function BrowserWorkspace() {
         <button
           type="button"
           className={styles.navBtn}
-          title="Muat Ulang"
+          title={isLoading ? 'Sedang memuat...' : 'Muat Ulang'}
           aria-label="Muat Ulang Halaman"
           disabled={isStartPage}
           onClick={handleReload}
         >
-          <RotateCw size={15} />
+          <RotateCw
+            size={15}
+            className={isLoading ? styles.spinIcon : undefined}
+          />
         </button>
 
         <form className={styles.urlForm} onSubmit={handleAddressSubmit}>
@@ -456,9 +471,17 @@ export function BrowserWorkspace() {
         >
           <ExternalLink size={15} />
         </button>
-      </header>
 
-      {isLoading ? <div className={styles.loadingBar} /> : null}
+        {isLoading ? (
+          <div
+            className={styles.loadingBar}
+            role="progressbar"
+            aria-label="Memuat halaman"
+          >
+            <div className={styles.loadingBarFill} />
+          </div>
+        ) : null}
+      </header>
 
       {showExternalHint ? (
         <div className={styles.externalBanner} role="status">

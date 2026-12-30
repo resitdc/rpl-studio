@@ -26,6 +26,7 @@ class MainActivity : TauriActivity() {
   private var hostWebView: WebView? = null
   private var embeddedBrowserView: WebView? = null
   private var lastLoadedUrl: String? = null
+  private var lastRequestedUrl: String? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -64,11 +65,14 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
-  private fun dispatchBrowserEvent(type: String, url: String) {
+  private fun dispatchBrowserEvent(type: String, url: String, progress: Int? = null) {
     val host = hostWebView ?: return
     val payload = JSONObject().apply {
       put("type", type)
       put("url", url)
+      if (progress != null) {
+        put("progress", progress)
+      }
     }.toString()
     val js = "window.dispatchEvent(new CustomEvent('rpl-android-browser', { detail: $payload }));"
     host.post {
@@ -97,7 +101,13 @@ class MainActivity : TauriActivity() {
       CookieManager.getInstance().setAcceptCookie(true)
       CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
-      webChromeClient = WebChromeClient()
+      webChromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+          super.onProgressChanged(view, newProgress)
+          val url = view?.url ?: lastLoadedUrl ?: ""
+          dispatchBrowserEvent("progress", url, newProgress)
+        }
+      }
       webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(
           view: WebView?,
@@ -111,7 +121,8 @@ class MainActivity : TauriActivity() {
           super.onPageStarted(view, url, favicon)
           if (!url.isNullOrBlank()) {
             lastLoadedUrl = url
-            dispatchBrowserEvent("started", url)
+            lastRequestedUrl = url
+            dispatchBrowserEvent("started", url, 15)
           }
         }
 
@@ -119,7 +130,8 @@ class MainActivity : TauriActivity() {
           super.onPageFinished(view, url)
           if (!url.isNullOrBlank()) {
             lastLoadedUrl = url
-            dispatchBrowserEvent("finished", url)
+            lastRequestedUrl = url
+            dispatchBrowserEvent("finished", url, 100)
           }
         }
       }
@@ -175,7 +187,11 @@ class MainActivity : TauriActivity() {
             browser.bringToFront()
           }
 
-          if (forceNavigate || lastLoadedUrl != url) {
+          // Only trigger a new page load when the user explicitly navigates/reloads.
+          // Bounds-only resizes (e.g., soft keyboard opening on a WordPress input) must
+          // never reload the page and wipe out in-progress forms or redirects.
+          if (forceNavigate || lastRequestedUrl != url) {
+            lastRequestedUrl = url
             lastLoadedUrl = url
             browser.loadUrl(url)
           }

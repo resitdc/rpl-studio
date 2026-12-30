@@ -11,6 +11,7 @@
 }
 
 .addressBar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -72,10 +73,45 @@
 }
 
 .loadingBar {
-  height: 2px;
-  width: 100%;
-  background-color: var(--color-accent);
-  flex-shrink: 0;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background-color: rgba(37, 104, 231, 0.2);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.loadingBarFill {
+  width: 42%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #3b82f6, #60a5fa, transparent);
+  animation: browser-loading-slide 1.15s ease-in-out infinite;
+}
+
+.spinIcon {
+  animation: browser-reload-spin 0.85s linear infinite;
+  color: #60a5fa;
+}
+
+@keyframes browser-loading-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes browser-reload-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .deviceGroup {
