@@ -19,6 +19,8 @@ export interface BuiltInRuntimeInfo {
   version: string;
   description: string;
   languageKey: string;
+  toggleable?: boolean;
+  enabled?: boolean;
 }
 
 export interface RuntimeVersionEntry {
@@ -103,6 +105,7 @@ export interface RuntimeState {
   manifestError: string | null;
   progressById: Record<string, RuntimeProgressPayload>;
   pendingDeleteEntry: RuntimeVersionEntry | null;
+  togglingBuiltInId: string | null;
 
   activeFilePath: string | null;
   activeFileName: string | null;
@@ -120,6 +123,7 @@ export interface RuntimeState {
   requestDeleteRuntime: (entry: RuntimeVersionEntry) => void;
   cancelDeleteRuntime: () => void;
   confirmDeleteRuntime: () => Promise<void>;
+  toggleBuiltInRuntime: (builtIn: BuiltInRuntimeInfo, enabled: boolean) => Promise<void>;
   applyProgressEvent: (payload: RuntimeProgressPayload) => void;
 
   setActiveFile: (path: string | null, fileName: string | null) => void;

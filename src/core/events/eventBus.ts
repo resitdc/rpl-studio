@@ -77,6 +77,7 @@ export interface StudioEventMap {
     detectedProjectType: string;
   };
   'database:openSqliteFile': { path: string };
+  'mysql:stateChanged': { enabled: boolean; running: boolean; port: number };
   'rightPanel:toggle': { id?: string } | undefined;
   'rightPanel:setOpen': { open: boolean; id?: string };
   'antigravity:attachFile': { path: string; name: string };

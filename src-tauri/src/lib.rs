@@ -10,6 +10,7 @@ use crate::features::fs_explorer::watcher::FsWatcherState;
 use crate::features::http_client::ws_service::WsClientState;
 use crate::features::local_server::embedded_browser::EmbeddedBrowserState;
 use crate::features::local_server::service::LocalServerState;
+use crate::features::mysql_server::service::MysqlServerState;
 use crate::features::terminal::service::TerminalState;
 
 /// Composition root for RPL Studio (shared by Desktop and Android/iOS).
@@ -29,7 +30,18 @@ pub fn run() {
         .manage(EmbeddedBrowserState::new())
         .manage(FsWatcherState::new())
         .manage(LocalServerState::new())
+        .manage(MysqlServerState::new())
         .manage(TerminalState::new())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let cfg = app.state::<MysqlServerState>().load_config(&handle);
+            if cfg.enabled && cfg.auto_start {
+                tauri::async_runtime::spawn(async move {
+                    let _ = handle.state::<MysqlServerState>().start(&handle).await;
+                });
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
             // Ensure no zombie php.exe or PTY shells linger after closing the main window (especially on Windows).
             if matches!(event, WindowEvent::Destroyed) && window.label() == "main" {
@@ -38,6 +50,7 @@ pub fn run() {
                 window.state::<ClassroomState>().disconnect();
                 window.state::<WsClientState>().disconnect();
                 window.state::<EmbeddedBrowserState>().close(window.app_handle());
+                window.state::<MysqlServerState>().stop_sync();
                 let _ = window.state::<LocalServerState>().stop();
                 let _ = window.state::<TerminalState>().kill(None);
             }
@@ -128,6 +141,13 @@ pub fn run() {
             features::local_server::commands::browser_embedded_sync,
             features::local_server::commands::browser_embedded_hide,
             features::local_server::commands::browser_embedded_action,
+            features::mysql_server::commands::mysql_get_status,
+            features::mysql_server::commands::mysql_set_enabled,
+            features::mysql_server::commands::mysql_start,
+            features::mysql_server::commands::mysql_stop,
+            features::mysql_server::commands::mysql_restart,
+            features::mysql_server::commands::mysql_update_config,
+            features::mysql_server::commands::mysql_clear_logs,
             features::project_archive::commands::project_export_zip,
             features::project_templates::commands::project_get_default_dir,
             features::project_templates::commands::project_load_recent_projects,

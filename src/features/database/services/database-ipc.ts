@@ -253,6 +253,24 @@ export function dropTableIpc(
   >('db_drop_table', { connection, database, schema, table });
 }
 
+export interface EmbeddedMysqlPreset {
+  enabled: boolean;
+  running: boolean;
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  databases: string[];
+}
+
+export async function getEmbeddedMysqlPresetIpc(): Promise<EmbeddedMysqlPreset | null> {
+  try {
+    return await invokeCommand<EmbeddedMysqlPreset>('mysql_get_status');
+  } catch {
+    return null;
+  }
+}
+
 export function executeQueryIpc(
   connection: DbConnectionConfig,
   database: string,

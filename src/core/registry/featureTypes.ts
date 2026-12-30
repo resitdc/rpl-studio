@@ -80,6 +80,7 @@ export interface FeatureModule {
   id: string;
   name: string;
   welcomeScreen?: ComponentType;
+  welcomeServices?: OverlayContribution[];
   sidebarViews?: SidebarViewContribution[];
   rightPanels?: RightPanelContribution[];
   workspaces?: WorkspaceContribution[];

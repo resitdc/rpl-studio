@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { createElement, useEffect, useState } from 'react';
 import {
   Archive,
   Clock,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import rakodaBlueLogo from '@/assets/logos/rakoda-blue.svg';
 import { commandRegistry } from '@/core/commands';
+import { useFeatureRegistry } from '@/core/registry';
 import { cn } from '@/utils/cn';
 import {
   needsAndroidPersistentStoragePermission,
@@ -35,6 +36,7 @@ function formatRelativeTime(timestamp: number): string {
 }
 
 export function WelcomeView() {
+  const welcomeServices = useFeatureRegistry((s) => s.welcomeServices);
   const recentProjects = useWelcomeStore((s) => s.recentProjects);
   const exportingPath = useWelcomeStore((s) => s.exportingPath);
   const noticeMessage = useWelcomeStore((s) => s.noticeMessage);
@@ -152,6 +154,10 @@ export function WelcomeView() {
             <span className={styles.cardSubtitle}>Pengaturan aplikasi</span>
           </button>
         </section>
+
+        {welcomeServices.map((svc) =>
+          createElement(svc.component, { key: svc.id }),
+        )}
 
         {showStorageBanner ? (
           <div className={styles.storageBanner} role="region" aria-label="Akses Penyimpanan Permanen">

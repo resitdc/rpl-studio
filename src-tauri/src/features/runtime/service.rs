@@ -121,7 +121,7 @@ pub fn current_system_info() -> SystemRuntimeInfo {
     }
 }
 
-pub fn built_in_runtimes() -> Vec<BuiltInRuntimeInfo> {
+pub fn built_in_runtimes(mysql_enabled: bool) -> Vec<BuiltInRuntimeInfo> {
     vec![
         BuiltInRuntimeInfo {
             id: "rakoda@6.0.0".to_string(),
@@ -129,6 +129,8 @@ pub fn built_in_runtimes() -> Vec<BuiltInRuntimeInfo> {
             version: "6.0.0".to_string(),
             description: "Engine native Rakoda (Rust in-process, 100% offline & Play Store ready)".to_string(),
             language_key: "rpl".to_string(),
+            toggleable: false,
+            enabled: true,
         },
         BuiltInRuntimeInfo {
             id: "web@builtin".to_string(),
@@ -136,6 +138,17 @@ pub fn built_in_runtimes() -> Vec<BuiltInRuntimeInfo> {
             version: "Offline".to_string(),
             description: "Template web & aset framework CSS/JS offline bawaan RPL Studio".to_string(),
             language_key: "html".to_string(),
+            toggleable: false,
+            enabled: true,
+        },
+        BuiltInRuntimeInfo {
+            id: "mysql@embedded".to_string(),
+            name: "MYSQL SERVER".to_string(),
+            version: "Embedded".to_string(),
+            description: "Server MySQL lokal bawaan (Pure Rust, jalan offline di Desktop & Android tanpa XAMPP)".to_string(),
+            language_key: "mysql".to_string(),
+            toggleable: true,
+            enabled: mysql_enabled,
         },
     ]
 }
@@ -156,9 +169,12 @@ fn validate_segment(raw: &str, field: &str) -> AppResult<String> {
     Ok(trimmed.to_string())
 }
 
-pub async fn fetch_manifest(app_data_dir: &Path) -> AppResult<RuntimeManifestResponse> {
+pub async fn fetch_manifest(
+    app_data_dir: &Path,
+    mysql_enabled: bool,
+) -> AppResult<RuntimeManifestResponse> {
     let system_info = current_system_info();
-    let built_ins = built_in_runtimes();
+    let built_ins = built_in_runtimes(mysql_enabled);
 
     if !system_info.allow_external_downloads {
         return Ok(RuntimeManifestResponse {

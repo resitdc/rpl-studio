@@ -3,8 +3,10 @@ import {
   ArrowLeft,
   CheckCircle2,
   Cpu,
+  Database,
   Download,
   RefreshCw,
+  Settings2,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
@@ -15,7 +17,8 @@ import phpIcon from '@/assets/icons/php.svg';
 import pyIcon from '@/assets/icons/python.svg';
 import rustIcon from '@/assets/icons/rust.svg';
 import rakodaBlueLogo from '@/assets/logos/rakoda-blue.svg';
-import { Button, Modal } from '@/components/ui';
+import { Button, Modal, ToggleSwitch } from '@/components/ui';
+import { commandRegistry } from '@/core/commands';
 import { cn } from '@/utils/cn';
 import { useRuntimeStore } from '../store/runtime-store';
 import type { RuntimeVersionEntry } from '../types/runtime.types';
@@ -72,6 +75,10 @@ const RUNTIME_META: Record<
     accentClass: 'accentNode',
     icon: htmlIcon,
   },
+  mysql: {
+    description: 'Server MySQL lokal bawaan (Pure Rust, jalan di Desktop & Android)',
+    accentClass: 'accentMysql',
+  },
 };
 
 function formatBytes(bytes: number): string {
@@ -96,12 +103,14 @@ export function RuntimeManagerScreen({ onBack }: RuntimeManagerScreenProps) {
   const manifestError = useRuntimeStore((s) => s.manifestError);
   const progressById = useRuntimeStore((s) => s.progressById);
   const pendingDeleteEntry = useRuntimeStore((s) => s.pendingDeleteEntry);
+  const togglingBuiltInId = useRuntimeStore((s) => s.togglingBuiltInId);
 
   const loadManifest = useRuntimeStore((s) => s.loadManifest);
   const downloadRuntime = useRuntimeStore((s) => s.downloadRuntime);
   const requestDeleteRuntime = useRuntimeStore((s) => s.requestDeleteRuntime);
   const cancelDeleteRuntime = useRuntimeStore((s) => s.cancelDeleteRuntime);
   const confirmDeleteRuntime = useRuntimeStore((s) => s.confirmDeleteRuntime);
+  const toggleBuiltInRuntime = useRuntimeStore((s) => s.toggleBuiltInRuntime);
 
   const renderCard = (entry: RuntimeVersionEntry) => {
     const meta = RUNTIME_META[entry.runtimeKey.toLowerCase()] ?? {
@@ -282,6 +291,9 @@ export function RuntimeManagerScreen({ onBack }: RuntimeManagerScreenProps) {
                       description: builtIn.description,
                       accentClass: 'accentDefault',
                     };
+                    const isToggleable = Boolean(builtIn.toggleable);
+                    const isEnabled = builtIn.enabled ?? true;
+                    const isToggling = togglingBuiltInId === builtIn.id;
                     return (
                       <article
                         key={builtIn.id}
@@ -295,6 +307,8 @@ export function RuntimeManagerScreen({ onBack }: RuntimeManagerScreenProps) {
                                 alt=""
                                 className={styles.runtimeIcon}
                               />
+                            ) : builtIn.languageKey === 'mysql' ? (
+                              <Database size={24} className={styles.fallbackIcon} />
                             ) : (
                               <Cpu size={24} className={styles.fallbackIcon} />
                             )}
@@ -310,11 +324,46 @@ export function RuntimeManagerScreen({ onBack }: RuntimeManagerScreenProps) {
                               {builtIn.description}
                             </p>
                           </div>
-                          <span className={styles.installedBadge}>
-                            <CheckCircle2 size={13} />
-                            <span>Terpasang</span>
-                          </span>
+                          {isToggleable ? (
+                            <div className={styles.builtInToggleWrap}>
+                              <ToggleSwitch
+                                checked={isEnabled}
+                                disabled={isToggling}
+                                label={`Aktifkan ${builtIn.name}`}
+                                onChange={(checked) =>
+                                  void toggleBuiltInRuntime(builtIn, checked)
+                                }
+                              />
+                            </div>
+                          ) : (
+                            <span className={styles.installedBadge}>
+                              <CheckCircle2 size={13} />
+                              <span>Terpasang</span>
+                            </span>
+                          )}
                         </div>
+                        {isToggleable ? (
+                          <div className={styles.cardFooter}>
+                            <span className={styles.compatLabel}>
+                              {isEnabled
+                                ? 'Aktif — menu kelola MySQL Server tampil di halaman Home'
+                                : 'Nonaktif — aktifkan untuk menyalakan MySQL Server lokal'}
+                            </span>
+                            {isEnabled ? (
+                              <button
+                                type="button"
+                                className={styles.manageBuiltInBtn}
+                                onClick={() => {
+                                  onBack?.();
+                                  void commandRegistry.execute('mysql.openManager');
+                                }}
+                              >
+                                <Settings2 size={13} />
+                                <span>Kelola Server</span>
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </article>
                     );
                   })}

@@ -7,6 +7,7 @@ pub mod fs_explorer;
 pub mod fs_search;
 pub mod http_client;
 pub mod local_server;
+pub mod mysql_server;
 pub mod project_archive;
 pub mod project_templates;
 pub mod rakoda_runner;

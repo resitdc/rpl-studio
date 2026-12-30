@@ -7,6 +7,7 @@ import {
   executeCodeWithRuntime,
   fetchRuntimeManifest,
   listInstalledRuntimesForLanguage,
+  setEmbeddedMysqlEnabledIpc,
 } from '../services/runtime-ipc';
 import type {
   ActiveDocumentSnapshot,
@@ -130,6 +131,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => {
     manifestError: null,
     progressById: {},
     pendingDeleteEntry: null,
+    togglingBuiltInId: null,
 
     activeFilePath: null,
     activeFileName: null,
@@ -229,6 +231,37 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => {
     requestDeleteRuntime: (entry) => set({ pendingDeleteEntry: entry }),
 
     cancelDeleteRuntime: () => set({ pendingDeleteEntry: null }),
+
+    toggleBuiltInRuntime: async (builtIn, enabled) => {
+      if (builtIn.languageKey !== 'mysql') return;
+      set({ togglingBuiltInId: builtIn.id });
+      try {
+        const res = await setEmbeddedMysqlEnabledIpc(enabled);
+        set((state) => ({
+          togglingBuiltInId: null,
+          manifest: state.manifest
+            ? {
+                ...state.manifest,
+                builtInRuntimes: state.manifest.builtInRuntimes.map((item) =>
+                  item.id === builtIn.id
+                    ? { ...item, enabled: res.enabled }
+                    : item,
+                ),
+              }
+            : null,
+        }));
+        eventBus.emit('mysql:stateChanged', {
+          enabled: res.enabled,
+          running: res.running,
+          port: res.port,
+        });
+      } catch (err) {
+        set({
+          togglingBuiltInId: null,
+          manifestError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
 
     confirmDeleteRuntime: async () => {
       const target = get().pendingDeleteEntry;

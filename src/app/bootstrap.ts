@@ -7,6 +7,7 @@ import { editorFeature } from '@/features/editor';
 import { explorerFeature } from '@/features/explorer';
 import { httpFeature } from '@/features/http';
 import { identityFeature } from '@/features/identity';
+import { mysqlServerFeature } from '@/features/mysql_server';
 import { projectTemplatesFeature } from '@/features/project_templates';
 import { runtimeFeature } from '@/features/runtime';
 import { searchFeature } from '@/features/search';
@@ -39,6 +40,7 @@ export function bootstrapFeatures(): void {
     browserFeature,
     httpFeature,
     databaseFeature,
+    mysqlServerFeature,
     classroomFeature,
     terminalFeature,
     runtimeFeature,

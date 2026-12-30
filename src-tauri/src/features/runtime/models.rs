@@ -29,6 +29,8 @@ pub struct BuiltInRuntimeInfo {
     pub version: String,
     pub description: String,
     pub language_key: String,
+    pub toggleable: bool,
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

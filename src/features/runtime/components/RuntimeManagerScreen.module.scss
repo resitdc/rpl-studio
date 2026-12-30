@@ -156,8 +156,37 @@
 .accentJava {
   --rt-accent: #ed8b00;
 }
+.accentMysql {
+  --rt-accent: #00a8e8;
+}
 .accentDefault {
   --rt-accent: #2568e7;
+}
+
+.builtInToggleWrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.manageBuiltInBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 168, 232, 0.42);
+  background-color: rgba(0, 168, 232, 0.14);
+  color: #7dd3fc;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    background-color: rgba(0, 168, 232, 0.24);
+    color: #ffffff;
+  }
 }
 
 .cardTop {

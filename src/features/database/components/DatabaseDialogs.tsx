@@ -1,9 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
-import { Copy, FolderOpen, Plus, Trash2 } from 'lucide-react';
+import { Copy, Database, FolderOpen, Plus, Trash2, Zap } from 'lucide-react';
 import { Button, Modal, Select } from '@/components/ui';
+import { commandRegistry } from '@/core/commands';
 import { isTauriRuntime } from '@/core/ipc';
 import { cn } from '@/utils/cn';
+import {
+  getEmbeddedMysqlPresetIpc,
+  type EmbeddedMysqlPreset,
+} from '../services/database-ipc';
 import { useDatabaseStore } from '../store/database-store';
 import type {
   AlterColumnSpec,
@@ -120,6 +125,33 @@ function ConnectionModalInner({
     message: string;
   } | null>(null);
   const [isTesting, setIsTesting] = useState(false);
+  const [localMysql, setLocalMysql] = useState<EmbeddedMysqlPreset | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getEmbeddedMysqlPresetIpc().then((preset) => {
+      if (active && preset?.enabled) {
+        setLocalMysql(preset);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleAutofillLocalMysql = () => {
+    if (!localMysql) return;
+    setEngine('mysql');
+    if (!name.trim()) {
+      setName('MySQL Lokal RPL Studio');
+    }
+    setHost(localMysql.host || '127.0.0.1');
+    setPort(String(localMysql.port || 3306));
+    setUsername(localMysql.username || 'root');
+    setPassword(localMysql.password || '');
+    setDatabase(localMysql.databases[0] ?? '');
+    setTestResult(null);
+  };
 
   const handleEngineChange = (nextEngine: DbEngine) => {
     setEngine(nextEngine);
@@ -229,6 +261,44 @@ function ConnectionModalInner({
       }
     >
       <div className={styles.modalForm}>
+        {localMysql ? (
+          <div className={styles.localMysqlBanner}>
+            <div className={styles.localMysqlInfo}>
+              <Database size={14} className={styles.localMysqlIcon} />
+              <div className={styles.localMysqlText}>
+                <strong>
+                  MySQL Lokal ({localMysql.running ? 'Aktif' : 'Berhenti'} · :
+                  {localMysql.port})
+                </strong>
+                <span>
+                  {localMysql.running
+                    ? 'Langsung isi host, port, username & password secara otomatis.'
+                    : 'Nyalakan dulu server di Kelola MySQL sebelum tes koneksi.'}
+                </span>
+              </div>
+            </div>
+            <div className={styles.localMysqlBtns}>
+              {!localMysql.running ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void commandRegistry.execute('mysql.openManager')}
+                >
+                  Kelola
+                </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Zap size={12} />}
+                onClick={handleAutofillLocalMysql}
+              >
+                Isi Otomatis MySQL Lokal
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         <div className={styles.formRow}>
           <label className={styles.fieldLabel} htmlFor="db-conn-name">
             Nama Koneksi

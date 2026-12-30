@@ -48,3 +48,12 @@ export function executeCodeWithRuntime(request: {
     { request },
   );
 }
+
+export function setEmbeddedMysqlEnabledIpc(
+  enabled: boolean,
+): Promise<{ enabled: boolean; running: boolean; port: number }> {
+  return invokeCommand<
+    { enabled: boolean; running: boolean; port: number },
+    { enabled: boolean }
+  >('mysql_set_enabled', { enabled });
+}

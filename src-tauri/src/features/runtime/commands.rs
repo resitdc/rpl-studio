@@ -1,6 +1,7 @@
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 
 use crate::core::error::AppResult;
+use crate::features::mysql_server::service::MysqlServerState;
 use crate::features::runtime::models::{
     DeleteRuntimeRequest, DownloadRuntimeRequest, ExecuteCodeRequest, ExecuteCodeResponse,
     ListInstalledRequest, ListInstalledResponse, RuntimeManifestResponse,
@@ -14,9 +15,13 @@ fn resolve_app_data_dir(app: &AppHandle) -> std::path::PathBuf {
 }
 
 #[tauri::command]
-pub async fn runtime_get_manifest(app: AppHandle) -> AppResult<RuntimeManifestResponse> {
+pub async fn runtime_get_manifest(
+    app: AppHandle,
+    mysql_state: State<'_, MysqlServerState>,
+) -> AppResult<RuntimeManifestResponse> {
     let dir = resolve_app_data_dir(&app);
-    service::fetch_manifest(&dir).await
+    let mysql_enabled = mysql_state.is_enabled(&app);
+    service::fetch_manifest(&dir, mysql_enabled).await
 }
 
 #[tauri::command]
