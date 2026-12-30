@@ -129,4 +129,124 @@ describe('SQL Diagnostics Engine (Bahasa Indonesia + Quick Fixes)', () => {
       'CREATE TABLE IF NOT EXISTS siswa (id INTEGER PRIMARY KEY);',
     );
   });
+
+  it('fixes LIMIT/OFFSET typos like linit, liit, lim, offet even when SQLite reports near "1"', () => {
+    const linitRt = diagnoseRuntimeSqlError(
+      'near "1": syntax error in SELECT * FROM Siswa linit 1 at offset 26',
+      'SELECT * FROM Siswa linit 1',
+      schoolSchema,
+    );
+    expect(linitRt.category).toBe('TYPO');
+    expect(linitRt.title).toContain('linit');
+    expect(linitRt.quickFix?.replacementSql).toBe('SELECT * FROM Siswa LIMIT 1');
+
+    const liitRt = diagnoseRuntimeSqlError(
+      'near "1": syntax error in SELECT * FROM Siswa liit 1 at offset 25',
+      'SELECT * FROM Siswa liit 1',
+      schoolSchema,
+    );
+    expect(liitRt.category).toBe('TYPO');
+    expect(liitRt.quickFix?.replacementSql).toBe('SELECT * FROM Siswa LIMIT 1');
+
+    const limRt = diagnoseRuntimeSqlError(
+      'near "5": syntax error in SELECT * FROM siswa lim 5 at offset 24',
+      'SELECT * FROM siswa lim 5',
+      schoolSchema,
+    );
+    expect(limRt.quickFix?.replacementSql).toBe('SELECT * FROM siswa LIMIT 5');
+
+    const limStr = analyzeSqlQuery("SELECT * FROM siswa LIMIT '5';", schoolSchema);
+    expect(limStr.find((d) => d.title.includes('tanda petik'))?.quickFix?.replacementSql).toBe(
+      'SELECT * FROM siswa LIMIT 5;',
+    );
+  });
+
+  it('detects merged keywords, classic student SQL bugs, dialect errors, and runtime near-token context', () => {
+    const merged = analyzeSqlQuery('SELECT * FROM siswa ORDERBY id DESCENDING;', schoolSchema);
+    expect(merged.find((d) => d.title.includes('ORDERBY'))?.quickFix?.replacementSql).toContain(
+      'ORDER BY',
+    );
+    expect(merged.find((d) => d.title.includes('DESC'))?.quickFix?.replacementSql).toContain(
+      'DESC;',
+    );
+
+    const delStar = analyzeSqlQuery('DELETE * FROM siswa WHERE id = 1;', schoolSchema);
+    expect(delStar.find((d) => d.title.includes('*'))?.quickFix?.replacementSql).toBe(
+      'DELETE FROM siswa WHERE id = 1;',
+    );
+
+    const updAnd = analyzeSqlQuery(
+      "UPDATE siswa SET nama = 'A' AND email = 'a@b.c' WHERE id = 1;",
+      schoolSchema,
+    );
+    expect(updAnd.find((d) => d.title.includes('AND'))?.quickFix?.replacementSql).toBe(
+      "UPDATE siswa SET nama = 'A', email = 'a@b.c' WHERE id = 1;",
+    );
+
+    const topSql = analyzeSqlQuery('SELECT TOP 5 * FROM siswa;', schoolSchema);
+    expect(topSql.find((d) => d.category === 'DIALECT')?.quickFix?.replacementSql).toBe(
+      'SELECT * FROM siswa LIMIT 5;',
+    );
+
+    const betweenComma = analyzeSqlQuery(
+      'SELECT * FROM nilai WHERE skor BETWEEN 70, 90;',
+      schoolSchema,
+    );
+    expect(betweenComma.find((d) => d.title.includes('BETWEEN'))?.quickFix?.replacementSql).toBe(
+      'SELECT * FROM nilai WHERE skor BETWEEN 70 AND 90;',
+    );
+
+    const inNoParen = analyzeSqlQuery(
+      "SELECT * FROM siswa WHERE nama IN 'A', 'B';",
+      schoolSchema,
+    );
+    expect(inNoParen.find((d) => d.title.includes('IN'))?.quickFix?.replacementSql).toBe(
+      "SELECT * FROM siswa WHERE nama IN ('A', 'B');",
+    );
+
+    const intAi = analyzeSqlQuery(
+      'CREATE TABLE tes (id INT PRIMARY KEY AUTOINCREMENT, nama INTERGER);',
+      schoolSchema,
+    );
+    expect(intAi.find((d) => d.title.includes('INTEGER'))?.quickFix?.replacementSql).toContain(
+      'id INTEGER PRIMARY KEY AUTOINCREMENT',
+    );
+    expect(intAi.find((d) => d.title.includes('INTERGER'))?.quickFix?.replacementSql).toContain(
+      'nama INTEGER',
+    );
+
+    const unquotedVal = diagnoseRuntimeSqlError(
+      'no such column: Budi',
+      'SELECT * FROM siswa WHERE nama = Budi;',
+      schoolSchema,
+    );
+    expect(unquotedVal.quickFix?.replacementSql).toBe(
+      "SELECT * FROM siswa WHERE nama = 'Budi';",
+    );
+
+    const missingComma = diagnoseRuntimeSqlError(
+      'near "\'Budi\'": syntax error at offset 39',
+      "INSERT INTO siswa (id, nama) VALUES (1 'Budi');",
+      schoolSchema,
+    );
+    expect(missingComma.quickFix?.replacementSql).toBe(
+      "INSERT INTO siswa (id, nama) VALUES (1, 'Budi');",
+    );
+
+    const missingAnd = diagnoseRuntimeSqlError(
+      'near "nama": syntax error at offset 34',
+      "SELECT * FROM siswa WHERE id = 1 nama = 'Budi';",
+      schoolSchema,
+    );
+    expect(missingAnd.quickFix?.replacementSql).toBe(
+      "SELECT * FROM siswa WHERE id = 1 AND nama = 'Budi';",
+    );
+
+    const reservedTbl = diagnoseRuntimeSqlError(
+      'near "order": syntax error at offset 14',
+      'SELECT * FROM order;',
+      schoolSchema,
+    );
+    expect(reservedTbl.quickFix?.replacementSql).toBe('SELECT * FROM "order";');
+  });
 });

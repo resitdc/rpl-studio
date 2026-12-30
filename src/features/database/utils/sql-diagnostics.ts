@@ -240,16 +240,20 @@ const COMMON_TYPO_MAP: Record<string, string> = {
   SELCT: 'SELECT',
   SLECT: 'SELECT',
   SELET: 'SELECT',
+  SEECT: 'SELECT',
   SELECTT: 'SELECT',
   SEELCT: 'SELECT',
   CELECT: 'SELECT',
   FORM: 'FROM',
   FRON: 'FROM',
+  FRIM: 'FROM',
   FROMM: 'FROM',
   FOM: 'FROM',
   WHER: 'WHERE',
   WHRE: 'WHERE',
+  WHARE: 'WHERE',
   WEHRE: 'WHERE',
+  HWERE: 'WHERE',
   WHEREE: 'WHERE',
   WHREE: 'WHERE',
   INSER: 'INSERT',
@@ -259,6 +263,8 @@ const COMMON_TYPO_MAP: Record<string, string> = {
   INOT: 'INTO',
   INTOO: 'INTO',
   VALUS: 'VALUES',
+  VALES: 'VALUES',
+  VAUES: 'VALUES',
   VALEUS: 'VALUES',
   VAULES: 'VALUES',
   VALUSE: 'VALUES',
@@ -273,6 +279,8 @@ const COMMON_TYPO_MAP: Record<string, string> = {
   CERATE: 'CREATE',
   TABL: 'TABLE',
   TABEL: 'TABLE',
+  TABKE: 'TABLE',
+  TABBLE: 'TABLE',
   TBALE: 'TABLE',
   DROOP: 'DROP',
   DORP: 'DROP',
@@ -280,17 +288,31 @@ const COMMON_TYPO_MAP: Record<string, string> = {
   ATLER: 'ALTER',
   ORDR: 'ORDER',
   ODER: 'ORDER',
+  ORBER: 'ORDER',
   ORDRE: 'ORDER',
   GROP: 'GROUP',
   GRUOP: 'GROUP',
+  GROUB: 'GROUP',
   GOUP: 'GROUP',
   LIMT: 'LIMIT',
   LIIMT: 'LIMIT',
+  LMIIT: 'LIMIT',
   LMIT: 'LIMIT',
+  LINIT: 'LIMIT',
+  LIIT: 'LIMIT',
+  LIMTI: 'LIMIT',
+  LIMITT: 'LIMIT',
+  LIMI: 'LIMIT',
   JOIM: 'JOIN',
   JION: 'JOIN',
+  JONI: 'JOIN',
+  INERR: 'INNER',
+  LFET: 'LEFT',
+  RIGTH: 'RIGHT',
+  RGIHT: 'RIGHT',
   HAVNG: 'HAVING',
   HAVIG: 'HAVING',
+  HAVIN: 'HAVING',
   DISCTINCT: 'DISTINCT',
   DISTICT: 'DISTINCT',
   DISTNCT: 'DISTINCT',
@@ -299,18 +321,102 @@ const COMMON_TYPO_MAP: Record<string, string> = {
   LIKEE: 'LIKE',
   PRIMAY: 'PRIMARY',
   PRIMRY: 'PRIMARY',
+  PRIMARI: 'PRIMARY',
   UNIQE: 'UNIQUE',
   UNIQU: 'UNIQUE',
   REFRENCES: 'REFERENCES',
   FOREING: 'FOREIGN',
+  FORIEGN: 'FOREIGN',
   DEFAUT: 'DEFAULT',
   DEAFULT: 'DEFAULT',
   VLUES: 'VALUES',
   OFFEST: 'OFFSET',
+  OFFET: 'OFFSET',
+  OFFST: 'OFFSET',
   OFSET: 'OFFSET',
   TRUCATE: 'TRUNCATE',
   TRUNCTAE: 'TRUNCATE',
 };
+
+const MERGED_KEYWORD_MAP: Record<string, string> = {
+  ORDERBY: 'ORDER BY',
+  GROUPBY: 'GROUP BY',
+  LEFTJOIN: 'LEFT JOIN',
+  RIGHTJOIN: 'RIGHT JOIN',
+  INNERJOIN: 'INNER JOIN',
+  FULLJOIN: 'FULL JOIN',
+  CROSSJOIN: 'CROSS JOIN',
+  OUTERJOIN: 'OUTER JOIN',
+  INSERTINTO: 'INSERT INTO',
+  DELETEFROM: 'DELETE FROM',
+  CREATETABLE: 'CREATE TABLE',
+  DROPTABLE: 'DROP TABLE',
+  ALTERTABLE: 'ALTER TABLE',
+  PRIMARYKEY: 'PRIMARY KEY',
+  FOREIGNKEY: 'FOREIGN KEY',
+  NOTNULL: 'NOT NULL',
+  ISNULL: 'IS NULL',
+  ISNOTNULL: 'IS NOT NULL',
+  IFEXISTS: 'IF EXISTS',
+  IFNOTEXISTS: 'IF NOT EXISTS',
+};
+
+const DATA_TYPE_TYPO_MAP: Record<string, string> = {
+  INTERGER: 'INTEGER',
+  INTEGRE: 'INTEGER',
+  INTGER: 'INTEGER',
+  VARCHR: 'VARCHAR',
+  VRACHAR: 'VARCHAR',
+  VARCAHR: 'VARCHAR',
+  VACHAR: 'VARCHAR',
+  BOLEAN: 'BOOLEAN',
+  BOOLEA: 'BOOLEAN',
+  BOOLEN: 'BOOLEAN',
+  DATTIME: 'DATETIME',
+  DATETME: 'DATETIME',
+  DATATIME: 'DATETIME',
+  TIMESTMP: 'TIMESTAMP',
+  TIMESTMAP: 'TIMESTAMP',
+  DECMAL: 'DECIMAL',
+  DECIML: 'DECIMAL',
+  NUMERC: 'NUMERIC',
+  NUMRIC: 'NUMERIC',
+  STRING: 'TEXT',
+};
+
+const REPEATABLE_BLOCK_KEYWORDS = new Set([
+  'SELECT',
+  'FROM',
+  'WHERE',
+  'AND',
+  'OR',
+  'BY',
+  'INTO',
+  'SET',
+  'TABLE',
+  'VALUES',
+  'LIMIT',
+  'OFFSET',
+  'ORDER',
+  'GROUP',
+  'HAVING',
+  'JOIN',
+]);
+
+const COMPARISON_OPS = new Set([
+  '=',
+  '!=',
+  '<>',
+  '<',
+  '>',
+  '<=',
+  '>=',
+  'LIKE',
+  'ILIKE',
+  'IN',
+  'IS',
+  'BETWEEN',
+]);
 
 const AGGREGATE_FUNCTIONS = new Set([
   'COUNT',
@@ -948,6 +1054,57 @@ export function analyzeSqlQuery(
         });
       }
 
+      // Duplicate consecutive SQL keywords (e.g. SELECT SELECT, FROM FROM, WHERE WHERE)
+      if (
+        tok.type === 'word' &&
+        next?.type === 'word' &&
+        tok.upper === next.upper &&
+        REPEATABLE_BLOCK_KEYWORDS.has(tok.upper)
+      ) {
+        diagnostics.push({
+          id: `dup-kw-${next.startLine}-${next.startColumn}`,
+          severity: 'error',
+          category: 'SYNTAX',
+          title: `Kata kunci "${tok.upper}" ditulis dua kali berurutan`,
+          message: `Kata kunci "${next.raw}" pada baris ${next.startLine}, kolom ${next.startColumn} tertulis ganda setelah "${tok.raw}".`,
+          suggestion: `Hapus salah satu "${tok.upper}" yang berlebih.`,
+          startLine: next.startLine,
+          startColumn: next.startColumn,
+          endLine: next.endLine,
+          endColumn: next.endColumn,
+          quickFix: {
+            label: `Hapus "${next.raw}" duplikat`,
+            replacementSql: replaceRange(sql, tok.endOffset, next.endOffset, ''),
+          },
+        });
+      }
+
+      // Leading comma right after SELECT, '(', SET, BY
+      if (
+        tok.type === 'punct' &&
+        tok.value === ',' &&
+        prev &&
+        ((prev.type === 'punct' && prev.value === '(') ||
+          ['SELECT', 'DISTINCT', 'SET', 'BY'].includes(prev.upper))
+      ) {
+        diagnostics.push({
+          id: `leading-comma-${tok.startLine}-${tok.startColumn}`,
+          severity: 'error',
+          category: 'SYNTAX',
+          title: `Tanda koma tidak valid setelah "${prev.raw}"`,
+          message: `Ada tanda koma "," tepat setelah "${prev.raw}" pada baris ${tok.startLine}, kolom ${tok.startColumn} tanpa nama kolom sebelumnya.`,
+          suggestion: 'Hapus tanda koma tersebut.',
+          startLine: tok.startLine,
+          startColumn: tok.startColumn,
+          endLine: tok.endLine,
+          endColumn: tok.endColumn,
+          quickFix: {
+            label: 'Hapus koma yang salah tempat',
+            replacementSql: replaceRange(sql, tok.startOffset, tok.endOffset, ''),
+          },
+        });
+      }
+
       // Trailing comma before clause keyword or ')'
       if (
         tok.type === 'punct' &&
@@ -972,6 +1129,192 @@ export function analyzeSqlQuery(
           quickFix: {
             label: 'Hapus koma berlebih',
             replacementSql: replaceRange(sql, tok.startOffset, tok.endOffset, ''),
+          },
+        });
+      }
+
+      // Double equals (==) in SQL (invalid in MySQL & PostgreSQL, non-standard in SQLite)
+      if (
+        tok.type === 'operator' &&
+        tok.value === '=' &&
+        next?.type === 'operator' &&
+        next.value === '=' &&
+        tok.endOffset === next.startOffset
+      ) {
+        diagnostics.push({
+          id: `double-equals-${tok.startLine}-${tok.startColumn}`,
+          severity: ctx.engine === 'sqlite' ? 'warning' : 'error',
+          category: 'DIALECT',
+          title: 'Operator "==" bukan standar SQL',
+          message: `SQL menggunakan satu tanda sama dengan "=" untuk perbandingan, bukan "==" (baris ${tok.startLine}, kolom ${tok.startColumn}).`,
+          suggestion: 'Ubah "==" menjadi "=" agar valid di semua database (SQLite, MySQL, PostgreSQL).',
+          exampleSql: 'SELECT * FROM siswa WHERE id = 1;',
+          startLine: tok.startLine,
+          startColumn: tok.startColumn,
+          endLine: next.endLine,
+          endColumn: next.endColumn,
+          quickFix: {
+            label: 'Ubah "==" → "="',
+            replacementSql: replaceRange(sql, tok.startOffset, next.endOffset, '='),
+          },
+        });
+      }
+
+      // C-style logical AND (&&) instead of SQL AND
+      if (
+        tok.type === 'operator' &&
+        tok.value === '&' &&
+        next?.type === 'operator' &&
+        next.value === '&' &&
+        tok.endOffset === next.startOffset
+      ) {
+        diagnostics.push({
+          id: `c-and-${tok.startLine}-${tok.startColumn}`,
+          severity: ctx.engine === 'mysql' ? 'warning' : 'error',
+          category: 'SYNTAX',
+          title: 'Operator "&&" tidak valid di SQL',
+          message: `Di SQL (khususnya ${ctx.engine.toUpperCase()}), gunakan kata kunci "AND" alih-alih "&&" untuk menggabungkan dua kondisi (baris ${tok.startLine}, kolom ${tok.startColumn}).`,
+          suggestion: 'Ganti "&&" menjadi "AND".',
+          exampleSql: "SELECT * FROM siswa WHERE kelas = 11 AND aktif = 1;",
+          startLine: tok.startLine,
+          startColumn: tok.startColumn,
+          endLine: next.endLine,
+          endColumn: next.endColumn,
+          quickFix: {
+            label: 'Ubah "&&" → "AND"',
+            replacementSql: replaceRange(sql, tok.startOffset, next.endOffset, 'AND'),
+          },
+        });
+      }
+
+      // Using '=' with '%' wildcard string instead of LIKE
+      if (
+        tok.type === 'operator' &&
+        tok.value === '=' &&
+        next?.type === 'string' &&
+        next.value.includes('%')
+      ) {
+        const isUpdateSetAssignment =
+          first.upper === 'UPDATE' &&
+          stmt.slice(0, i).some((t) => t.upper === 'SET') &&
+          !stmt.slice(0, i).some((t) => t.upper === 'WHERE');
+        if (!isUpdateSetAssignment) {
+          diagnostics.push({
+            id: `eq-wildcard-${tok.startLine}-${tok.startColumn}`,
+            severity: 'warning',
+            category: 'SYNTAX',
+            title: 'Memakai "=" dengan wildcard "%" (seharusnya LIKE)',
+            message: `Tanda "=" mencocokkan teks persis termasuk karakter "%" secara harfiah (baris ${tok.startLine}, kolom ${tok.startColumn}).`,
+            suggestion: 'Gunakan operator "LIKE" jika Anda ingin mencari teks yang mengandung pola "%".',
+            exampleSql: "SELECT * FROM siswa WHERE nama LIKE '%budi%';",
+            startLine: tok.startLine,
+            startColumn: tok.startColumn,
+            endLine: next.endLine,
+            endColumn: next.endColumn,
+            quickFix: {
+              label: 'Ubah "=" → "LIKE"',
+              replacementSql: replaceRange(sql, tok.startOffset, tok.endOffset, 'LIKE'),
+            },
+          });
+        }
+      }
+
+      // BETWEEN a, b instead of BETWEEN a AND b
+      if (
+        tok.upper === 'BETWEEN' &&
+        stmt[i + 1] &&
+        stmt[i + 2]?.type === 'punct' &&
+        stmt[i + 2]!.value === ','
+      ) {
+        const commaTok = stmt[i + 2]!;
+        diagnostics.push({
+          id: `between-comma-${commaTok.startLine}-${commaTok.startColumn}`,
+          severity: 'error',
+          category: 'SYNTAX',
+          title: 'BETWEEN memakai koma "," (seharusnya AND)',
+          message: `Sintaks BETWEEN wajib menggunakan "AND" di antara batas bawah dan batas atas, bukan tanda koma "," (baris ${commaTok.startLine}, kolom ${commaTok.startColumn}).`,
+          suggestion: 'Ganti tanda koma "," menjadi "AND".',
+          exampleSql: 'SELECT * FROM nilai WHERE skor BETWEEN 70 AND 90;',
+          startLine: commaTok.startLine,
+          startColumn: commaTok.startColumn,
+          endLine: commaTok.endLine,
+          endColumn: commaTok.endColumn,
+          quickFix: {
+            label: 'Ubah "," → "AND"',
+            replacementSql: replaceRange(
+              sql,
+              commaTok.startOffset,
+              commaTok.endOffset,
+              ' AND',
+            ),
+          },
+        });
+      }
+
+      // IN without parentheses: WHERE kelas IN '10', '11' or WHERE id IN 1, 2
+      if (
+        tok.upper === 'IN' &&
+        next &&
+        !(next.type === 'punct' && next.value === '(') &&
+        (next.type === 'string' ||
+          next.type === 'number' ||
+          stmt[i + 2]?.value === ',')
+      ) {
+        let endIdx = i + 1;
+        while (
+          endIdx + 2 < stmt.length &&
+          stmt[endIdx + 1]?.type === 'punct' &&
+          stmt[endIdx + 1]!.value === ','
+        ) {
+          endIdx += 2;
+        }
+        const lastVal = stmt[endIdx]!;
+        const innerSlice = sql.slice(next.startOffset, lastVal.endOffset);
+        diagnostics.push({
+          id: `in-no-parens-${tok.startLine}-${tok.startColumn}`,
+          severity: 'error',
+          category: 'SYNTAX',
+          title: 'Daftar nilai setelah IN wajib dibungkus tanda kurung (...)',
+          message: `Operator IN pada baris ${tok.startLine}, kolom ${tok.startColumn} harus diikuti tanda kurung buka dan tutup "(...)".`,
+          suggestion: `Bungkus daftar nilai dengan tanda kurung: IN (${innerSlice}).`,
+          exampleSql: "SELECT * FROM siswa WHERE kelas IN ('10', '11', '12');",
+          startLine: next.startLine,
+          startColumn: next.startColumn,
+          endLine: lastVal.endLine,
+          endColumn: lastVal.endColumn,
+          quickFix: {
+            label: `Bungkus dengan (${innerSlice})`,
+            replacementSql: replaceRange(
+              sql,
+              next.startOffset,
+              lastVal.endOffset,
+              `(${innerSlice})`,
+            ),
+          },
+        });
+      }
+
+      // ORDER BY col ASCENDING / DESCENDING
+      if (
+        tok.type === 'word' &&
+        (tok.upper === 'ASCENDING' || tok.upper === 'DESCENDING')
+      ) {
+        const shortDir = tok.upper === 'ASCENDING' ? 'ASC' : 'DESC';
+        diagnostics.push({
+          id: `order-dir-${tok.startLine}-${tok.startColumn}`,
+          severity: 'error',
+          category: 'SYNTAX',
+          title: `Gunakan "${shortDir}" bukan "${tok.raw}"`,
+          message: `SQL memakai singkatan "${shortDir}" (bukan "${tok.raw}") untuk menentukan arah pengurutan di ORDER BY (baris ${tok.startLine}, kolom ${tok.startColumn}).`,
+          suggestion: `Ubah "${tok.raw}" menjadi "${shortDir}".`,
+          exampleSql: `SELECT * FROM siswa ORDER BY id ${shortDir};`,
+          startLine: tok.startLine,
+          startColumn: tok.startColumn,
+          endLine: tok.endLine,
+          endColumn: tok.endColumn,
+          quickFix: {
+            label: `Ubah "${tok.raw}" → "${shortDir}"`,
+            replacementSql: replaceRange(sql, tok.startOffset, tok.endOffset, shortDir),
           },
         });
       }
@@ -1016,12 +1359,12 @@ export function analyzeSqlQuery(
         }
       }
 
-      // Mid-query common keyword typo (only if not an actual table/column name!)
+      // Merged two-word SQL keywords (e.g. ORDERBY, GROUPBY, LEFTJOIN, PRIMARYKEY, NOTNULL)
       if (
-        i > 0 &&
         tok.type === 'word' &&
         !SQL_KEYWORDS.has(tok.upper) &&
-        COMMON_TYPO_MAP[tok.upper]
+        MERGED_KEYWORD_MAP[tok.upper] &&
+        !(tok.upper === 'ISNULL' && next?.type === 'punct' && next.value === '(')
       ) {
         const isKnownTable = ctx.tables.some(
           (t) => t.toLowerCase() === tok.value.toLowerCase(),
@@ -1030,28 +1373,103 @@ export function analyzeSqlQuery(
           cols.some((c) => c.toLowerCase() === tok.value.toLowerCase()),
         );
         if (!isKnownTable && !isKnownCol) {
-          const expected = COMMON_TYPO_MAP[tok.upper]!;
+          const splitKw = MERGED_KEYWORD_MAP[tok.upper]!;
           diagnostics.push({
-            id: `mid-typo-${tok.startLine}-${tok.startColumn}`,
+            id: `merged-kw-${tok.startLine}-${tok.startColumn}`,
             severity: 'error',
             category: 'TYPO',
-            title: `Salah ketik kata kunci SQL: "${tok.raw}"`,
-            message: `Kata "${tok.raw}" pada baris ${tok.startLine}, kolom ${tok.startColumn} kemungkinan salah ketik dari kata kunci "${expected}".`,
-            suggestion: `Ganti "${tok.raw}" menjadi "${expected}".`,
+            title: `Kurang spasi pada kata kunci "${tok.raw}"`,
+            message: `Kata "${tok.raw}" pada baris ${tok.startLine}, kolom ${tok.startColumn} seharusnya dipisah dengan spasi menjadi "${splitKw}".`,
+            suggestion: `Ubah "${tok.raw}" menjadi "${splitKw}".`,
             startLine: tok.startLine,
             startColumn: tok.startColumn,
             endLine: tok.endLine,
             endColumn: tok.endColumn,
             quickFix: {
-              label: `Ubah "${tok.raw}" → "${expected}"`,
-              replacementSql: replaceRange(
-                sql,
-                tok.startOffset,
-                tok.endOffset,
-                expected,
-              ),
+              label: `Pisahkan "${tok.raw}" → "${splitKw}"`,
+              replacementSql: replaceRange(sql, tok.startOffset, tok.endOffset, splitKw),
             },
           });
+        }
+      }
+
+      // Mid-query keyword typo: dictionary + context-aware fuzzy match (e.g. "FROM Siswa linit 1", "FROM Siswa liit 1", "FROM Siswa whr id = 1")
+      if (i > 0 && tok.type === 'word' && !SQL_KEYWORDS.has(tok.upper) && !MERGED_KEYWORD_MAP[tok.upper]) {
+        const isKnownTable = ctx.tables.some(
+          (t) => t.toLowerCase() === tok.value.toLowerCase(),
+        );
+        const isKnownCol = Object.values(ctx.columnsByTable).some((cols) =>
+          cols.some((c) => c.toLowerCase() === tok.value.toLowerCase()),
+        );
+        if (!isKnownTable && !isKnownCol && prev?.value !== '.' && prev?.upper !== 'AS') {
+          let expected: string | null = COMMON_TYPO_MAP[tok.upper] ?? null;
+
+          // Contextual fuzzy detection for typos not in static dictionary
+          if (!expected && next) {
+            const prevIsExprEnd =
+              prev != null &&
+              (prev.type === 'word' ||
+                prev.type === 'ident' ||
+                prev.type === 'number' ||
+                prev.type === 'string' ||
+                prev.value === ')' ||
+                prev.value === '*') &&
+              !['SELECT', 'FROM', 'JOIN', 'INTO', 'TABLE', 'UPDATE', 'SET', 'WHERE', 'AND', 'OR', 'ON', 'HAVING', 'BY'].includes(
+                prev.upper,
+              ) &&
+              prev.type !== 'operator' &&
+              prev.value !== ',';
+
+            if (next.type === 'number' && prevIsExprEnd) {
+              expected = findClosestMatch(tok.upper, ['LIMIT', 'OFFSET'], 2);
+            } else if (next.upper === 'BY' && prevIsExprEnd) {
+              expected = findClosestMatch(tok.upper, ['ORDER', 'GROUP', 'PARTITION'], 2);
+            } else if (next.upper === 'JOIN' && prevIsExprEnd) {
+              expected = findClosestMatch(
+                tok.upper,
+                ['INNER', 'LEFT', 'RIGHT', 'FULL', 'CROSS', 'OUTER', 'NATURAL'],
+                2,
+              );
+            } else if (
+              prevIsExprEnd &&
+              (next.type === 'word' || next.type === 'ident') &&
+              stmt[i + 2] &&
+              (COMPARISON_OPS.has(stmt[i + 2]!.upper) ||
+                COMPARISON_OPS.has(stmt[i + 2]!.value))
+            ) {
+              expected = findClosestMatch(tok.upper, ['WHERE', 'HAVING', 'ON'], 2);
+            } else if (
+              prevIsExprEnd &&
+              (next.type === 'word' || next.type === 'ident') &&
+              stmt[i + 2]?.upper === 'ON'
+            ) {
+              expected = findClosestMatch(tok.upper, ['JOIN'], 2);
+            }
+          }
+
+          if (expected) {
+            diagnostics.push({
+              id: `mid-typo-${tok.startLine}-${tok.startColumn}`,
+              severity: 'error',
+              category: 'TYPO',
+              title: `Salah ketik kata kunci SQL: "${tok.raw}"`,
+              message: `Kata "${tok.raw}" pada baris ${tok.startLine}, kolom ${tok.startColumn} kemungkinan salah ketik dari kata kunci "${expected}".`,
+              suggestion: `Ganti "${tok.raw}" menjadi "${expected}".`,
+              startLine: tok.startLine,
+              startColumn: tok.startColumn,
+              endLine: tok.endLine,
+              endColumn: tok.endColumn,
+              quickFix: {
+                label: `Ubah "${tok.raw}" → "${expected}"`,
+                replacementSql: replaceRange(
+                  sql,
+                  tok.startOffset,
+                  tok.endOffset,
+                  expected,
+                ),
+              },
+            });
+          }
         }
       }
 
@@ -1216,15 +1634,17 @@ export function analyzeSqlQuery(
 
     // 2c. Statement-specific structural & clause-order checks
     if (first.upper === 'SELECT') {
-      analyzeSelectStatement(sql, stmt, diagnostics);
+      analyzeSelectStatement(sql, stmt, ctx, diagnostics);
     } else if (first.upper === 'INSERT') {
-      analyzeInsertStatement(sql, stmt, diagnostics);
+      analyzeInsertStatement(sql, stmt, ctx, diagnostics);
     } else if (first.upper === 'UPDATE') {
-      analyzeUpdateStatement(stmt, diagnostics);
+      analyzeUpdateStatement(sql, stmt, diagnostics);
     } else if (first.upper === 'DELETE') {
-      analyzeDeleteStatement(stmt, diagnostics);
+      analyzeDeleteStatement(sql, stmt, diagnostics);
     } else if (first.upper === 'CREATE') {
-      analyzeCreateStatement(stmt, diagnostics);
+      analyzeCreateStatement(sql, stmt, ctx, diagnostics);
+    } else if (first.upper === 'DROP' || first.upper === 'ALTER') {
+      analyzeDropOrAlterStatement(sql, stmt, diagnostics);
     }
 
     // 2d. Schema-aware table & column checks (when tables are known)
@@ -1239,6 +1659,7 @@ export function analyzeSqlQuery(
 function analyzeSelectStatement(
   sql: string,
   stmt: SqlToken[],
+  ctx: SqlSchemaContext,
   diagnostics: SqlDiagnostic[],
 ): void {
   // Top-level clause indices
@@ -1264,6 +1685,79 @@ function analyzeSelectStatement(
       else if (t.upper === 'LIMIT' && limitIdx === -1) limitIdx = i;
       else if (t.upper === 'OFFSET' && offsetIdx === -1) offsetIdx = i;
     }
+  }
+
+  // SQL Server dialect: SELECT TOP N ...
+  if (
+    stmt[1]?.upper === 'TOP' &&
+    stmt[2]?.type === 'number' &&
+    stmt.length >= 4
+  ) {
+    const topTok = stmt[1]!;
+    const numTok = stmt[2]!;
+    const lastTok = stmt[stmt.length - 1]!;
+    const withLimit = replaceRange(
+      sql,
+      lastTok.endOffset,
+      lastTok.endOffset,
+      ` LIMIT ${numTok.raw}`,
+    );
+    const fixedSql = replaceRange(
+      withLimit,
+      topTok.startOffset,
+      numTok.endOffset,
+      '',
+    ).replace(/SELECT\s{2,}/i, 'SELECT ');
+    diagnostics.push({
+      id: `dialect-select-top-${topTok.startLine}-${topTok.startColumn}`,
+      severity: 'error',
+      category: 'DIALECT',
+      title: `"SELECT TOP ${numTok.raw}" tidak didukung di ${ctx.engine.toUpperCase()}`,
+      message: `Sintaks "TOP ${numTok.raw}" hanya dipakai di SQL Server (baris ${topTok.startLine}, kolom ${topTok.startColumn}).`,
+      suggestion: `Di ${ctx.engine.toUpperCase()}, gunakan klausa "LIMIT ${numTok.raw}" di bagian akhir query.`,
+      exampleSql: `SELECT * FROM siswa LIMIT ${numTok.raw};`,
+      startLine: topTok.startLine,
+      startColumn: topTok.startColumn,
+      endLine: numTok.endLine,
+      endColumn: numTok.endColumn,
+      quickFix: {
+        label: `Ubah menjadi LIMIT ${numTok.raw}`,
+        replacementSql: fixedSql,
+      },
+    });
+  }
+
+  // SELECT * siswa (missing FROM keyword)
+  if (
+    fromIdx === -1 &&
+    stmt[1]?.value === '*' &&
+    stmt[2] &&
+    (stmt[2]!.type === 'word' || stmt[2]!.type === 'ident') &&
+    !SQL_KEYWORDS.has(stmt[2]!.upper)
+  ) {
+    const tblTok = stmt[2]!;
+    diagnostics.push({
+      id: `select-missing-from-${tblTok.startLine}-${tblTok.startColumn}`,
+      severity: 'error',
+      category: 'SYNTAX',
+      title: `Kata kunci "FROM" hilang sebelum "${tblTok.raw}"`,
+      message: `Setelah "SELECT *" wajib diikuti kata kunci "FROM" sebelum nama tabel "${tblTok.raw}" (baris ${tblTok.startLine}, kolom ${tblTok.startColumn}).`,
+      suggestion: `Sisipkan "FROM" sebelum "${tblTok.raw}".`,
+      exampleSql: `SELECT * FROM ${tblTok.raw};`,
+      startLine: tblTok.startLine,
+      startColumn: tblTok.startColumn,
+      endLine: tblTok.endLine,
+      endColumn: tblTok.endColumn,
+      quickFix: {
+        label: `Sisipkan "FROM" sebelum "${tblTok.raw}"`,
+        replacementSql: replaceRange(
+          sql,
+          tblTok.startOffset,
+          tblTok.startOffset,
+          'FROM ',
+        ),
+      },
+    });
   }
 
   // SELECT FROM ... (missing projection)
@@ -1329,7 +1823,44 @@ function analyzeSelectStatement(
     });
   }
 
-  // LIMIT before ORDER BY
+  // GROUP BY before WHERE
+  if (groupIdx !== -1 && whereIdx !== -1 && groupIdx < whereIdx) {
+    const gt = stmt[groupIdx]!;
+    diagnostics.push({
+      id: `order-groupby-where-${gt.startLine}-${gt.startColumn}`,
+      severity: 'error',
+      category: 'SYNTAX',
+      title: 'Urutan klausa salah: GROUP BY muncul sebelum WHERE',
+      message: `Klausa GROUP BY (baris ${gt.startLine}, kolom ${gt.startColumn}) tidak boleh diletakkan sebelum WHERE.`,
+      suggestion:
+        'Letakkan WHERE terlebih dahulu untuk memfilter baris, lalu GROUP BY setelahnya.',
+      exampleSql:
+        'SELECT kelas, COUNT(*) FROM siswa WHERE aktif = 1 GROUP BY kelas;',
+      startLine: gt.startLine,
+      startColumn: gt.startColumn,
+      endLine: gt.endLine,
+      endColumn: gt.endColumn,
+    });
+  }
+
+  // LIMIT before WHERE / GROUP BY / HAVING / ORDER BY
+  if (limitIdx !== -1 && whereIdx !== -1 && limitIdx < whereIdx) {
+    const lt = stmt[limitIdx]!;
+    diagnostics.push({
+      id: `order-limit-where-${lt.startLine}-${lt.startColumn}`,
+      severity: 'error',
+      category: 'SYNTAX',
+      title: 'Urutan klausa salah: LIMIT muncul sebelum WHERE',
+      message: `Klausa LIMIT (baris ${lt.startLine}, kolom ${lt.startColumn}) harus berada di bagian PALING AKHIR setelah WHERE / ORDER BY.`,
+      suggestion: 'Pindahkan LIMIT ke bagian paling akhir query.',
+      exampleSql: 'SELECT * FROM siswa WHERE aktif = 1 LIMIT 10;',
+      startLine: lt.startLine,
+      startColumn: lt.startColumn,
+      endLine: lt.endLine,
+      endColumn: lt.endColumn,
+    });
+  }
+
   if (limitIdx !== -1 && orderIdx !== -1 && limitIdx < orderIdx) {
     const lt = stmt[limitIdx]!;
     diagnostics.push({
@@ -1345,6 +1876,80 @@ function analyzeSelectStatement(
       endLine: lt.endLine,
       endColumn: lt.endColumn,
     });
+  }
+
+  // LIMIT value validation (missing value, quoted string '5', or non-numeric word)
+  if (limitIdx !== -1) {
+    const lt = stmt[limitIdx]!;
+    const valTok = stmt[limitIdx + 1];
+    if (!valTok) {
+      diagnostics.push({
+        id: `limit-missing-val-${lt.startLine}-${lt.startColumn}`,
+        severity: 'error',
+        category: 'SYNTAX',
+        title: 'Nilai angka setelah LIMIT belum ditulis',
+        message: `Klausa LIMIT pada baris ${lt.startLine}, kolom ${lt.startColumn} membutuhkan angka jumlah baris maksimal.`,
+        suggestion: 'Tambahkan angka setelah LIMIT, misalnya "LIMIT 10".',
+        exampleSql: 'SELECT * FROM siswa LIMIT 10;',
+        startLine: lt.startLine,
+        startColumn: lt.startColumn,
+        endLine: lt.endLine,
+        endColumn: lt.endColumn,
+        quickFix: {
+          label: 'Tambahkan "10" setelah LIMIT',
+          replacementSql: replaceRange(sql, lt.endOffset, lt.endOffset, ' 10'),
+        },
+      });
+    } else if (valTok.type === 'string') {
+      const numericText = /^\d+$/.test(valTok.value.trim())
+        ? valTok.value.trim()
+        : null;
+      diagnostics.push({
+        id: `limit-string-val-${valTok.startLine}-${valTok.startColumn}`,
+        severity: 'error',
+        category: 'SYNTAX',
+        title: `Nilai LIMIT "${valTok.raw}" tidak boleh memakai tanda petik`,
+        message: `LIMIT membutuhkan angka bulat tanpa tanda petik, bukan string ${valTok.raw} (baris ${valTok.startLine}, kolom ${valTok.startColumn}).`,
+        suggestion: numericText
+          ? `Hapus tanda petik agar menjadi "LIMIT ${numericText}".`
+          : 'Ganti dengan angka bulat positif, misalnya "LIMIT 10".',
+        exampleSql: `SELECT * FROM siswa LIMIT ${numericText ?? '10'};`,
+        startLine: valTok.startLine,
+        startColumn: valTok.startColumn,
+        endLine: valTok.endLine,
+        endColumn: valTok.endColumn,
+        ...(numericText
+          ? {
+              quickFix: {
+                label: `Ubah ${valTok.raw} → ${numericText}`,
+                replacementSql: replaceRange(
+                  sql,
+                  valTok.startOffset,
+                  valTok.endOffset,
+                  numericText,
+                ),
+              },
+            }
+          : {}),
+      });
+    } else if (
+      valTok.type === 'word' &&
+      !(ctx.engine === 'postgres' && valTok.upper === 'ALL')
+    ) {
+      diagnostics.push({
+        id: `limit-non-numeric-${valTok.startLine}-${valTok.startColumn}`,
+        severity: 'error',
+        category: 'SYNTAX',
+        title: `Nilai LIMIT "${valTok.raw}" bukan angka`,
+        message: `Setelah LIMIT harus diisi angka bulat positif, bukan "${valTok.raw}" (baris ${valTok.startLine}, kolom ${valTok.startColumn}).`,
+        suggestion: 'Ganti nilai setelah LIMIT dengan angka, misalnya "LIMIT 10".',
+        exampleSql: 'SELECT * FROM siswa LIMIT 10;',
+        startLine: valTok.startLine,
+        startColumn: valTok.startColumn,
+        endLine: valTok.endLine,
+        endColumn: valTok.endColumn,
+      });
+    }
   }
 
   // HAVING without GROUP BY
@@ -1366,8 +1971,12 @@ function analyzeSelectStatement(
     });
   }
 
-  // GROUP without BY / ORDER without BY
-  if (groupIdx !== -1 && stmt[groupIdx + 1]?.upper !== 'BY') {
+  // GROUP without BY / ORDER without BY (ignore reserved table names right after FROM, e.g. FROM order / FROM group)
+  if (
+    groupIdx !== -1 &&
+    groupIdx !== fromIdx + 1 &&
+    stmt[groupIdx + 1]?.upper !== 'BY'
+  ) {
     const gt = stmt[groupIdx]!;
     diagnostics.push({
       id: `group-no-by-${gt.startLine}-${gt.startColumn}`,
@@ -1388,7 +1997,11 @@ function analyzeSelectStatement(
     });
   }
 
-  if (orderIdx !== -1 && stmt[orderIdx + 1]?.upper !== 'BY') {
+  if (
+    orderIdx !== -1 &&
+    orderIdx !== fromIdx + 1 &&
+    stmt[orderIdx + 1]?.upper !== 'BY'
+  ) {
     const ot = stmt[orderIdx]!;
     diagnostics.push({
       id: `order-no-by-${ot.startLine}-${ot.startColumn}`,
@@ -1429,14 +2042,16 @@ function analyzeSelectStatement(
 }
 
 function analyzeInsertStatement(
-  _sql: string,
+  sql: string,
   stmt: SqlToken[],
+  ctx: SqlSchemaContext,
   diagnostics: SqlDiagnostic[],
 ): void {
   const first = stmt[0]!;
   // Find INTO (allow INSERT OR IGNORE INTO / INSERT INTO)
   const intoIdx = stmt.findIndex((t) => t.upper === 'INTO');
   if (intoIdx === -1 && stmt.length >= 2) {
+    const afterInsert = stmt[1]!;
     diagnostics.push({
       id: `insert-no-into-${first.startLine}-${first.startColumn}`,
       severity: 'error',
@@ -1449,6 +2064,39 @@ function analyzeInsertStatement(
       startColumn: first.startColumn,
       endLine: first.endLine,
       endColumn: first.endColumn,
+      quickFix: {
+        label: 'Sisipkan "INTO" setelah INSERT',
+        replacementSql: replaceRange(
+          sql,
+          afterInsert.startOffset,
+          afterInsert.startOffset,
+          'INTO ',
+        ),
+      },
+    });
+    return;
+  }
+
+  // Singular VALUE (...) instead of VALUES (...) on SQLite / PostgreSQL
+  const singularValueIdx = stmt.findIndex((t) => t.upper === 'VALUE');
+  if (singularValueIdx !== -1 && ctx.engine !== 'mysql') {
+    const vt = stmt[singularValueIdx]!;
+    diagnostics.push({
+      id: `insert-singular-value-${vt.startLine}-${vt.startColumn}`,
+      severity: 'error',
+      category: 'TYPO',
+      title: `Gunakan "VALUES" (jamak), bukan "${vt.raw}"`,
+      message: `Pada ${ctx.engine.toUpperCase()}, kata kunci yang valid adalah "VALUES" dengan huruf "S" di akhir (baris ${vt.startLine}, kolom ${vt.startColumn}).`,
+      suggestion: `Ubah "${vt.raw}" menjadi "VALUES".`,
+      exampleSql: "INSERT INTO siswa (nama) VALUES ('Budi');",
+      startLine: vt.startLine,
+      startColumn: vt.startColumn,
+      endLine: vt.endLine,
+      endColumn: vt.endColumn,
+      quickFix: {
+        label: `Ubah "${vt.raw}" → "VALUES"`,
+        replacementSql: replaceRange(sql, vt.startOffset, vt.endOffset, 'VALUES'),
+      },
     });
     return;
   }
@@ -1471,6 +2119,40 @@ function analyzeInsertStatement(
       startColumn: first.startColumn,
       endLine: last.endLine,
       endColumn: last.endColumn,
+    });
+    return;
+  }
+
+  // VALUES without parentheses: INSERT INTO siswa VALUES 1, 'Budi'
+  if (
+    valuesIdx !== -1 &&
+    stmt[valuesIdx + 1] &&
+    !(stmt[valuesIdx + 1]!.type === 'punct' && stmt[valuesIdx + 1]!.value === '(')
+  ) {
+    const firstVal = stmt[valuesIdx + 1]!;
+    const lastVal = stmt[stmt.length - 1]!;
+    const inner = sql.slice(firstVal.startOffset, lastVal.endOffset);
+    diagnostics.push({
+      id: `insert-values-no-parens-${firstVal.startLine}-${firstVal.startColumn}`,
+      severity: 'error',
+      category: 'SYNTAX',
+      title: 'Nilai setelah VALUES wajib dibungkus tanda kurung (...)',
+      message: `Data setelah VALUES pada baris ${firstVal.startLine}, kolom ${firstVal.startColumn} harus diapit tanda kurung buka dan tutup "(...)".`,
+      suggestion: `Bungkus daftar nilai menjadi VALUES (${inner}).`,
+      exampleSql: "INSERT INTO siswa (id, nama) VALUES (1, 'Budi');",
+      startLine: firstVal.startLine,
+      startColumn: firstVal.startColumn,
+      endLine: lastVal.endLine,
+      endColumn: lastVal.endColumn,
+      quickFix: {
+        label: `Bungkus dengan (${inner})`,
+        replacementSql: replaceRange(
+          sql,
+          firstVal.startOffset,
+          lastVal.endOffset,
+          `(${inner})`,
+        ),
+      },
     });
     return;
   }
@@ -1533,15 +2215,40 @@ function analyzeInsertStatement(
 }
 
 function analyzeUpdateStatement(
+  sql: string,
   stmt: SqlToken[],
   diagnostics: SqlDiagnostic[],
 ): void {
   const first = stmt[0]!;
+  // UPDATE FROM siswa SET ... (invalid FROM after UPDATE)
+  if (stmt[1]?.upper === 'FROM') {
+    const fromTok = stmt[1]!;
+    diagnostics.push({
+      id: `update-extra-from-${fromTok.startLine}-${fromTok.startColumn}`,
+      severity: 'error',
+      category: 'SYNTAX',
+      title: 'Kata kunci "FROM" tidak dipakai setelah UPDATE',
+      message: `Query UPDATE langsung diikuti nama tabel, tanpa kata kunci "FROM" (baris ${fromTok.startLine}, kolom ${fromTok.startColumn}).`,
+      suggestion: 'Hapus kata kunci "FROM" setelah UPDATE.',
+      exampleSql: "UPDATE siswa SET nama = 'Budi' WHERE id = 1;",
+      startLine: fromTok.startLine,
+      startColumn: fromTok.startColumn,
+      endLine: fromTok.endLine,
+      endColumn: fromTok.endColumn,
+      quickFix: {
+        label: 'Hapus "FROM" setelah UPDATE',
+        replacementSql: replaceRange(sql, first.endOffset, fromTok.endOffset, ''),
+      },
+    });
+    return;
+  }
+
   const setIdx = stmt.findIndex((t) => t.upper === 'SET');
   const whereIdx = stmt.findIndex((t) => t.upper === 'WHERE');
 
   if (setIdx === -1 && stmt.length >= 2) {
     const last = stmt[stmt.length - 1]!;
+    const afterTable = stmt[2];
     diagnostics.push({
       id: `update-no-set-${first.startLine}-${first.startColumn}`,
       severity: 'error',
@@ -1554,8 +2261,57 @@ function analyzeUpdateStatement(
       startColumn: first.startColumn,
       endLine: last.endLine,
       endColumn: last.endColumn,
+      ...(afterTable
+        ? {
+            quickFix: {
+              label: `Sisipkan "SET" sebelum "${afterTable.raw}"`,
+              replacementSql: replaceRange(
+                sql,
+                afterTable.startOffset,
+                afterTable.startOffset,
+                'SET ',
+              ),
+            },
+          }
+        : {}),
     });
     return;
+  }
+
+  // UPDATE tbl SET a = 1 AND b = 2 ... (classic bug: using AND instead of comma in SET)
+  if (setIdx !== -1) {
+    const endOfSet = whereIdx !== -1 ? whereIdx : stmt.length;
+    for (let i = setIdx + 1; i < endOfSet - 2; i += 1) {
+      const t = stmt[i]!;
+      if (
+        t.upper === 'AND' &&
+        (stmt[i + 1]?.type === 'word' || stmt[i + 1]?.type === 'ident') &&
+        stmt[i + 2]?.value === '='
+      ) {
+        diagnostics.push({
+          id: `update-set-and-${t.startLine}-${t.startColumn}`,
+          severity: 'warning',
+          category: 'SYNTAX',
+          title: 'Pemisah kolom di UPDATE SET memakai "AND" (seharusnya koma ",")',
+          message: `Di dalam klausa SET (baris ${t.startLine}, kolom ${t.startColumn}), beberapa kolom yang diubah harus dipisahkan dengan tanda koma ",", bukan "AND".`,
+          suggestion: 'Ganti "AND" menjadi tanda koma "," agar kedua kolom benar-benar diperbarui.',
+          exampleSql: "UPDATE siswa SET nama = 'Budi', kelas = '11 RPL' WHERE id = 1;",
+          startLine: t.startLine,
+          startColumn: t.startColumn,
+          endLine: t.endLine,
+          endColumn: t.endColumn,
+          quickFix: {
+            label: 'Ubah "AND" → ","',
+            replacementSql: replaceRange(
+              sql,
+              stmt[i - 1] ? stmt[i - 1]!.endOffset : t.startOffset,
+              t.endOffset,
+              ',',
+            ),
+          },
+        });
+      }
+    }
   }
 
   if (setIdx !== -1 && whereIdx === -1 && stmt.length > setIdx + 2) {
@@ -1578,14 +2334,39 @@ function analyzeUpdateStatement(
 }
 
 function analyzeDeleteStatement(
+  sql: string,
   stmt: SqlToken[],
   diagnostics: SqlDiagnostic[],
 ): void {
   const first = stmt[0]!;
+  // DELETE * FROM siswa (invalid '*' after DELETE)
+  if (stmt[1]?.value === '*') {
+    const starTok = stmt[1]!;
+    diagnostics.push({
+      id: `delete-star-${starTok.startLine}-${starTok.startColumn}`,
+      severity: 'error',
+      category: 'SYNTAX',
+      title: 'Tanda "*" tidak diperlukan setelah DELETE',
+      message: `Query DELETE langsung diikuti "FROM nama_tabel" tanpa tanda bintang "*" (baris ${starTok.startLine}, kolom ${starTok.startColumn}).`,
+      suggestion: 'Hapus tanda "*" sehingga menjadi "DELETE FROM ...".',
+      exampleSql: 'DELETE FROM siswa WHERE id = 1;',
+      startLine: starTok.startLine,
+      startColumn: starTok.startColumn,
+      endLine: starTok.endLine,
+      endColumn: starTok.endColumn,
+      quickFix: {
+        label: 'Hapus "*" setelah DELETE',
+        replacementSql: replaceRange(sql, first.endOffset, starTok.endOffset, ''),
+      },
+    });
+    return;
+  }
+
   const fromIdx = stmt.findIndex((t) => t.upper === 'FROM');
   const whereIdx = stmt.findIndex((t) => t.upper === 'WHERE');
 
   if (fromIdx === -1 && stmt.length >= 2) {
+    const tblTok = stmt[1]!;
     diagnostics.push({
       id: `delete-no-from-${first.startLine}-${first.startColumn}`,
       severity: 'error',
@@ -1598,6 +2379,15 @@ function analyzeDeleteStatement(
       startColumn: first.startColumn,
       endLine: first.endLine,
       endColumn: first.endColumn,
+      quickFix: {
+        label: 'Sisipkan "FROM" setelah DELETE',
+        replacementSql: replaceRange(
+          sql,
+          tblTok.startOffset,
+          tblTok.startOffset,
+          'FROM ',
+        ),
+      },
     });
     return;
   }
@@ -1622,10 +2412,54 @@ function analyzeDeleteStatement(
 }
 
 function analyzeCreateStatement(
+  sql: string,
   stmt: SqlToken[],
+  ctx: SqlSchemaContext,
   diagnostics: SqlDiagnostic[],
 ): void {
-  const isTable = stmt[1]?.upper === 'TABLE';
+  const second = stmt[1];
+  const validTargets = new Set([
+    'TABLE',
+    'TEMP',
+    'TEMPORARY',
+    'INDEX',
+    'UNIQUE',
+    'VIEW',
+    'TRIGGER',
+    'DATABASE',
+    'SCHEMA',
+    'OR',
+  ]);
+  if (second && !validTargets.has(second.upper) && stmt.length >= 3) {
+    diagnostics.push({
+      id: `create-no-table-${second.startLine}-${second.startColumn}`,
+      severity: 'error',
+      category: 'SYNTAX',
+      title: 'Kata kunci "TABLE" hilang setelah CREATE',
+      message: `Setelah CREATE pada baris ${stmt[0]!.startLine} perlu menuliskan objek yang dibuat, misalnya "CREATE TABLE ${second.raw} (...)".`,
+      suggestion: `Sisipkan "TABLE" sebelum "${second.raw}".`,
+      exampleSql: `CREATE TABLE ${second.raw} (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  nama TEXT NOT NULL\n);`,
+      startLine: second.startLine,
+      startColumn: second.startColumn,
+      endLine: second.endLine,
+      endColumn: second.endColumn,
+      quickFix: {
+        label: 'Sisipkan "TABLE" setelah CREATE',
+        replacementSql: replaceRange(
+          sql,
+          second.startOffset,
+          second.startOffset,
+          'TABLE ',
+        ),
+      },
+    });
+    return;
+  }
+
+  const isTable =
+    second?.upper === 'TABLE' ||
+    ((second?.upper === 'TEMP' || second?.upper === 'TEMPORARY') &&
+      stmt[2]?.upper === 'TABLE');
   if (!isTable || stmt.length < 3) return;
   const hasParen = stmt.some((t) => t.type === 'punct' && t.value === '(');
   const hasAsSelect = stmt.some((t) => t.upper === 'AS');
@@ -1644,6 +2478,118 @@ function analyzeCreateStatement(
       startColumn: stmt[0]!.startColumn,
       endLine: last.endLine,
       endColumn: last.endColumn,
+    });
+    return;
+  }
+
+  // Inside CREATE TABLE (...): check SQLite INT PRIMARY KEY AUTOINCREMENT & data type typos
+  const openIdx = stmt.findIndex((t) => t.type === 'punct' && t.value === '(');
+  if (openIdx !== -1) {
+    for (let i = openIdx + 1; i < stmt.length; i += 1) {
+      const t = stmt[i]!;
+      // SQLite requires exact INTEGER (not INT) for PRIMARY KEY AUTOINCREMENT
+      if (
+        ctx.engine === 'sqlite' &&
+        t.upper === 'INT' &&
+        stmt[i + 1]?.upper === 'PRIMARY' &&
+        stmt[i + 2]?.upper === 'KEY' &&
+        stmt[i + 3]?.upper === 'AUTOINCREMENT'
+      ) {
+        diagnostics.push({
+          id: `sqlite-int-ai-${t.startLine}-${t.startColumn}`,
+          severity: 'error',
+          category: 'DIALECT',
+          title: 'SQLite wajib memakai "INTEGER" (bukan "INT") untuk AUTOINCREMENT',
+          message: `Di SQLite, "AUTOINCREMENT" hanya diperbolehkan pada "INTEGER PRIMARY KEY AUTOINCREMENT", bukan "INT" (baris ${t.startLine}, kolom ${t.startColumn}).`,
+          suggestion: 'Ubah "INT" menjadi "INTEGER".',
+          exampleSql: 'CREATE TABLE siswa (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  nama TEXT\n);',
+          startLine: t.startLine,
+          startColumn: t.startColumn,
+          endLine: t.endLine,
+          endColumn: t.endColumn,
+          quickFix: {
+            label: 'Ubah "INT" → "INTEGER"',
+            replacementSql: replaceRange(sql, t.startOffset, t.endOffset, 'INTEGER'),
+          },
+        });
+      }
+
+      // Data type typo right after a column name
+      const prev = stmt[i - 1];
+      if (
+        t.type === 'word' &&
+        DATA_TYPE_TYPO_MAP[t.upper] &&
+        prev &&
+        (prev.type === 'word' || prev.type === 'ident') &&
+        !SQL_KEYWORDS.has(prev.upper)
+      ) {
+        const expectedType = DATA_TYPE_TYPO_MAP[t.upper]!;
+        diagnostics.push({
+          id: `type-typo-${t.startLine}-${t.startColumn}`,
+          severity: 'error',
+          category: 'TYPO',
+          title: `Salah ketik tipe data: "${t.raw}"`,
+          message: `Tipe data "${t.raw}" pada baris ${t.startLine}, kolom ${t.startColumn} bukan tipe SQL standar. Maksud Anda "${expectedType}"?`,
+          suggestion: `Ubah "${t.raw}" menjadi "${expectedType}".`,
+          startLine: t.startLine,
+          startColumn: t.startColumn,
+          endLine: t.endLine,
+          endColumn: t.endColumn,
+          quickFix: {
+            label: `Ubah "${t.raw}" → "${expectedType}"`,
+            replacementSql: replaceRange(
+              sql,
+              t.startOffset,
+              t.endOffset,
+              expectedType,
+            ),
+          },
+        });
+      }
+    }
+  }
+}
+
+function analyzeDropOrAlterStatement(
+  sql: string,
+  stmt: SqlToken[],
+  diagnostics: SqlDiagnostic[],
+): void {
+  const first = stmt[0]!;
+  const second = stmt[1];
+  const validTargets = new Set([
+    'TABLE',
+    'INDEX',
+    'VIEW',
+    'TRIGGER',
+    'DATABASE',
+    'SCHEMA',
+  ]);
+  if (second && !validTargets.has(second.upper)) {
+    diagnostics.push({
+      id: `${first.upper.toLowerCase()}-no-table-${second.startLine}-${second.startColumn}`,
+      severity: 'error',
+      category: 'SYNTAX',
+      title: `Kata kunci "TABLE" hilang setelah ${first.upper}`,
+      message: `Setelah ${first.upper} pada baris ${first.startLine} wajib menyebutkan jenis objek seperti "TABLE" sebelum "${second.raw}".`,
+      suggestion: `Sisipkan "TABLE" sehingga menjadi "${first.upper} TABLE ${second.raw} ...".`,
+      exampleSql:
+        first.upper === 'DROP'
+          ? `DROP TABLE IF EXISTS ${second.raw};`
+          : `ALTER TABLE ${second.raw} ADD COLUMN catatan TEXT;`,
+      startLine: second.startLine,
+      startColumn: second.startColumn,
+      endLine: second.endLine,
+      endColumn: second.endColumn,
+      quickFix: {
+        label: `Sisipkan "TABLE" setelah ${first.upper}`,
+        replacementSql: replaceRange(
+          sql,
+          second.startOffset,
+          second.startOffset,
+          'TABLE ',
+        ),
+      },
     });
   }
 }
@@ -1708,13 +2654,16 @@ function analyzeSchemaReferences(
     // Check optional alias: FROM siswa s  OR  FROM siswa AS s
     let alias: string | null = null;
     const afterTable = stmt[targetIdx + 1];
-    if (afterTable?.upper === 'AS' && stmt[targetIdx + 2]) {
-      alias = stmt[targetIdx + 2]!.value;
+    const afterAfter = stmt[targetIdx + 2];
+    if (afterTable?.upper === 'AS' && afterAfter) {
+      alias = afterAfter.value;
     } else if (
       afterTable &&
       afterTable.type === 'word' &&
       !SQL_KEYWORDS.has(afterTable.upper) &&
-      !COMMON_TYPO_MAP[afterTable.upper]
+      !COMMON_TYPO_MAP[afterTable.upper] &&
+      !MERGED_KEYWORD_MAP[afterTable.upper] &&
+      afterAfter?.type !== 'number'
     ) {
       alias = afterTable.value;
     }
@@ -2041,21 +2990,48 @@ export function diagnoseRuntimeSqlError(
     const closest = findClosestMatch(colName, allCols);
     const isDoubleQuoted = sql.includes(`"${colName}"`);
 
+    // Detect unquoted string value on RHS of =, !=, <>, LIKE or inside VALUES (...)
+    const { tokens: errTokens } = tokenizeSql(sql);
+    const matchingTokIdx = errTokens.findIndex(
+      (t) =>
+        t.type === 'word' &&
+        t.value.toLowerCase() === colName.toLowerCase() &&
+        t.startOffset >= loc.startOffset,
+    );
+    const prevErrTok = matchingTokIdx > 0 ? errTokens[matchingTokIdx - 1] : null;
+    const isUnquotedValueContext =
+      !isDoubleQuoted &&
+      !closest &&
+      matchingTokIdx !== -1 &&
+      prevErrTok != null &&
+      ((prevErrTok.type === 'operator' &&
+        ['=', '!=', '<>'].includes(prevErrTok.value)) ||
+        prevErrTok.upper === 'LIKE' ||
+        prevErrTok.upper === 'ILIKE' ||
+        (errTokens.slice(0, matchingTokIdx).some((t) => t.upper === 'VALUES') &&
+          (prevErrTok.value === '(' || prevErrTok.value === ',')));
+
     return {
       id: `rt-no-col-${colName}`,
       severity: 'error',
       category: 'SCHEMA',
-      title: `Kolom "${colName}" tidak ditemukan`,
+      title: isUnquotedValueContext
+        ? `Nilai teks "${colName}" belum dibungkus tanda petik tunggal`
+        : `Kolom "${colName}" tidak ditemukan`,
       message: isDoubleQuoted
         ? `Database menganggap "${colName}" sebagai nama kolom karena dibungkus tanda petik ganda ("..."), tetapi kolom tersebut tidak ada.`
-        : closest
-          ? `Kolom "${colName}" tidak ditemukan di tabel target. Kemungkinan salah ketik dari "${closest}".`
-          : `Kolom "${colName}" tidak ditemukan pada tabel yang direferensikan oleh query Anda.`,
+        : isUnquotedValueContext
+          ? `Database mengira "${colName}" adalah nama kolom karena ditulis tanpa tanda petik tunggal ('...').`
+          : closest
+            ? `Kolom "${colName}" tidak ditemukan di tabel target. Kemungkinan salah ketik dari "${closest}".`
+            : `Kolom "${colName}" tidak ditemukan pada tabel yang direferensikan oleh query Anda.`,
       suggestion: isDoubleQuoted
         ? `Jika "${colName}" adalah nilai teks/string, ubah menjadi tanda petik tunggal '${colName}'. Jika memang nama kolom, periksa daftar kolom yang ada.`
-        : closest
-          ? `Ganti "${colName}" menjadi "${closest}".${allCols.length > 0 ? ` Kolom yang tersedia: ${allCols.slice(0, 10).join(', ')}.` : ''}`
-          : `Periksa ejaan nama kolom di tab Structure.${allCols.length > 0 ? ` Kolom yang tersedia: ${allCols.slice(0, 10).join(', ')}.` : ''} Jika "${colName}" maksudnya teks biasa, bungkus dengan tanda petik tunggal ('${colName}').`,
+        : isUnquotedValueContext
+          ? `Untuk nilai teks/string di SQL, wajib dibungkus tanda petik tunggal: '${colName}'.`
+          : closest
+            ? `Ganti "${colName}" menjadi "${closest}".${allCols.length > 0 ? ` Kolom yang tersedia: ${allCols.slice(0, 10).join(', ')}.` : ''}`
+            : `Periksa ejaan nama kolom di tab Structure.${allCols.length > 0 ? ` Kolom yang tersedia: ${allCols.slice(0, 10).join(', ')}.` : ''} Jika "${colName}" maksudnya teks biasa, bungkus dengan tanda petik tunggal ('${colName}').`,
       rawError: err,
       startLine: loc.startLine,
       startColumn: loc.startColumn,
@@ -2068,19 +3044,72 @@ export function diagnoseRuntimeSqlError(
               replacementSql: sql.replace(`"${colName}"`, `'${colName}'`),
             },
           }
-        : closest && loc.endOffset > loc.startOffset
+        : isUnquotedValueContext && loc.endOffset > loc.startOffset
           ? {
               quickFix: {
-                label: `Ubah kolom "${colName}" → "${closest}"`,
+                label: `Bungkus '${colName}' sebagai teks`,
                 replacementSql: replaceRange(
                   sql,
                   loc.startOffset,
                   loc.endOffset,
-                  closest,
+                  `'${colName}'`,
                 ),
               },
             }
-          : {}),
+          : closest && loc.endOffset > loc.startOffset
+            ? {
+                quickFix: {
+                  label: `Ubah kolom "${colName}" → "${closest}"`,
+                  replacementSql: replaceRange(
+                    sql,
+                    loc.startOffset,
+                    loc.endOffset,
+                    closest,
+                  ),
+                },
+              }
+            : {}),
+    };
+  }
+
+  // 2b. SQLite AUTOINCREMENT only allowed on INTEGER PRIMARY KEY
+  if (/AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY/i.test(err)) {
+    const intMatch = /\bINT\b(?=\s+PRIMARY\s+KEY\s+AUTOINCREMENT)/i.exec(sql);
+    const loc = intMatch
+      ? {
+          ...offsetToLineCol(sql, intMatch.index),
+          end: offsetToLineCol(sql, intMatch.index + intMatch[0].length),
+        }
+      : null;
+    return {
+      id: 'rt-sqlite-int-ai',
+      severity: 'error',
+      category: 'DIALECT',
+      title: 'AUTOINCREMENT di SQLite wajib memakai tipe INTEGER PRIMARY KEY',
+      message:
+        'SQLite hanya mengizinkan kata kunci AUTOINCREMENT pada kolom bertipe persis "INTEGER PRIMARY KEY AUTOINCREMENT" (tidak boleh "INT").',
+      suggestion:
+        'Ubah tipe kolom menjadi "INTEGER PRIMARY KEY AUTOINCREMENT".',
+      exampleSql:
+        'CREATE TABLE siswa (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  nama TEXT NOT NULL\n);',
+      rawError: err,
+      startLine: loc?.line ?? 1,
+      startColumn: loc?.column ?? 1,
+      endLine: loc?.end.line ?? 1,
+      endColumn: loc?.end.column ?? 2,
+      ...(intMatch
+        ? {
+            quickFix: {
+              label: 'Ubah "INT" → "INTEGER"',
+              replacementSql: replaceRange(
+                sql,
+                intMatch.index,
+                intMatch.index + intMatch[0].length,
+                'INTEGER',
+              ),
+            },
+          }
+        : {}),
     };
   }
 
@@ -2356,13 +3385,293 @@ export function diagnoseRuntimeSqlError(
     };
   }
 
-  // 14. Syntax error near "X" — enrich with static analyzer first!
+  // 14. Syntax error near "X" — enrich with static analyzer + context-aware preceding-token inspection!
   const nearMatch =
     /near\s+"([^"]+)":\s*syntax error/i.exec(err) ??
     /syntax error at or near\s+"([^"]+)"/i.exec(err) ??
     /SQL syntax.*near\s+'([^']*)'/i.exec(err);
   if (nearMatch || /syntax error/i.test(err)) {
-    // If our static analyzer already identified the exact root cause (typo, comma, unclosed quote, clause order, dialect), surface that exact diagnostic with the raw error attached!
+    // If our static analyzer already identified an exact root cause WITH a quickFix, surface it immediately!
+    const actionableStatic = staticIssues.find((d) => Boolean(d.quickFix));
+    if (actionableStatic) {
+      return {
+        ...actionableStatic,
+        rawError: err,
+      };
+    }
+
+    const nearToken = nearMatch?.[1]?.trim() ?? '';
+    const offsetMatch = /\bat offset\s+(\d+)/i.exec(err);
+    const errOffset = offsetMatch ? Number(offsetMatch[1]) : null;
+    const { tokens } = tokenizeSql(sql);
+
+    // Find the exact token index using engine offset first (verifying nearToken if given), then fallback to nearToken match
+    let tokIdx = -1;
+    const matchesNear = (t: SqlToken) =>
+      !nearToken ||
+      t.raw.toLowerCase() === nearToken.toLowerCase() ||
+      t.value.toLowerCase() === nearToken.toLowerCase();
+
+    if (errOffset !== null && !Number.isNaN(errOffset)) {
+      const byOff = tokens.findIndex(
+        (t) => errOffset >= t.startOffset && errOffset <= t.endOffset,
+      );
+      if (byOff !== -1 && matchesNear(tokens[byOff]!)) {
+        tokIdx = byOff;
+      } else {
+        const nextByOff = tokens.findIndex(
+          (t) => t.startOffset >= errOffset && matchesNear(t),
+        );
+        if (nextByOff !== -1) tokIdx = nextByOff;
+      }
+    }
+    if (tokIdx === -1 && nearToken) {
+      tokIdx = tokens.findIndex((t) => matchesNear(t));
+    }
+
+    const curTok = tokIdx >= 0 ? tokens[tokIdx]! : null;
+    const prevTok = tokIdx > 0 ? tokens[tokIdx - 1]! : null;
+    const prev2Tok = tokIdx > 1 ? tokens[tokIdx - 2]! : null;
+    const nextTok = tokIdx >= 0 && tokIdx + 1 < tokens.length ? tokens[tokIdx + 1]! : null;
+
+    // 14a. Check if the token RIGHT BEFORE the error is a misspelled keyword or merged keyword!
+    // Classic case: "SELECT * FROM Siswa linit 1" -> SQLite says near "1", because "linit" was parsed as a table alias!
+    if (prevTok && prevTok.type === 'word' && !SQL_KEYWORDS.has(prevTok.upper)) {
+      const mergedPrev = MERGED_KEYWORD_MAP[prevTok.upper];
+      if (mergedPrev) {
+        return {
+          id: `rt-prev-merged-${prevTok.startLine}-${prevTok.startColumn}`,
+          severity: 'error',
+          category: 'TYPO',
+          title: `Kurang spasi pada kata kunci "${prevTok.raw}"`,
+          message: `Kata "${prevTok.raw}" sebelum "${nearToken || curTok?.raw || ''}" (baris ${prevTok.startLine}, kolom ${prevTok.startColumn}) seharusnya dipisah menjadi "${mergedPrev}".`,
+          suggestion: `Ubah "${prevTok.raw}" menjadi "${mergedPrev}".`,
+          rawError: err,
+          startLine: prevTok.startLine,
+          startColumn: prevTok.startColumn,
+          endLine: prevTok.endLine,
+          endColumn: prevTok.endColumn,
+          quickFix: {
+            label: `Pisahkan "${prevTok.raw}" → "${mergedPrev}"`,
+            replacementSql: replaceRange(
+              sql,
+              prevTok.startOffset,
+              prevTok.endOffset,
+              mergedPrev,
+            ),
+          },
+        };
+      }
+
+      const prevCandidates =
+        curTok?.type === 'number'
+          ? ['LIMIT', 'OFFSET']
+          : curTok?.upper === 'BY'
+            ? ['ORDER', 'GROUP', 'PARTITION']
+            : curTok?.upper === 'JOIN'
+              ? ['INNER', 'LEFT', 'RIGHT', 'FULL', 'CROSS', 'OUTER', 'NATURAL']
+              : curTok && ['TABLE', 'INDEX', 'VIEW', 'DATABASE'].includes(curTok.upper)
+                ? ['CREATE', 'DROP', 'ALTER', 'TRUNCATE']
+                : curTok?.type === 'punct' && curTok.value === '('
+                  ? ['VALUES', 'IN', 'EXISTS', 'USING']
+                  : [
+                      ...STATEMENT_STARTERS,
+                      ...CLAUSE_KEYWORDS,
+                      'AND',
+                      'OR',
+                      'ON',
+                      'AS',
+                      'BY',
+                      'ASC',
+                      'DESC',
+                      'NOT',
+                      'IS',
+                      'IN',
+                    ];
+
+      const prevExpected =
+        COMMON_TYPO_MAP[prevTok.upper] ??
+        findClosestMatch(prevTok.upper, prevCandidates, 2);
+
+      if (prevExpected && prevExpected !== prevTok.upper) {
+        return {
+          id: `rt-prev-typo-${prevTok.startLine}-${prevTok.startColumn}`,
+          severity: 'error',
+          category: 'TYPO',
+          title: `Salah ketik kata kunci SQL: "${prevTok.raw}"`,
+          message: `Kata "${prevTok.raw}" tepat sebelum "${curTok?.raw ?? nearToken}" (baris ${prevTok.startLine}, kolom ${prevTok.startColumn}) kemungkinan salah ketik dari "${prevExpected}".`,
+          suggestion: `Ubah "${prevTok.raw}" menjadi "${prevExpected}".`,
+          rawError: err,
+          startLine: prevTok.startLine,
+          startColumn: prevTok.startColumn,
+          endLine: prevTok.endLine,
+          endColumn: prevTok.endColumn,
+          quickFix: {
+            label: `Ubah "${prevTok.raw}" → "${prevExpected}"`,
+            replacementSql: replaceRange(
+              sql,
+              prevTok.startOffset,
+              prevTok.endOffset,
+              prevExpected,
+            ),
+          },
+        };
+      }
+    }
+
+    // 14b. Reserved SQL keyword used unquoted as table/column name (e.g. SELECT * FROM order)
+    if (
+      curTok &&
+      curTok.type === 'word' &&
+      SQL_KEYWORDS.has(curTok.upper) &&
+      prevTok &&
+      ['FROM', 'JOIN', 'INTO', 'TABLE', 'UPDATE'].includes(prevTok.upper)
+    ) {
+      return {
+        id: `rt-reserved-ident-${curTok.startLine}-${curTok.startColumn}`,
+        severity: 'error',
+        category: 'SYNTAX',
+        title: `Nama "${curTok.raw}" adalah kata kunci SQL yang dipesan`,
+        message: `"${curTok.raw}" (baris ${curTok.startLine}, kolom ${curTok.startColumn}) merupakan kata kunci bawaan SQL sehingga tidak boleh dipakai langsung sebagai nama tabel/kolom tanpa tanda kutip.`,
+        suggestion: `Bungkus nama tersebut dengan tanda kutip ganda "${curTok.raw}" atau gunakan nama lain.`,
+        rawError: err,
+        startLine: curTok.startLine,
+        startColumn: curTok.startColumn,
+        endLine: curTok.endLine,
+        endColumn: curTok.endColumn,
+        quickFix: {
+          label: `Bungkus dengan kutip "${curTok.raw}"`,
+          replacementSql: replaceRange(
+            sql,
+            curTok.startOffset,
+            curTok.endOffset,
+            `"${curTok.raw}"`,
+          ),
+        },
+      };
+    }
+
+    // 14c. Missing operator '=' or 'AND' inside WHERE / HAVING / ON
+    if (curTok && prevTok) {
+      const inConditionClause = tokens
+        .slice(0, tokIdx)
+        .some((t) => ['WHERE', 'HAVING', 'ON'].includes(t.upper));
+
+      if (
+        inConditionClause &&
+        (prevTok.type === 'word' || prevTok.type === 'ident') &&
+        !SQL_KEYWORDS.has(prevTok.upper) &&
+        (curTok.type === 'number' || curTok.type === 'string') &&
+        prev2Tok &&
+        ['WHERE', 'AND', 'OR', 'HAVING', 'ON'].includes(prev2Tok.upper)
+      ) {
+        return {
+          id: `rt-missing-eq-${curTok.startLine}-${curTok.startColumn}`,
+          severity: 'error',
+          category: 'SYNTAX',
+          title: `Operator "=" hilang antara "${prevTok.raw}" dan ${curTok.raw}`,
+          message: `Kondisi perbandingan pada baris ${curTok.startLine}, kolom ${curTok.startColumn} membutuhkan operator seperti "=" sebelum ${curTok.raw}.`,
+          suggestion: `Sisipkan "=" sehingga menjadi "${prevTok.raw} = ${curTok.raw}".`,
+          rawError: err,
+          startLine: curTok.startLine,
+          startColumn: curTok.startColumn,
+          endLine: curTok.endLine,
+          endColumn: curTok.endColumn,
+          quickFix: {
+            label: `Sisipkan "=" sebelum ${curTok.raw}`,
+            replacementSql: replaceRange(
+              sql,
+              curTok.startOffset,
+              curTok.startOffset,
+              '= ',
+            ),
+          },
+        };
+      }
+
+      if (
+        inConditionClause &&
+        (prevTok.type === 'number' ||
+          prevTok.type === 'string' ||
+          prevTok.upper === 'NULL') &&
+        (curTok.type === 'word' || curTok.type === 'ident') &&
+        !SQL_KEYWORDS.has(curTok.upper) &&
+        nextTok &&
+        (COMPARISON_OPS.has(nextTok.upper) || COMPARISON_OPS.has(nextTok.value))
+      ) {
+        return {
+          id: `rt-missing-and-${curTok.startLine}-${curTok.startColumn}`,
+          severity: 'error',
+          category: 'SYNTAX',
+          title: `Kata penghubung "AND" / "OR" hilang sebelum "${curTok.raw}"`,
+          message: `Dua kondisi di dalam WHERE/HAVING (baris ${curTok.startLine}, kolom ${curTok.startColumn}) harus dihubungkan dengan "AND" atau "OR".`,
+          suggestion: `Sisipkan "AND" (atau "OR") sebelum "${curTok.raw}".`,
+          rawError: err,
+          startLine: curTok.startLine,
+          startColumn: curTok.startColumn,
+          endLine: curTok.endLine,
+          endColumn: curTok.endColumn,
+          quickFix: {
+            label: `Sisipkan "AND" sebelum "${curTok.raw}"`,
+            replacementSql: replaceRange(
+              sql,
+              curTok.startOffset,
+              curTok.startOffset,
+              'AND ',
+            ),
+          },
+        };
+      }
+
+      // 14d. Missing comma ',' between items in list (VALUES (1 'Budi'), INSERT (id nama), UPDATE SET a = 1 b = 2, CREATE TABLE (id INT nama TEXT))
+      const prevIsValueOrIdent =
+        prevTok.type === 'word' ||
+        prevTok.type === 'ident' ||
+        prevTok.type === 'string' ||
+        prevTok.type === 'number' ||
+        prevTok.value === ')';
+      const curIsValueOrIdent =
+        (curTok.type === 'word' && !SQL_KEYWORDS.has(curTok.upper)) ||
+        curTok.type === 'ident' ||
+        curTok.type === 'string' ||
+        curTok.type === 'number';
+
+      if (prevIsValueOrIdent && curIsValueOrIdent) {
+        // Count unclosed parens before tokIdx to detect list inside (...)
+        let openDepth = 0;
+        for (let k = 0; k < tokIdx; k += 1) {
+          if (tokens[k]!.value === '(') openDepth += 1;
+          else if (tokens[k]!.value === ')') openDepth = Math.max(0, openDepth - 1);
+        }
+        const inSetClause =
+          tokens[0]?.upper === 'UPDATE' &&
+          tokens.slice(0, tokIdx).some((t) => t.upper === 'SET') &&
+          !tokens.slice(0, tokIdx).some((t) => t.upper === 'WHERE') &&
+          nextTok?.value === '=';
+
+        if (openDepth > 0 || inSetClause) {
+          return {
+            id: `rt-missing-comma-${curTok.startLine}-${curTok.startColumn}`,
+            severity: 'error',
+            category: 'SYNTAX',
+            title: `Lupa tanda koma (,) sebelum "${curTok.raw}"`,
+            message: `Tampak kurang tanda koma pemisah "," antara "${prevTok.raw}" dan "${curTok.raw}" (baris ${curTok.startLine}, kolom ${curTok.startColumn}).`,
+            suggestion: `Tambahkan tanda koma "," tepat setelah "${prevTok.raw}".`,
+            rawError: err,
+            startLine: curTok.startLine,
+            startColumn: curTok.startColumn,
+            endLine: curTok.endLine,
+            endColumn: curTok.endColumn,
+            quickFix: {
+              label: `Sisipkan koma (,) sebelum "${curTok.raw}"`,
+              replacementSql: replaceRange(sql, prevTok.endOffset, prevTok.endOffset, ','),
+            },
+          };
+        }
+      }
+    }
+
+    // If none of the targeted runtime root-cause patterns matched, fall back to static analyzer insight (if any)
     if (staticIssues.length > 0) {
       return {
         ...staticIssues[0]!,
@@ -2370,11 +3679,20 @@ export function diagnoseRuntimeSqlError(
       };
     }
 
-    const nearToken = nearMatch?.[1]?.trim() ?? '';
-    const loc = locateTokenInSql(sql, nearToken);
+    const loc = curTok
+      ? {
+          startLine: curTok.startLine,
+          startColumn: curTok.startColumn,
+          endLine: curTok.endLine,
+          endColumn: curTok.endColumn,
+          startOffset: curTok.startOffset,
+          endOffset: curTok.endOffset,
+        }
+      : locateTokenInSql(sql, nearToken);
     const closestKw =
       nearToken.length >= 2
         ? COMMON_TYPO_MAP[nearToken.toUpperCase()] ??
+          MERGED_KEYWORD_MAP[nearToken.toUpperCase()] ??
           findClosestMatch(
             nearToken.toUpperCase(),
             [...STATEMENT_STARTERS, ...CLAUSE_KEYWORDS],

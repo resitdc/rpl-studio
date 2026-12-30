@@ -547,31 +547,53 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
     columnsByTableKey,
   ]);
 
-  const staticDiagnostics = useMemo(
-    () => analyzeSqlQuery(sql, schemaCtx),
-    [sql, schemaCtx],
+  // Diagnostics ONLY run & appear after the user presses Run (never while typing).
+  const isShowingRunResult =
+    tab.lastExecutedSql != null && tab.lastExecutedSql === sql;
+
+  const runStaticDiagnostics = useMemo(
+    () => (isShowingRunResult ? analyzeSqlQuery(sql, schemaCtx) : []),
+    [isShowingRunResult, sql, schemaCtx],
   );
 
   const runtimeDiagnostic = useMemo(
     () =>
-      tab.error ? diagnoseRuntimeSqlError(tab.error, sql, schemaCtx) : null,
-    [tab.error, sql, schemaCtx],
+      isShowingRunResult && tab.error
+        ? diagnoseRuntimeSqlError(tab.error, sql, schemaCtx)
+        : null,
+    [isShowingRunResult, tab.error, sql, schemaCtx],
+  );
+
+  const postRunWarnings = useMemo(
+    () =>
+      isShowingRunResult && !tab.error
+        ? runStaticDiagnostics.filter((d) => d.severity === 'warning')
+        : [],
+    [isShowingRunResult, tab.error, runStaticDiagnostics],
   );
 
   const editorDiagnostics = useMemo(() => {
-    if (!runtimeDiagnostic) return staticDiagnostics;
-    const dup = staticDiagnostics.some(
-      (d) =>
-        d.title === runtimeDiagnostic.title &&
-        d.startLine === runtimeDiagnostic.startLine,
-    );
-    return dup ? staticDiagnostics : [runtimeDiagnostic, ...staticDiagnostics];
-  }, [runtimeDiagnostic, staticDiagnostics]);
+    if (!isShowingRunResult) return [];
+    if (runtimeDiagnostic) {
+      const others = runStaticDiagnostics.filter(
+        (d) =>
+          d.title !== runtimeDiagnostic.title ||
+          d.startLine !== runtimeDiagnostic.startLine,
+      );
+      return [runtimeDiagnostic, ...others];
+    }
+    return postRunWarnings;
+  }, [
+    isShowingRunResult,
+    runtimeDiagnostic,
+    runStaticDiagnostics,
+    postRunWarnings,
+  ]);
 
-  const staticErrorCount = staticDiagnostics.filter(
+  const displayedErrorCount = editorDiagnostics.filter(
     (d) => d.severity === 'error',
   ).length;
-  const staticWarnCount = staticDiagnostics.filter(
+  const displayedWarnCount = editorDiagnostics.filter(
     (d) => d.severity === 'warning',
   ).length;
 
@@ -603,9 +625,6 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
 
   const handleApplyFix = (replacementSql: string) => {
     updateSqlText(tab.id, replacementSql);
-    useDatabaseStore.setState((s) => ({
-      tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, error: null } : t)),
-    }));
   };
 
   const result = tab.queryResult;
@@ -619,30 +638,34 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
           <span className={styles.rowCountMeta}>
             ({tab.database || 'default'} • {schemaCtx.engine.toUpperCase()})
           </span>
-          {staticErrorCount > 0 ? (
+          {displayedErrorCount > 0 ? (
             <button
               type="button"
               className={styles.sqlStatusErrPill}
               onClick={() => {
-                const firstErr = staticDiagnostics.find((d) => d.severity === 'error');
+                const firstErr = editorDiagnostics.find(
+                  (d) => d.severity === 'error',
+                );
                 if (firstErr) handleJump(firstErr.startLine, firstErr.startColumn);
               }}
             >
               <AlertCircle size={11} />
-              <span>{staticErrorCount} Error</span>
+              <span>{displayedErrorCount} Error</span>
             </button>
           ) : null}
-          {staticWarnCount > 0 ? (
+          {displayedWarnCount > 0 ? (
             <button
               type="button"
               className={styles.sqlStatusWarnPill}
               onClick={() => {
-                const firstWarn = staticDiagnostics.find((d) => d.severity === 'warning');
+                const firstWarn = editorDiagnostics.find(
+                  (d) => d.severity === 'warning',
+                );
                 if (firstWarn) handleJump(firstWarn.startLine, firstWarn.startColumn);
               }}
             >
               <AlertTriangle size={11} />
-              <span>{staticWarnCount} Peringatan</span>
+              <span>{displayedWarnCount} Peringatan</span>
             </button>
           ) : null}
         </div>
@@ -708,7 +731,7 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
             onJump={handleJump}
             onApplyFix={handleApplyFix}
           />
-          {staticDiagnostics
+          {runStaticDiagnostics
             .filter(
               (d) =>
                 d.title !== runtimeDiagnostic.title ||
@@ -727,10 +750,10 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
       ) : result ? (
         result.isResultSet ? (
           <>
-            {staticDiagnostics.length > 0 ? (
+            {postRunWarnings.length > 0 ? (
               <div className={styles.sqlDiagCompactStrip}>
                 <SqlDiagnosticCard
-                  diag={staticDiagnostics[0]!}
+                  diag={postRunWarnings[0]!}
                   onJump={handleJump}
                   onApplyFix={handleApplyFix}
                 />
@@ -790,17 +813,6 @@ function SqlEditorTabView({ tab }: { tab: DbTab }) {
             </span>
           </div>
         )
-      ) : staticDiagnostics.length > 0 ? (
-        <div className={styles.sqlDiagList}>
-          {staticDiagnostics.slice(0, 5).map((d) => (
-            <SqlDiagnosticCard
-              key={d.id}
-              diag={d}
-              onJump={handleJump}
-              onApplyFix={handleApplyFix}
-            />
-          ))}
-        </div>
       ) : (
         <div className={styles.emptyWorkspace}>
           <Terminal size={28} />

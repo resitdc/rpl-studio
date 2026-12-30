@@ -77,6 +77,7 @@ export interface DbTab {
   structure?: ColumnInfo[];
   // SQL editor state
   sqlText?: string;
+  lastExecutedSql?: string | null;
   queryResult?: QueryResult | null;
   // Shared status
   isLoading?: boolean;

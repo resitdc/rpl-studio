@@ -686,17 +686,23 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
       }
     },
 
-    updateSqlText: (tabId, sqlText) => patchTab(tabId, { sqlText }),
+    updateSqlText: (tabId, sqlText) =>
+      patchTab(tabId, { sqlText, error: null, lastExecutedSql: null }),
 
     runSqlEditorTab: async (tabId) => {
       const tab = get().tabs.find((t) => t.id === tabId);
       if (!tab) return;
       const conn = findConn(tab.connectionId);
       if (!conn) return;
-      const sql = (tab.sqlText ?? '').trim();
+      const rawSql = tab.sqlText ?? '';
+      const sql = rawSql.trim();
       if (!sql) return;
 
-      patchTab(tabId, { isLoading: true, error: null });
+      patchTab(tabId, {
+        isLoading: true,
+        error: null,
+        lastExecutedSql: rawSql,
+      });
       const maxRows = getPageLimit(get().isLowEndMode);
       try {
         const res = await executeQueryIpc(
@@ -706,7 +712,12 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
           sql,
           maxRows,
         );
-        patchTab(tabId, { queryResult: res, isLoading: false, error: null });
+        patchTab(tabId, {
+          queryResult: res,
+          isLoading: false,
+          error: null,
+          lastExecutedSql: rawSql,
+        });
 
         await appendHistory({
           id: nextId('qh'),
@@ -721,7 +732,12 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
         });
       } catch (err) {
         const message = formatErr(err);
-        patchTab(tabId, { isLoading: false, error: message });
+        patchTab(tabId, {
+          isLoading: false,
+          error: message,
+          queryResult: null,
+          lastExecutedSql: rawSql,
+        });
         await appendHistory({
           id: nextId('qh'),
           connectionId: conn.id,

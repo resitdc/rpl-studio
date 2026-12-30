@@ -372,4 +372,52 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
     expect(screen.getByRole('menuitem', { name: 'Open SQL Editor' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Edit Connection' })).toBeInTheDocument();
   });
+
+  it('shows SQL diagnostics and quick fix ONLY after clicking Run (not while typing)', async () => {
+    const conn = {
+      id: 'c1',
+      name: 'School DB',
+      engine: 'sqlite' as const,
+      filePath: '/demo-db/school.db',
+    };
+    useDatabaseStore.setState({
+      connections: [conn],
+      expandedNodes: { 'conn:c1': true, 'db:c1:main': true },
+      databasesByConn: { c1: ['main'] },
+      tablesByKey: { 'c1::main::': ['Siswa'] },
+    });
+
+    vi.spyOn(dbIpc, 'executeQueryIpc').mockRejectedValue(
+      new Error('near "1": syntax error in SELECT * FROM Siswa linit 1 at offset 26'),
+    );
+    vi.spyOn(dbIpc, 'saveQueryHistoryIpc').mockResolvedValue(undefined);
+
+    render(<App />);
+    fireEvent.click(screen.getByLabelText('SQL Editor School DB'));
+    const sqlBox = await screen.findByTestId('monaco-editor-mock');
+
+    // Typing an invalid query must NOT show diagnostics yet
+    fireEvent.change(sqlBox, { target: { value: 'SELECT * FROM Siswa linit 1' } });
+    expect(screen.queryByText(/Salah ketik kata kunci SQL/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Terapkan Perbaikan/i })).not.toBeInTheDocument();
+
+    // Clicking Run reveals the diagnostic and 1-click Quick Fix
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Run/i }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Salah ketik kata kunci SQL: "linit"/i)).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: /Terapkan Perbaikan: Ubah "linit" → "LIMIT"/i }),
+      ).toBeInTheDocument();
+    });
+
+    // Applying Quick Fix updates SQL and clears diagnostics until next Run
+    fireEvent.click(
+      screen.getByRole('button', { name: /Terapkan Perbaikan: Ubah "linit" → "LIMIT"/i }),
+    );
+    expect((sqlBox as HTMLTextAreaElement).value).toBe('SELECT * FROM Siswa LIMIT 1');
+    expect(screen.queryByText(/Salah ketik kata kunci SQL/i)).not.toBeInTheDocument();
+  });
 });
