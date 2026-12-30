@@ -129,6 +129,8 @@ pub fn run() {
             features::local_server::commands::browser_embedded_action,
             features::project_archive::commands::project_export_zip,
             features::project_templates::commands::project_get_default_dir,
+            features::project_templates::commands::project_load_recent_projects,
+            features::project_templates::commands::project_save_recent_projects,
             features::project_templates::commands::project_detect_installed_runtimes,
             features::project_templates::commands::project_create_from_template,
             features::rakoda_runner::commands::rakoda_execute,

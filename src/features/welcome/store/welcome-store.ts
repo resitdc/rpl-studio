@@ -1,11 +1,16 @@
 import { create } from 'zustand';
 import { eventBus } from '@/core/events';
 import { TauriIpcError } from '@/core/ipc';
-import { exportProjectZip, fetchAppInfo } from '../services/welcome-ipc';
+import {
+  exportProjectZip,
+  fetchAppInfo,
+  loadPersistedRecentProjectsIpc,
+  savePersistedRecentProjectsIpc,
+} from '../services/welcome-ipc';
 import type { RecentProject, WelcomeState } from '../types/welcome.types';
 
 const RECENT_PROJECTS_KEY = 'rpl_studio_recent_projects';
-const MAX_RECENT_PROJECTS = 10;
+const MAX_RECENT_PROJECTS = 15;
 
 function extractName(fullPath: string): string {
   const normalized = fullPath.replace(/[\\/]+$/, '');
@@ -43,6 +48,22 @@ function writeStoredRecents(items: RecentProject[]): void {
   }
 }
 
+function mergeRecentLists(
+  persisted: RecentProject[],
+  local: RecentProject[],
+): RecentProject[] {
+  const byPath = new Map<string, RecentProject>();
+  for (const item of [...persisted, ...local]) {
+    const existing = byPath.get(item.path);
+    if (!existing || item.lastOpened > existing.lastOpened) {
+      byPath.set(item.path, item);
+    }
+  }
+  return Array.from(byPath.values())
+    .sort((a, b) => b.lastOpened - a.lastOpened)
+    .slice(0, MAX_RECENT_PROJECTS);
+}
+
 export const useWelcomeStore = create<WelcomeState>((set, get) => ({
   appInfo: null,
   recentProjects: readStoredRecents(),
@@ -59,8 +80,26 @@ export const useWelcomeStore = create<WelcomeState>((set, get) => ({
     }
   },
 
-  loadRecentProjects: () => {
-    set({ recentProjects: readStoredRecents() });
+  loadRecentProjects: async () => {
+    const local = mergeRecentLists(readStoredRecents(), get().recentProjects);
+    set({ recentProjects: local });
+    try {
+      const persisted = await loadPersistedRecentProjectsIpc();
+      if (!persisted) return;
+      const merged =
+        local.length === 0
+          ? persisted
+          : mergeRecentLists(persisted, local);
+      writeStoredRecents(merged);
+      set({ recentProjects: merged });
+      if (local.length > 0 && persisted.length < merged.length) {
+        void savePersistedRecentProjectsIpc(merged).catch(() => {
+          // Best-effort sync back to persistent file.
+        });
+      }
+    } catch {
+      // Keep local recents if backend persistence is unavailable.
+    }
   },
 
   recordRecentProject: (path) => {
@@ -74,12 +113,18 @@ export const useWelcomeStore = create<WelcomeState>((set, get) => ({
     ].slice(0, MAX_RECENT_PROJECTS);
     writeStoredRecents(next);
     set({ recentProjects: next });
+    void savePersistedRecentProjectsIpc(next).catch(() => {
+      // Best-effort disk persistence.
+    });
   },
 
   removeRecentProject: (path) => {
     const next = get().recentProjects.filter((p) => p.path !== path);
     writeStoredRecents(next);
     set({ recentProjects: next });
+    void savePersistedRecentProjectsIpc(next, path).catch(() => {
+      // Best-effort disk persistence.
+    });
   },
 
   exportRecentProject: async (path) => {

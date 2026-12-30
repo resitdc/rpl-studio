@@ -31,3 +31,11 @@ pub struct DefaultProjectsDirResponse {
 pub struct InstalledRuntimesResponse {
     pub runtimes: Vec<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentProjectEntry {
+    pub name: String,
+    pub path: String,
+    pub last_opened: i64,
+}

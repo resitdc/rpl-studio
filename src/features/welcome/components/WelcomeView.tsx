@@ -1,10 +1,11 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Archive,
   Clock,
   Cpu,
   FolderOpen,
   FolderPlus,
+  HardDrive,
   Inbox,
   Settings,
   Terminal,
@@ -13,6 +14,10 @@ import {
 import rakodaBlueLogo from '@/assets/logos/rakoda-blue.svg';
 import { commandRegistry } from '@/core/commands';
 import { cn } from '@/utils/cn';
+import {
+  needsAndroidPersistentStoragePermission,
+  requestAndroidPersistentStoragePermission,
+} from '../services/welcome-ipc';
 import { useWelcomeStore } from '../store/welcome-store';
 import styles from './WelcomeView.module.scss';
 
@@ -35,13 +40,39 @@ export function WelcomeView() {
   const noticeMessage = useWelcomeStore((s) => s.noticeMessage);
   const noticeTone = useWelcomeStore((s) => s.noticeTone);
   const loadAppInfo = useWelcomeStore((s) => s.loadAppInfo);
+  const loadRecentProjects = useWelcomeStore((s) => s.loadRecentProjects);
   const removeRecentProject = useWelcomeStore((s) => s.removeRecentProject);
   const exportRecentProject = useWelcomeStore((s) => s.exportRecentProject);
   const setNotice = useWelcomeStore((s) => s.setNotice);
 
+  const [showStorageBanner, setShowStorageBanner] = useState(() =>
+    needsAndroidPersistentStoragePermission(),
+  );
+
   useEffect(() => {
     void loadAppInfo();
-  }, [loadAppInfo]);
+    void loadRecentProjects();
+  }, [loadAppInfo, loadRecentProjects]);
+
+  useEffect(() => {
+    const onStorageChanged = (event: Event) => {
+      const granted = Boolean(
+        (event as CustomEvent<{ granted?: boolean }>).detail?.granted,
+      );
+      setShowStorageBanner(!granted && needsAndroidPersistentStoragePermission());
+      if (granted) {
+        void loadRecentProjects();
+        setNotice(
+          'Akses penyimpanan aktif! Project & riwayat kini tersimpan permanen di Documents/RPLProjects.',
+          'info',
+        );
+      }
+    };
+    window.addEventListener('rpl-android-storage-changed', onStorageChanged);
+    return () => {
+      window.removeEventListener('rpl-android-storage-changed', onStorageChanged);
+    };
+  }, [loadRecentProjects, setNotice]);
 
   const handleOpenFolder = async () => {
     setNotice(null);
@@ -121,6 +152,38 @@ export function WelcomeView() {
             <span className={styles.cardSubtitle}>Pengaturan aplikasi</span>
           </button>
         </section>
+
+        {showStorageBanner ? (
+          <div className={styles.storageBanner} role="region" aria-label="Akses Penyimpanan Permanen">
+            <div className={styles.storageBannerInfo}>
+              <HardDrive size={16} className={styles.storageBannerIcon} />
+              <div className={styles.storageBannerText}>
+                <strong>Simpan Project &amp; Riwayat Permanen</strong>
+                <span>
+                  Izinkan akses penyimpanan agar project &amp; riwayat terakhir di{' '}
+                  <code>Documents/RPLProjects</code> tidak hilang meski aplikasi di-uninstall.
+                </span>
+              </div>
+            </div>
+            <div className={styles.storageBannerActions}>
+              <button
+                type="button"
+                className={styles.storageGrantBtn}
+                onClick={requestAndroidPersistentStoragePermission}
+              >
+                Izinkan
+              </button>
+              <button
+                type="button"
+                className={styles.noticeDismiss}
+                aria-label="Tutup saran penyimpanan"
+                onClick={() => setShowStorageBanner(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {noticeMessage ? (
           <div

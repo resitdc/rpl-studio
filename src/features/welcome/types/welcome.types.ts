@@ -19,7 +19,7 @@ export interface WelcomeState {
   noticeMessage: string | null;
   noticeTone: 'info' | 'error';
   loadAppInfo: () => Promise<void>;
-  loadRecentProjects: () => void;
+  loadRecentProjects: () => Promise<void>;
   recordRecentProject: (path: string) => void;
   removeRecentProject: (path: string) => void;
   exportRecentProject: (path: string) => Promise<void>;

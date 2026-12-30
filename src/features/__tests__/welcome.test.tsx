@@ -53,4 +53,60 @@ describe('Welcome Screen (Flutter UI Parity)', () => {
       expect(screen.getByText('Berhasil diekspor ke: demo_123.zip')).toBeInTheDocument();
     });
   });
+
+  it('restores persisted recent projects after reinstall and handles Android storage permission banner', async () => {
+    localStorage.removeItem('rpl_studio_recent_projects');
+    let hasAccess = false;
+    const requestSpy = vi.fn(() => {
+      hasAccess = true;
+      window.dispatchEvent(
+        new CustomEvent('rpl-android-storage-changed', {
+          detail: { granted: true },
+        }),
+      );
+    });
+
+    const win = window as unknown as {
+      __RPL_ANDROID_PICKER__?: {
+        hasAllFilesAccess?: () => boolean;
+        requestAllFilesAccess?: () => void;
+      };
+    };
+    win.__RPL_ANDROID_PICKER__ = {
+      hasAllFilesAccess: () => hasAccess,
+      requestAllFilesAccess: requestSpy,
+    };
+
+    const loadPersistedSpy = vi
+      .spyOn(welcomeIpc, 'loadPersistedRecentProjectsIpc')
+      .mockResolvedValue([
+        {
+          name: 'TokoOnline',
+          path: '/storage/emulated/0/Documents/RPLProjects/TokoOnline',
+          lastOpened: Date.now() - 60_000,
+        },
+      ]);
+
+    try {
+      render(<App />);
+
+      // Banner visible while All Files Access is not granted
+      expect(screen.getByText('Simpan Project & Riwayat Permanen')).toBeInTheDocument();
+
+      // Restored project from persistent file appears even though localStorage was empty
+      expect(await screen.findByText('TokoOnline')).toBeInTheDocument();
+      expect(loadPersistedSpy).toHaveBeenCalled();
+
+      // Clicking Izinkan triggers Android permission request and hides banner once granted
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Izinkan' }));
+      });
+      expect(requestSpy).toHaveBeenCalled();
+      expect(
+        screen.queryByText('Simpan Project & Riwayat Permanen'),
+      ).not.toBeInTheDocument();
+    } finally {
+      delete win.__RPL_ANDROID_PICKER__;
+    }
+  });
 });

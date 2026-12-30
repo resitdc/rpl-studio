@@ -1,13 +1,165 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zip::ZipArchive;
 
 use crate::core::error::{AppError, AppResult};
-use crate::features::project_templates::models::{CreateProjectRequest, CreateProjectResponse};
+use crate::features::project_templates::models::{
+    CreateProjectRequest, CreateProjectResponse, RecentProjectEntry,
+};
+
+const RECENT_PROJECTS_FILE: &str = ".rpl_recent_projects.json";
+const MAX_PERSISTED_RECENTS: usize = 15;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedRecentProjectsFile {
+    #[serde(default)]
+    items: Vec<RecentProjectEntry>,
+    #[serde(default)]
+    dismissed: Vec<String>,
+}
+
+pub fn is_dir_writable(dir: &Path) -> bool {
+    if !dir.exists() && fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    if !dir.is_dir() {
+        return false;
+    }
+    let probe = dir.join(".rpl_write_probe");
+    match fs::write(&probe, b"ok") {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn read_recent_file(dir: &Path) -> Option<PersistedRecentProjectsFile> {
+    let file_path = dir.join(RECENT_PROJECTS_FILE);
+    let raw = fs::read_to_string(&file_path).ok()?;
+    if let Ok(structured) = serde_json::from_str::<PersistedRecentProjectsFile>(&raw) {
+        return Some(structured);
+    }
+    if let Ok(items) = serde_json::from_str::<Vec<RecentProjectEntry>>(&raw) {
+        return Some(PersistedRecentProjectsFile {
+            items,
+            dismissed: Vec::new(),
+        });
+    }
+    None
+}
+
+pub fn load_persisted_recent_projects(search_dirs: &[PathBuf]) -> Vec<RecentProjectEntry> {
+    let mut by_path: HashMap<String, RecentProjectEntry> = HashMap::new();
+    let mut dismissed: HashSet<String> = HashSet::new();
+
+    for dir in search_dirs {
+        if let Some(file_data) = read_recent_file(dir) {
+            for d in file_data.dismissed {
+                dismissed.insert(d);
+            }
+            for item in file_data.items {
+                if item.path.trim().is_empty() || !Path::new(&item.path).is_dir() {
+                    continue;
+                }
+                by_path
+                    .entry(item.path.clone())
+                    .and_modify(|existing| {
+                        if item.last_opened > existing.last_opened {
+                            existing.last_opened = item.last_opened;
+                        }
+                    })
+                    .or_insert(item);
+            }
+        }
+    }
+
+    // Auto-discover any surviving project directories inside RPLProjects roots
+    // (e.g., after Android uninstall -> reinstall when projects survived on external storage).
+    for dir in search_dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path_str = path.to_string_lossy().to_string();
+            if dismissed.contains(&path_str) || by_path.contains_key(&path_str) {
+                continue;
+            }
+            let modified_ms = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            by_path.insert(
+                path_str.clone(),
+                RecentProjectEntry {
+                    name,
+                    path: path_str,
+                    last_opened: modified_ms,
+                },
+            );
+        }
+    }
+
+    let mut result: Vec<RecentProjectEntry> = by_path
+        .into_values()
+        .filter(|item| !dismissed.contains(&item.path))
+        .collect();
+    result.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
+    result.truncate(MAX_PERSISTED_RECENTS);
+    result
+}
+
+pub fn save_persisted_recent_projects(
+    target_dir: &Path,
+    items: &[RecentProjectEntry],
+    dismissed_path: Option<&str>,
+) -> AppResult<()> {
+    if !target_dir.exists() {
+        fs::create_dir_all(target_dir)?;
+    }
+
+    let mut existing = read_recent_file(target_dir).unwrap_or_default();
+    let active_paths: HashSet<&str> = items.iter().map(|i| i.path.as_str()).collect();
+    existing
+        .dismissed
+        .retain(|p| !active_paths.contains(p.as_str()));
+
+    if let Some(removed) = dismissed_path {
+        if !removed.trim().is_empty() && !existing.dismissed.iter().any(|p| p == removed) {
+            existing.dismissed.push(removed.to_string());
+        }
+    }
+
+    let payload = PersistedRecentProjectsFile {
+        items: items.iter().take(MAX_PERSISTED_RECENTS).cloned().collect(),
+        dismissed: existing.dismissed,
+    };
+
+    let json = serde_json::to_string_pretty(&payload)
+        .map_err(|e| AppError::InvalidInput(format!("Gagal serialisasi riwayat project: {e}")))?;
+    let file_path = target_dir.join(RECENT_PROJECTS_FILE);
+    fs::write(&file_path, json)?;
+    Ok(())
+}
 
 const HTML_FRAMEWORKS_ZIP: &[u8] = include_bytes!("../../../assets/html_frameworks.zip");
 
@@ -1088,6 +1240,52 @@ mod tests {
 
         let detected = detect_installed_runtimes(&root);
         assert_eq!(detected, vec!["php".to_string()]);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn persisted_recent_projects_survive_reinstall_and_respect_dismissed() {
+        let root = make_temp_dir("recents");
+        let proj_a = root.join("Web1");
+        let proj_b = root.join("Toko");
+        fs::create_dir_all(&proj_a).unwrap();
+        fs::create_dir_all(&proj_b).unwrap();
+
+        // Fresh install with no JSON auto-discovers existing folders
+        let discovered = load_persisted_recent_projects(std::slice::from_ref(&root));
+        assert_eq!(discovered.len(), 2);
+
+        // Save recents and dismiss proj_b
+        let saved = vec![RecentProjectEntry {
+            name: "Web1".to_string(),
+            path: proj_a.to_string_lossy().to_string(),
+            last_opened: 1_700_000_000_000,
+        }];
+        save_persisted_recent_projects(
+            &root,
+            &saved,
+            Some(&proj_b.to_string_lossy()),
+        )
+        .unwrap();
+
+        let reloaded = load_persisted_recent_projects(std::slice::from_ref(&root));
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(reloaded[0].name, "Web1");
+
+        // Re-opening proj_b clears its dismissed state
+        let reopened = vec![
+            RecentProjectEntry {
+                name: "Toko".to_string(),
+                path: proj_b.to_string_lossy().to_string(),
+                last_opened: 1_700_000_001_000,
+            },
+            saved[0].clone(),
+        ];
+        save_persisted_recent_projects(&root, &reopened, None).unwrap();
+        let reloaded2 = load_persisted_recent_projects(std::slice::from_ref(&root));
+        assert_eq!(reloaded2.len(), 2);
+        assert_eq!(reloaded2[0].name, "Toko");
 
         let _ = fs::remove_dir_all(root);
     }

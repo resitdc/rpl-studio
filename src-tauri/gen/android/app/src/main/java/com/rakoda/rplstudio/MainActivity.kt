@@ -1,12 +1,16 @@
 package com.rakoda.rplstudio
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.Settings
 import android.system.Os
 import android.view.Gravity
 import android.view.View
@@ -21,6 +25,8 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
@@ -33,6 +39,7 @@ class MainActivity : TauriActivity() {
   private var embeddedBrowserView: WebView? = null
   private var lastLoadedUrl: String? = null
   private var lastRequestedUrl: String? = null
+  private var lastStorageAccessGranted: Boolean = false
 
   private val openDocumentTreeLauncher =
     registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -44,6 +51,29 @@ class MainActivity : TauriActivity() {
     configureAndroidRuntimeEnv()
     super.onCreate(savedInstanceState)
     configureImeInsets()
+    lastStorageAccessGranted = hasPersistentStorageAccess()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    val granted = hasPersistentStorageAccess()
+    if (granted != lastStorageAccessGranted) {
+      lastStorageAccessGranted = granted
+      dispatchStorageChangedEvent(granted)
+    }
+  }
+
+  override fun onRequestPermissionsResult(
+    requestCode: Int,
+    permissions: Array<out String>,
+    grantResults: IntArray,
+  ) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode == STORAGE_PERMISSION_REQUEST_CODE) {
+      val granted = hasPersistentStorageAccess()
+      lastStorageAccessGranted = granted
+      dispatchStorageChangedEvent(granted)
+    }
   }
 
   private fun configureImeInsets() {
@@ -249,6 +279,80 @@ class MainActivity : TauriActivity() {
         }
       }
     }
+
+    @JavascriptInterface
+    fun hasAllFilesAccess(): Boolean = hasPersistentStorageAccess()
+
+    @JavascriptInterface
+    fun requestAllFilesAccess() {
+      runOnUiThread {
+        try {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+              val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName"),
+              )
+              startActivity(intent)
+            } catch (_: Throwable) {
+              startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+          } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            ActivityCompat.requestPermissions(
+              this@MainActivity,
+              arrayOf(
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+              ),
+              STORAGE_PERMISSION_REQUEST_CODE,
+            )
+          }
+        } catch (_: Throwable) {
+          // Best-effort storage permission launch.
+        }
+      }
+    }
+  }
+
+  private fun hasPersistentStorageAccess(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      Environment.isExternalStorageManager()
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      ContextCompat.checkSelfPermission(
+        this,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+      ) == PackageManager.PERMISSION_GRANTED
+    } else {
+      true
+    }
+  }
+
+  private fun dispatchStorageChangedEvent(granted: Boolean) {
+    val host = hostWebView ?: return
+    val payload = JSONObject().apply { put("granted", granted) }.toString()
+    val js = "window.dispatchEvent(new CustomEvent('rpl-android-storage-changed', { detail: $payload }));"
+    host.post {
+      host.evaluateJavascript(js, null)
+    }
+  }
+
+  private fun preferredProjectsRootDir(): File {
+    if (hasPersistentStorageAccess()) {
+      val extDocs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+      if (extDocs != null) {
+        val shared = File(extDocs, "RPLProjects")
+        try {
+          if (shared.exists() || shared.mkdirs()) {
+            if (shared.isDirectory && shared.canWrite()) {
+              return shared
+            }
+          }
+        } catch (_: Throwable) {
+          // Fall back to app-private directory below.
+        }
+      }
+    }
+    return File(filesDir, "RPLProjects").apply { mkdirs() }
   }
 
   private fun dispatchFolderPickedEvent(payload: JSONObject) {
@@ -289,7 +393,7 @@ class MainActivity : TauriActivity() {
         }
 
         val folderName = resolveTreeDisplayName(treeUri, docId)
-        val projectsRoot = File(filesDir, "RPLProjects").apply { mkdirs() }
+        val projectsRoot = preferredProjectsRootDir()
         var destDir = File(projectsRoot, folderName)
         var suffix = 2
         while (destDir.exists()) {
@@ -416,8 +520,17 @@ class MainActivity : TauriActivity() {
       Os.setenv("XDG_DATA_HOME", dataDir.absolutePath, true)
       Os.setenv("XDG_CACHE_HOME", cacheDir.absolutePath, true)
       Os.setenv("TMPDIR", tmpDir.absolutePath, true)
+
+      val extDocs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+      if (extDocs != null) {
+        Os.setenv("RPL_ANDROID_EXTERNAL_DOCS_DIR", extDocs.absolutePath, true)
+      }
     } catch (_: Throwable) {
       // Best-effort env setup; Rust layer provides fallback detection.
     }
+  }
+
+  companion object {
+    private const val STORAGE_PERMISSION_REQUEST_CODE = 1001
   }
 }
