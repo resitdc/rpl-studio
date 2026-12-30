@@ -57,6 +57,22 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   );
 
   useEffect(() => {
+    try {
+      const stored = localStorage.getItem('setting_terminal_height');
+      if (stored) {
+        const parsed = Number(stored);
+        if (Number.isFinite(parsed)) {
+          useSettingsStore.setState({
+            terminalHeight: Math.min(500, Math.max(150, Math.round(parsed))),
+          });
+        }
+      }
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, []);
+
+  useEffect(() => {
     if (!isTauriRuntime()) return;
     let active = true;
     void invokeCommand<{ version?: string }>('app_get_info')

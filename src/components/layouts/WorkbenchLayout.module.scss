@@ -11,6 +11,16 @@
   background-color: var(--color-bg-base);
 }
 
+.resizingTerminal {
+  cursor: row-resize;
+  -webkit-user-select: none;
+  user-select: none;
+
+  * {
+    cursor: row-resize !important;
+  }
+}
+
 .titleBar {
   display: flex;
   align-items: center;
@@ -289,6 +299,30 @@
   color: rgba(255, 255, 255, 0.08);
 }
 
+.terminalResizeHandle {
+  position: relative;
+  z-index: 2;
+  height: 5px;
+  margin-top: -2px;
+  margin-bottom: -3px;
+  cursor: row-resize;
+  background-color: transparent;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease;
+
+  &:hover {
+    background-color: rgba(37, 104, 231, 0.55);
+  }
+
+  @include mobile {
+    display: none;
+  }
+}
+
+.terminalResizeHandleActive {
+  background-color: rgba(37, 104, 231, 0.75);
+}
+
 .terminalDock {
   display: flex;
   flex-direction: column;
@@ -301,6 +335,10 @@
 
 .terminalDockExpanded {
   height: var(--terminal-height, #{$terminal-default-height});
+}
+
+.terminalDockResizing {
+  transition: none;
 }
 
 .terminalHeader {

@@ -1,4 +1,11 @@
-import { createElement, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import {
+  createElement,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   ArrowLeft,
   ChevronDown,
@@ -55,6 +62,7 @@ export function WorkbenchLayout() {
   const isSidebarOpen = useLayoutStore((s) => s.isSidebarOpen);
   const isRightPanelOpen = useLayoutStore((s) => s.isRightPanelOpen);
   const rightPanelWidth = useLayoutStore((s) => s.rightPanelWidth);
+  const terminalHeight = useLayoutStore((s) => s.terminalHeight);
   const isPanelOpen = useLayoutStore((s) => s.isPanelOpen);
   const isExitConfirmOpen = useLayoutStore((s) => s.isExitConfirmOpen);
   const dirtyTabCount = useLayoutStore((s) => s.dirtyTabCount);
@@ -63,6 +71,7 @@ export function WorkbenchLayout() {
   const toggleRightPanel = useLayoutStore((s) => s.toggleRightPanel);
   const setRightPanelOpen = useLayoutStore((s) => s.setRightPanelOpen);
   const setRightPanelWidth = useLayoutStore((s) => s.setRightPanelWidth);
+  const setTerminalHeight = useLayoutStore((s) => s.setTerminalHeight);
   const setActiveWorkspace = useLayoutStore((s) => s.setActiveWorkspace);
   const setActivePanel = useLayoutStore((s) => s.setActivePanel);
   const closeSidebar = useLayoutStore((s) => s.closeSidebar);
@@ -72,6 +81,7 @@ export function WorkbenchLayout() {
   const saveAndExitToWelcome = useLayoutStore((s) => s.saveAndExitToWelcome);
 
   const rightPanelRef = useRef<HTMLElement | null>(null);
+  const [isResizingTerminal, setIsResizingTerminal] = useState(false);
 
   useLayoutEffect(() => {
     if (rightPanelRef.current) {
@@ -81,6 +91,15 @@ export function WorkbenchLayout() {
       );
     }
   }, [rightPanelWidth, isRightPanelOpen]);
+
+  useLayoutEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.style.setProperty(
+        '--terminal-height',
+        `${terminalHeight}px`,
+      );
+    }
+  }, [terminalHeight, isPanelOpen]);
 
   // Ctrl/Cmd+J toggles terminal dock; Ctrl/Cmd+L toggles Antigravity right panel
   useEffect(() => {
@@ -120,6 +139,28 @@ export function WorkbenchLayout() {
       setRightPanelWidth(startW + delta);
     };
     const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const handleTerminalResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (typeof e.button === 'number' && e.button !== 0) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = terminalHeight;
+    setIsResizingTerminal(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = startY - ev.clientY;
+      setTerminalHeight(startH + delta);
+    };
+    const onUp = () => {
+      setIsResizingTerminal(false);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -211,7 +252,9 @@ export function WorkbenchLayout() {
   const PanelHeaderActions = currentPanel?.headerActions;
 
   return (
-    <div className={styles.shell}>
+    <div
+      className={cn(styles.shell, isResizingTerminal && styles.resizingTerminal)}
+    >
       <header className={styles.titleBar}>
         <button
           type="button"
@@ -353,8 +396,27 @@ export function WorkbenchLayout() {
                 )}
               </main>
 
+              {isPanelOpen ? (
+                <div
+                  className={cn(
+                    styles.terminalResizeHandle,
+                    isResizingTerminal && styles.terminalResizeHandleActive,
+                  )}
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Ubah tinggi panel terminal"
+                  title="Seret untuk mengubah tinggi terminal (klik dua kali untuk reset)"
+                  onPointerDown={handleTerminalResizeStart}
+                  onDoubleClick={() => setTerminalHeight(170)}
+                />
+              ) : null}
+
               <section
-                className={cn(styles.terminalDock, isPanelOpen && styles.terminalDockExpanded)}
+                className={cn(
+                  styles.terminalDock,
+                  isPanelOpen && styles.terminalDockExpanded,
+                  isResizingTerminal && styles.terminalDockResizing,
+                )}
                 aria-label="Terminal"
               >
                 <div

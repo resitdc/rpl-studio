@@ -144,4 +144,47 @@ describe('Integrated Terminal & Mobile Coding Symbol Bar', () => {
     attachXtermHandle(null);
     resetXtermQueue();
   });
+
+  it('resizes desktop terminal height directly by dragging its top handle and resets on double-click', () => {
+    useLayoutStore.setState({ isPanelOpen: true, terminalHeight: 170 });
+    render(<App />);
+
+    const handle = screen.getByRole('separator', {
+      name: 'Ubah tinggi panel terminal',
+    });
+
+    act(() => {
+      handle.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientY: 400,
+        }),
+      );
+      window.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          clientY: 280,
+        }),
+      );
+      window.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          clientY: 280,
+        }),
+      );
+    });
+
+    expect(useLayoutStore.getState().terminalHeight).toBe(290);
+    expect(
+      document.documentElement.style.getPropertyValue('--terminal-height'),
+    ).toBe('290px');
+    expect(localStorage.getItem('setting_terminal_height')).toBe('290');
+
+    // Double-click handle resets to default 170px
+    fireEvent.doubleClick(handle);
+    expect(useLayoutStore.getState().terminalHeight).toBe(170);
+    expect(localStorage.getItem('setting_terminal_height')).toBe('170');
+  });
 });

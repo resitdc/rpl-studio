@@ -11,6 +11,14 @@ function extractFolderName(fullPath: string): string {
 
 const RIGHT_PANEL_WIDTH_KEY = 'rpl_studio_right_panel_width';
 const DEFAULT_RIGHT_PANEL_WIDTH = 360;
+const TERMINAL_HEIGHT_KEY = 'setting_terminal_height';
+const DEFAULT_TERMINAL_HEIGHT = 170;
+const MIN_TERMINAL_HEIGHT = 120;
+
+function getMaxTerminalHeight(): number {
+  if (typeof window === 'undefined') return 640;
+  return Math.max(480, Math.floor(window.innerHeight * 0.72));
+}
 
 function readInitialRightPanelWidth(): number {
   try {
@@ -23,6 +31,19 @@ function readInitialRightPanelWidth(): number {
     // ignore
   }
   return DEFAULT_RIGHT_PANEL_WIDTH;
+}
+
+function readInitialTerminalHeight(): number {
+  try {
+    const raw = localStorage.getItem(TERMINAL_HEIGHT_KEY);
+    if (raw) {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n >= MIN_TERMINAL_HEIGHT && n <= 900) return n;
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_TERMINAL_HEIGHT;
 }
 
 interface LayoutState {
@@ -38,6 +59,7 @@ interface LayoutState {
   isSidebarOpen: boolean;
   isRightPanelOpen: boolean;
   rightPanelWidth: number;
+  terminalHeight: number;
   isPanelOpen: boolean;
   isExitConfirmOpen: boolean;
   dirtyTabCount: number;
@@ -50,6 +72,7 @@ interface LayoutState {
   toggleRightPanel: (id?: string) => void;
   setRightPanelOpen: (open: boolean, id?: string) => void;
   setRightPanelWidth: (width: number) => void;
+  setTerminalHeight: (height: number) => void;
   setActiveWorkspace: (id: string) => void;
   setActiveMainView: (id: string) => void;
   setActivePanel: (id: string) => void;
@@ -72,6 +95,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
   isSidebarOpen: true,
   isRightPanelOpen: false,
   rightPanelWidth: readInitialRightPanelWidth(),
+  terminalHeight: readInitialTerminalHeight(),
   isPanelOpen: false,
   isExitConfirmOpen: false,
   dirtyTabCount: 0,
@@ -179,6 +203,25 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
     }
   },
 
+  setTerminalHeight: (height) => {
+    const clamped = Math.max(
+      MIN_TERMINAL_HEIGHT,
+      Math.min(getMaxTerminalHeight(), Math.round(height)),
+    );
+    set({ terminalHeight: clamped });
+    if (typeof document !== 'undefined') {
+      document.documentElement.style.setProperty(
+        '--terminal-height',
+        `${clamped}px`,
+      );
+    }
+    try {
+      localStorage.setItem(TERMINAL_HEIGHT_KEY, String(clamped));
+    } catch {
+      // ignore
+    }
+  },
+
   toggleSidebar: () => set((s) => ({ isSidebarOpen: !s.isSidebarOpen })),
 
   togglePanel: () => set((s) => ({ isPanelOpen: !s.isPanelOpen })),
@@ -195,6 +238,7 @@ eventBus.on('workspace:opened', ({ path }) => {
 });
 
 eventBus.on('settings:changed', ({ terminalHeight, isLowEndMode }) => {
+  useLayoutStore.setState({ terminalHeight });
   if (typeof document !== 'undefined') {
     document.documentElement.style.setProperty('--terminal-height', `${terminalHeight}px`);
     document.documentElement.dataset.lowEnd = String(isLowEndMode);
