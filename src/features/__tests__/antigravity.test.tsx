@@ -345,10 +345,13 @@ describe('Antigravity Right Panel (Pure Chat, Google Login Gate, 1-Chat-per-Proj
     });
     expect(resetSpy).toHaveBeenCalledWith('/demo-proj-b');
 
-    // Verify Turbo permission mode replaces Auto and auto-allows permissions without prompt
+    // Verify permission selector only exposes "Selalu Izinkan" and "Tanya Izin"
     const permSelect = screen.getByLabelText('Mode izin Antigravity') as HTMLSelectElement;
     expect(screen.queryByRole('option', { name: 'Auto' })).not.toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Turbo' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Plan' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Edit Auto' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Selalu Izinkan' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Tanya Izin' })).toBeInTheDocument();
 
     permSpy.mockClear();
     fireEvent.change(permSelect, { target: { value: 'turbo' } });

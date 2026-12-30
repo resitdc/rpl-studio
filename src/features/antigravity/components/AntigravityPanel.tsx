@@ -629,12 +629,8 @@ export function AntigravityPanel() {
                 )}
                 title={
                   mode === 'turbo'
-                    ? 'Mode Turbo: Izinkan semua edit file & perintah secara otomatis'
-                    : mode === 'accept-edits'
-                      ? 'Edit Auto: Edit file otomatis diizinkan, perintah tetap minta izin'
-                      : mode === 'ask'
-                        ? 'Tanya Izin: Minta persetujuan manual untuk setiap edit file & perintah'
-                        : 'Plan: Hanya merencanakan tanpa mengubah file'
+                    ? 'Selalu Izinkan: Semua edit file & perintah diizinkan otomatis'
+                    : 'Tanya Izin: Minta persetujuan manual untuk setiap edit file & perintah'
                 }
               >
                 <Select
@@ -643,10 +639,8 @@ export function AntigravityPanel() {
                   aria-label="Mode izin Antigravity"
                   onChange={(e) => setMode(e.target.value as AgyExecutionMode)}
                 >
-                  <option value="turbo">Turbo</option>
-                  <option value="accept-edits">Edit Auto</option>
+                  <option value="turbo">Selalu Izinkan</option>
                   <option value="ask">Tanya Izin</option>
-                  <option value="plan">Plan</option>
                 </Select>
               </div>
 

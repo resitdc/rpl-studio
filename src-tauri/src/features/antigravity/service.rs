@@ -683,12 +683,11 @@ impl AntigravityState {
 
         let run_id_ret = run_id.clone();
         let raw_mode = req.mode.as_deref().unwrap_or("turbo");
-        let is_turbo_mode = raw_mode == "turbo";
-        let mode_val = match raw_mode {
-            "plan" => "plan".to_string(),
-            "accept-edits" | "turbo" => "accept-edits".to_string(),
-            "ask" | "default" => "default".to_string(),
-            _ => "accept-edits".to_string(),
+        let is_turbo_mode = raw_mode != "ask" && raw_mode != "default";
+        let mode_val = if is_turbo_mode {
+            "accept-edits".to_string()
+        } else {
+            "default".to_string()
         };
         let requested_model = req.model.unwrap_or_default().trim().to_string();
         let attachments = req.attachments;

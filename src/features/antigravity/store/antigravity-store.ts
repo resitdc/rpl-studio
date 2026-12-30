@@ -47,12 +47,7 @@ function readSavedModel(): string {
 function readSavedMode(): AgyExecutionMode {
   try {
     const raw = localStorage.getItem(MODE_STORAGE_KEY);
-    if (
-      raw === 'turbo' ||
-      raw === 'accept-edits' ||
-      raw === 'ask' ||
-      raw === 'plan'
-    ) {
+    if (raw === 'turbo' || raw === 'ask') {
       return raw;
     }
   } catch {
