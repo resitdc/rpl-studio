@@ -295,12 +295,21 @@ function ConnectionModalInner({
         {engine === 'mysql' && localMysql ? (
           <div className={styles.localMysqlBanner}>
             <div className={styles.localMysqlInfo}>
-              <Database size={14} className={styles.localMysqlIcon} />
+              <Database size={15} className={styles.localMysqlIcon} />
               <div className={styles.localMysqlText}>
-                <strong>
-                  MySQL Lokal ({localMysql.running ? 'Aktif' : 'Berhenti'} · :
-                  {localMysql.port})
-                </strong>
+                <div className={styles.localMysqlHeader}>
+                  <strong>MySQL Lokal</strong>
+                  <span
+                    className={cn(
+                      styles.localMysqlBadge,
+                      localMysql.running
+                        ? styles.localMysqlBadgeOn
+                        : styles.localMysqlBadgeOff,
+                    )}
+                  >
+                    {localMysql.running ? 'Aktif' : 'Berhenti'} · :{localMysql.port}
+                  </span>
+                </div>
                 <span>
                   {localMysql.running
                     ? 'Langsung isi host, port, username & password secara otomatis.'
