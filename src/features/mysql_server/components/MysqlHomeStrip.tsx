@@ -48,9 +48,15 @@ export function MysqlHomeStrip() {
                     : 'Berhenti'}
               </span>
             </span>
+            {status.allowLan ? (
+              <span className={styles.lanBadge}>LAN</span>
+            ) : null}
           </div>
           <span className={styles.subtitle}>
-            {status.host}:{status.port} · user: <code>{status.username}</code>
+            {status.allowLan && status.lanIp
+              ? `${status.lanIp}:${status.port}`
+              : `${status.host}:${status.port}`}{' '}
+            · user: <code>{status.username}</code>
           </span>
         </div>
       </div>

@@ -137,7 +137,9 @@ impl SqlEngine {
         let conn = SqliteConn::open(&path)
             .map_err(|e| (1049, "HY000", format!("Failed to open database '{db_name}': {e}")))?;
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
-        let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+        let _ = conn.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+        );
         register_mysql_functions(&conn, Some(db_name), &self.username, self.conn_id);
         Ok(conn)
     }

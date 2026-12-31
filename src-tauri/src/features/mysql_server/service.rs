@@ -13,9 +13,10 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::core::error::{AppError, AppResult};
+use crate::features::classroom::room_code::detect_best_local_ipv4;
 use crate::features::mysql_server::models::{
     MysqlQueryLogEntry, MysqlServerConfig, MysqlServerStatus, MysqlUpdateConfigRequest,
-    DEFAULT_MYSQL_HOST, DEFAULT_MYSQL_VERSION,
+    DEFAULT_MYSQL_HOST, DEFAULT_MYSQL_VERSION, LAN_MYSQL_BIND_HOST,
 };
 use crate::features::mysql_server::protocol::{handle_client_connection, ConnectionContext};
 use crate::features::mysql_server::sql_engine::{ensure_default_database, list_databases_in_dir};
@@ -144,10 +145,11 @@ impl MysqlServerState {
             (is_running, port, guard.last_error.clone())
         };
 
+        let bind_host = bind_host_for(cfg.allow_lan);
         let (port_conflict, suggested_port) = if running {
             (false, None)
-        } else if !is_port_available(&cfg.host, cfg.port) {
-            (true, find_available_port(&cfg.host, cfg.port))
+        } else if !is_port_available(bind_host, cfg.port) {
+            (true, find_available_port(bind_host, cfg.port))
         } else {
             (false, None)
         };
@@ -158,6 +160,8 @@ impl MysqlServerState {
             .map(|q| q.iter().cloned().collect())
             .unwrap_or_default();
 
+        let lan_ip = if cfg.enabled { detect_lan_ipv4() } else { None };
+
         MysqlServerStatus {
             enabled: cfg.enabled,
             running,
@@ -166,6 +170,8 @@ impl MysqlServerState {
             username: cfg.username,
             password: cfg.password,
             auto_start: cfg.auto_start,
+            allow_lan: cfg.allow_lan,
+            lan_ip,
             data_dir: data_dir.to_string_lossy().to_string(),
             version: DEFAULT_MYSQL_VERSION.to_string(),
             databases,
@@ -218,11 +224,12 @@ impl MysqlServerState {
         let data_dir = Self::resolve_data_dir(app);
         ensure_default_database(&data_dir);
 
-        let bind_addr = format!("{}:{}", cfg.host, cfg.port);
+        let bind_host = bind_host_for(cfg.allow_lan);
+        let bind_addr = format!("{bind_host}:{}", cfg.port);
         let listener = match TcpListener::bind(&bind_addr).await {
             Ok(l) => l,
             Err(err) => {
-                let suggested = find_available_port(&cfg.host, cfg.port);
+                let suggested = find_available_port(bind_host, cfg.port);
                 let msg = if let Some(alt) = suggested {
                     format!(
                         "Port {} sudah digunakan aplikasi lain (mis. XAMPP/MariaDB). Gunakan port {} atau hentikan server lain.",
@@ -364,6 +371,7 @@ impl MysqlServerState {
         cfg.password = req.password;
         cfg.port = req.port;
         cfg.auto_start = req.auto_start;
+        cfg.allow_lan = req.allow_lan;
 
         self.save_config(app, &cfg)?;
         if let Ok(mut guard) = self.inner.lock() {
@@ -401,6 +409,23 @@ fn is_writable_dir(dir: &Path) -> bool {
             true
         }
         Err(_) => false,
+    }
+}
+
+fn bind_host_for(allow_lan: bool) -> &'static str {
+    if allow_lan {
+        LAN_MYSQL_BIND_HOST
+    } else {
+        DEFAULT_MYSQL_HOST
+    }
+}
+
+fn detect_lan_ipv4() -> Option<String> {
+    let ip = detect_best_local_ipv4();
+    if ip.is_loopback() || ip.is_unspecified() {
+        None
+    } else {
+        Some(ip.to_string())
     }
 }
 
@@ -572,5 +597,11 @@ mod tests {
         let _ = shutdown_tx.send(true);
         let _ = handle.await;
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn bind_host_resolves_between_localhost_and_lan() {
+        assert_eq!(bind_host_for(false), "127.0.0.1");
+        assert_eq!(bind_host_for(true), "0.0.0.0");
     }
 }

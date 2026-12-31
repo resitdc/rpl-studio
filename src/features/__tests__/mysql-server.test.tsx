@@ -19,6 +19,8 @@ function makeStatus(overrides: Partial<MysqlServerStatus> = {}): MysqlServerStat
     username: 'root',
     password: '',
     autoStart: false,
+    allowLan: false,
+    lanIp: null,
     dataDir: '/tmp/mysql_data',
     version: '8.0.36-RPLStudio-Lite',
     databases: ['rpl_studio'],
@@ -274,5 +276,55 @@ describe('Embedded MySQL Server (Runtime Activation, Home Strip, Manager & DB Au
     expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('siswa');
     expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('123');
     expect((screen.getByLabelText('Database Default') as HTMLInputElement).value).toBe('sekolah_db');
+  });
+
+  it('toggles LAN access (0.0.0.0), warns on empty password, and displays copyable LAN IP', async () => {
+    const initialStatus = makeStatus({
+      enabled: true,
+      running: true,
+      port: 3307,
+      allowLan: false,
+      lanIp: '192.168.1.42',
+    });
+    const lanEnabledStatus = makeStatus({
+      enabled: true,
+      running: true,
+      port: 3307,
+      allowLan: true,
+      lanIp: '192.168.1.42',
+    });
+
+    useMysqlServerStore.setState({ status: initialStatus });
+    vi.spyOn(mysqlIpc, 'mysqlGetStatusIpc').mockResolvedValue(initialStatus);
+    const updateSpy = vi
+      .spyOn(mysqlIpc, 'mysqlUpdateConfigIpc')
+      .mockResolvedValue(lanEnabledStatus);
+
+    render(<App />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Kelola' }));
+    });
+
+    const lanSwitch = await screen.findByRole('switch', {
+      name: 'Izinkan Akses Jaringan LAN',
+    });
+    fireEvent.click(lanSwitch);
+
+    expect(
+      screen.getByText(/Disarankan mengisi password saat Akses LAN aktif/i),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Simpan Konfigurasi' }));
+    });
+
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ allowLan: true, port: 3307 }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('192.168.1.42:3307')).toBeInTheDocument();
+    });
   });
 });

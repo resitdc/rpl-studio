@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_MYSQL_HOST: &str = "127.0.0.1";
+pub const LAN_MYSQL_BIND_HOST: &str = "0.0.0.0";
 pub const DEFAULT_MYSQL_PORT: u16 = 3306;
 pub const DEFAULT_MYSQL_USER: &str = "root";
 pub const DEFAULT_MYSQL_VERSION: &str = "8.0.36-RPLStudio-Lite";
@@ -20,6 +21,8 @@ pub struct MysqlServerConfig {
     pub password: String,
     #[serde(default)]
     pub auto_start: bool,
+    #[serde(default)]
+    pub allow_lan: bool,
 }
 
 fn default_host() -> String {
@@ -43,6 +46,7 @@ impl Default for MysqlServerConfig {
             username: DEFAULT_MYSQL_USER.to_string(),
             password: String::new(),
             auto_start: false,
+            allow_lan: false,
         }
     }
 }
@@ -54,6 +58,8 @@ pub struct MysqlUpdateConfigRequest {
     pub password: String,
     pub port: u16,
     pub auto_start: bool,
+    #[serde(default)]
+    pub allow_lan: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +85,8 @@ pub struct MysqlServerStatus {
     pub username: String,
     pub password: String,
     pub auto_start: bool,
+    pub allow_lan: bool,
+    pub lan_ip: Option<String>,
     pub data_dir: String,
     pub version: String,
     pub databases: Vec<String>,

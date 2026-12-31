@@ -18,7 +18,9 @@ export function MysqlStatusBarItem() {
       )}
       title={
         status.running
-          ? `MySQL Server aktif di ${status.host}:${status.port} — klik untuk kelola`
+          ? status.allowLan && status.lanIp
+            ? `MySQL Server aktif di ${status.host}:${status.port} (LAN: ${status.lanIp}:${status.port}) — klik untuk kelola`
+            : `MySQL Server aktif di ${status.host}:${status.port} — klik untuk kelola`
           : `MySQL Server berhenti (port ${status.port}) — klik untuk menyalakan`
       }
       aria-label="Status MySQL Server"

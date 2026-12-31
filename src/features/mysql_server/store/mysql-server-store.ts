@@ -118,7 +118,11 @@ export const useMysqlServerStore = create<MysqlServerStoreState>((set, get) => (
     try {
       const status = await mysqlStartIpc();
       set({ status, isBusy: false });
-      get().showToast(`MySQL Server aktif di ${status.host}:${status.port}`);
+      const addr =
+        status.allowLan && status.lanIp
+          ? `${status.lanIp}:${status.port} (LAN)`
+          : `${status.host}:${status.port}`;
+      get().showToast(`MySQL Server aktif di ${addr}`);
     } catch (err) {
       set({
         isBusy: false,
@@ -195,6 +199,7 @@ export const useMysqlServerStore = create<MysqlServerStoreState>((set, get) => (
       password: st.password,
       port: st.suggestedPort,
       autoStart: st.autoStart,
+      allowLan: st.allowLan,
     });
     if (ok) {
       await get().startServer();

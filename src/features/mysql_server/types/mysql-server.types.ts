@@ -17,6 +17,8 @@ export interface MysqlServerStatus {
   username: string;
   password: string;
   autoStart: boolean;
+  allowLan: boolean;
+  lanIp: string | null;
   dataDir: string;
   version: string;
   databases: string[];
@@ -32,4 +34,5 @@ export interface MysqlUpdateConfigRequest {
   password: string;
   port: number;
   autoStart: boolean;
+  allowLan: boolean;
 }

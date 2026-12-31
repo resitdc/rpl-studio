@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Copy,
   Database,
   Eye,
   EyeOff,
+  Globe,
   Play,
   RefreshCw,
   RotateCw,
@@ -41,12 +43,14 @@ function MysqlConfigForm({
     password: string;
     port: number;
     autoStart: boolean;
+    allowLan: boolean;
   }) => Promise<boolean>;
 }) {
   const [username, setUsername] = useState(status.username);
   const [password, setPassword] = useState(status.password);
   const [port, setPort] = useState(String(status.port));
   const [autoStart, setAutoStart] = useState(status.autoStart);
+  const [allowLan, setAllowLan] = useState(status.allowLan);
   const [showPassword, setShowPassword] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
@@ -54,7 +58,8 @@ function MysqlConfigForm({
     username.trim() !== status.username ||
     password !== status.password ||
     Number(port) !== status.port ||
-    autoStart !== status.autoStart;
+    autoStart !== status.autoStart ||
+    allowLan !== status.allowLan;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -74,6 +79,7 @@ function MysqlConfigForm({
       password,
       port: parsedPort,
       autoStart,
+      allowLan,
     });
   };
 
@@ -138,10 +144,45 @@ function MysqlConfigForm({
           </button>
         </div>
         <span className={styles.fieldHint}>
-          Host lokal selalu <code>{status.host}</code>. Jika server sedang aktif,
-          menyimpan perubahan akan me-restart server otomatis.
+          Host lokal selalu <code>{status.host}</code>
+          {allowLan && status.lanIp ? (
+            <>
+              {' '}
+              (jaringan LAN: <code>{status.lanIp}</code>)
+            </>
+          ) : null}
+          . Jika server sedang aktif, menyimpan perubahan akan me-restart server
+          otomatis.
         </span>
       </div>
+
+      <div className={styles.toggleRow}>
+        <div className={styles.toggleInfo}>
+          <span className={styles.toggleTitle}>
+            Izinkan Akses Jaringan LAN (0.0.0.0)
+          </span>
+          <span className={styles.toggleDesc}>
+            Izinkan perangkat lain di Wi-Fi/LAN yang sama mengakses server MySQL
+            ini (cocok untuk server database kelas)
+          </span>
+        </div>
+        <ToggleSwitch
+          checked={allowLan}
+          disabled={isBusy}
+          label="Izinkan Akses Jaringan LAN"
+          onChange={setAllowLan}
+        />
+      </div>
+
+      {allowLan && !password.trim() ? (
+        <div className={styles.lanWarnBanner} role="note">
+          <AlertTriangle size={14} className={styles.conflictIcon} />
+          <span>
+            Disarankan mengisi password saat Akses LAN aktif agar perangkat lain
+            di Wi-Fi yang sama tidak bisa masuk tanpa kata sandi.
+          </span>
+        </div>
+      ) : null}
 
       <div className={styles.toggleRow}>
         <div className={styles.toggleInfo}>
@@ -194,10 +235,19 @@ export function MysqlServerScreen({ onBack }: { onBack?: () => void }) {
   const updateConfig = useMysqlServerStore((s) => s.updateConfig);
   const applySuggestedPort = useMysqlServerStore((s) => s.applySuggestedPort);
   const clearLogs = useMysqlServerStore((s) => s.clearLogs);
+  const showToast = useMysqlServerStore((s) => s.showToast);
 
   const configKey = status
-    ? `${status.username}|${status.password}|${status.port}|${status.autoStart}`
+    ? `${status.username}|${status.password}|${status.port}|${status.autoStart}|${status.allowLan}`
     : 'loading';
+
+  const handleCopyLan = () => {
+    if (!status?.lanIp) return;
+    const text = `${status.lanIp}:${status.port}`;
+    void navigator.clipboard?.writeText(text).then(() => {
+      showToast(`Alamat LAN disalin: ${text}`);
+    });
+  };
 
   return (
     <div className={styles.page}>
@@ -256,6 +306,12 @@ export function MysqlServerScreen({ onBack }: { onBack?: () => void }) {
                           <span className={styles.pillDot} aria-hidden="true" />
                           <span>{status.running ? 'Aktif' : 'Berhenti'}</span>
                         </span>
+                        {status.allowLan ? (
+                          <span className={styles.lanPill}>
+                            <Globe size={11} />
+                            <span>LAN</span>
+                          </span>
+                        ) : null}
                       </div>
                       <p className={styles.heroSub}>
                         <code>
@@ -301,6 +357,34 @@ export function MysqlServerScreen({ onBack }: { onBack?: () => void }) {
                     )}
                   </div>
                 </div>
+
+                {status.allowLan ? (
+                  <div className={styles.lanAddressBox}>
+                    <div className={styles.lanAddressInfo}>
+                      <Globe size={15} className={styles.lanAddressIcon} />
+                      <div>
+                        <span className={styles.lanAddressLabel}>
+                          Alamat Akses Jaringan LAN (Wi-Fi yang sama)
+                        </span>
+                        <code className={styles.lanAddressValue}>
+                          {status.lanIp
+                            ? `${status.lanIp}:${status.port}`
+                            : `0.0.0.0:${status.port} (IP LAN belum terdeteksi)`}
+                        </code>
+                      </div>
+                    </div>
+                    {status.lanIp ? (
+                      <button
+                        type="button"
+                        className={styles.copyLanBtn}
+                        onClick={handleCopyLan}
+                      >
+                        <Copy size={13} />
+                        <span>Salin</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {status.portConflict && status.suggestedPort ? (
                   <div className={styles.conflictBanner} role="alert">
