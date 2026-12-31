@@ -203,4 +203,21 @@ git push origin v0.0.4
 
 ---
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+### Team roles and members
+- **Committers and reviewers**: Restu Dwi Cahyo ([@resitdc](https://github.com/resitdc))
+- **Approvers**: Restu Dwi Cahyo ([@resitdc](https://github.com/resitdc))
+
+### Privacy policy
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
+
 Created by **Restu Dwi Cahyo** ([@resitdc](https://github.com/resitdc)).

@@ -28,6 +28,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "Restu Dwi Cahyo",
+    "copyright": "Copyright (c) 2026 Restu Dwi Cahyo",
+    "shortDescription": "Cross-platform IDE for Rakoda Programming Language and Software Engineering education",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
