@@ -1083,9 +1083,120 @@ function RowModalInner() {
   );
 }
 
+function CreateDatabaseModalInner({
+  connectionId,
+  onClose,
+}: {
+  connectionId: string;
+  onClose: () => void;
+}) {
+  const conn = useDatabaseStore((s) =>
+    s.connections.find((c) => c.id === connectionId),
+  );
+  const submitCreateDatabase = useDatabaseStore((s) => s.submitCreateDatabase);
+
+  const [dbName, setDbName] = useState('');
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const trimmed = dbName.trim();
+  const isValidName = /^[A-Za-z0-9_-]{1,64}$/.test(trimmed);
+  const previewSql =
+    conn?.engine === 'postgres'
+      ? `CREATE DATABASE "${trimmed || 'nama_database'}";`
+      : `CREATE DATABASE \`${trimmed || 'nama_database'}\`;`;
+
+  const handleSubmit = async () => {
+    if (!trimmed) {
+      setLocalError('Nama database tidak boleh kosong.');
+      return;
+    }
+    if (!isValidName) {
+      setLocalError(
+        'Gunakan huruf, angka, underscore (_), atau tanda hubung (-) tanpa spasi.',
+      );
+      return;
+    }
+    setLocalError(null);
+    setSubmitting(true);
+    const ok = await submitCreateDatabase(trimmed);
+    setSubmitting(false);
+    if (ok) {
+      onClose();
+    }
+  };
+
+  return (
+    <Modal
+      open
+      title={`Buat Database Baru${conn ? ` (${conn.name})` : ''}`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" size="sm" onClick={onClose}>
+            Batal
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={submitting || !trimmed}
+            onClick={() => void handleSubmit()}
+          >
+            {submitting ? 'Membuat...' : 'Buat Database'}
+          </Button>
+        </>
+      }
+    >
+      <div className={styles.formGrid}>
+        <div className={styles.field}>
+          <label className={styles.fieldLabel} htmlFor="db-create-name">
+            Nama Database
+          </label>
+          <input
+            id="db-create-name"
+            type="text"
+            autoFocus
+            className={styles.textInput}
+            placeholder="Contoh: wordpress, toko_db, sekolah"
+            value={dbName}
+            onChange={(e) => {
+              setDbName(e.target.value);
+              setLocalError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleSubmit();
+              }
+            }}
+          />
+        </div>
+
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>Pratinjau SQL</span>
+          <pre className={styles.ddlPreview}>{previewSql}</pre>
+        </div>
+
+        {localError ? (
+          <div className={styles.errorBanner} role="alert">
+            {localError}
+          </div>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
 export function DatabaseDialogs() {
   const connectionModal = useDatabaseStore((s) => s.connectionModal);
   const closeConnectionModal = useDatabaseStore((s) => s.closeConnectionModal);
+  const createDatabaseModal = useDatabaseStore((s) => s.createDatabaseModal);
+  const closeCreateDatabaseModal = useDatabaseStore(
+    (s) => s.closeCreateDatabaseModal,
+  );
+  const dropDatabaseTarget = useDatabaseStore((s) => s.dropDatabaseTarget);
+  const cancelDropDatabase = useDatabaseStore((s) => s.cancelDropDatabase);
+  const confirmDropDatabase = useDatabaseStore((s) => s.confirmDropDatabase);
   const createTableModal = useDatabaseStore((s) => s.createTableModal);
   const closeCreateTableModal = useDatabaseStore((s) => s.closeCreateTableModal);
   const editTableModal = useDatabaseStore((s) => s.editTableModal);
@@ -1124,6 +1235,40 @@ export function DatabaseDialogs() {
           onClose={closeConnectionModal}
         />
       ) : null}
+
+      {createDatabaseModal ? (
+        <CreateDatabaseModalInner
+          key={createDatabaseModal.connectionId}
+          connectionId={createDatabaseModal.connectionId}
+          onClose={closeCreateDatabaseModal}
+        />
+      ) : null}
+
+      <Modal
+        open={Boolean(dropDatabaseTarget)}
+        title="Hapus Database?"
+        onClose={cancelDropDatabase}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={cancelDropDatabase}>
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => void confirmDropDatabase()}
+            >
+              Hapus Database
+            </Button>
+          </>
+        }
+      >
+        <p className={styles.fieldLabel}>
+          Apakah kamu yakin ingin menghapus database{' '}
+          <strong>{dropDatabaseTarget?.database}</strong>? Semua tabel dan data
+          di dalamnya akan hilang permanen.
+        </p>
+      </Modal>
 
       {createTableModal ? (
         <CreateTableModalInner

@@ -42,6 +42,22 @@ pub async fn db_list_databases(connection: DbConnectionConfig) -> AppResult<Vec<
 }
 
 #[tauri::command]
+pub async fn db_create_database(
+    connection: DbConnectionConfig,
+    database: String,
+) -> AppResult<String> {
+    service::create_database(&connection, &database).await
+}
+
+#[tauri::command]
+pub async fn db_drop_database(
+    connection: DbConnectionConfig,
+    database: String,
+) -> AppResult<()> {
+    service::drop_database(&connection, &database).await
+}
+
+#[tauri::command]
 pub async fn db_list_schemas(
     connection: DbConnectionConfig,
     database: String,

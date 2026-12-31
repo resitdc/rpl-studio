@@ -132,6 +132,8 @@ export interface DatabaseState {
   queryHistory: QueryHistoryItem[];
 
   connectionModal: { open: boolean; editing: DbConnectionConfig | null };
+  createDatabaseModal: { connectionId: string } | null;
+  dropDatabaseTarget: { connectionId: string; database: string } | null;
   createTableModal: CreateTableModalState | null;
   editTableModal: EditTableModalState | null;
   rowModal: RowModalState | null;
@@ -202,6 +204,16 @@ export interface DatabaseState {
   loadTableTabPage: (tabId: string, page: number) => Promise<void>;
   updateSqlText: (tabId: string, sql: string) => void;
   runSqlEditorTab: (tabId: string) => Promise<void>;
+
+  openCreateDatabaseModal: (connectionId: string) => void;
+  closeCreateDatabaseModal: () => void;
+  submitCreateDatabase: (databaseName: string) => Promise<boolean>;
+  requestDropDatabase: (target: {
+    connectionId: string;
+    database: string;
+  }) => void;
+  cancelDropDatabase: () => void;
+  confirmDropDatabase: () => Promise<void>;
 
   openCreateTableModal: (target: CreateTableModalState) => void;
   closeCreateTableModal: () => void;

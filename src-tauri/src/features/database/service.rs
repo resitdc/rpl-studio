@@ -349,6 +349,90 @@ pub async fn test_connection(cfg: &DbConnectionConfig) -> AppResult<String> {
     }
 }
 
+pub async fn create_database(cfg: &DbConnectionConfig, raw_name: &str) -> AppResult<String> {
+    let name = raw_name.trim();
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(AppError::InvalidInput(
+            "Nama database hanya boleh berisi huruf, angka, underscore (_), atau tanda hubung (-), maksimal 64 karakter.".into(),
+        ));
+    }
+
+    match cfg.engine {
+        DbEngine::Sqlite => Err(AppError::InvalidInput(
+            "SQLite menggunakan file .db terpisah. Tambahkan koneksi SQLite baru untuk membuat file database baru.".into(),
+        )),
+        DbEngine::Mysql => {
+            let mut conn = open_mysql_conn(cfg, None).await?;
+            let sql = format!("CREATE DATABASE `{}`", name.replace('`', "``"));
+            conn.query_drop(&sql)
+                .await
+                .map_err(|e| AppError::ExecutionFailed(format!("Gagal membuat database MySQL '{name}': {e}")))?;
+            let _ = conn.disconnect().await;
+            Ok(name.to_string())
+        }
+        DbEngine::Postgres => {
+            let client = open_pg_client(cfg, None).await?;
+            let sql = format!("CREATE DATABASE \"{}\"", name.replace('"', "\"\""));
+            client
+                .batch_execute(&sql)
+                .await
+                .map_err(|e| AppError::ExecutionFailed(format!("Gagal membuat database PostgreSQL '{name}': {e}")))?;
+            Ok(name.to_string())
+        }
+    }
+}
+
+pub async fn drop_database(cfg: &DbConnectionConfig, raw_name: &str) -> AppResult<()> {
+    let name = raw_name.trim();
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(AppError::InvalidInput("Nama database tidak valid.".into()));
+    }
+
+    let lower = name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "information_schema" | "mysql" | "performance_schema" | "sys" | "postgres" | "template0" | "template1"
+    ) {
+        return Err(AppError::InvalidInput(format!(
+            "Database sistem '{name}' tidak boleh dihapus."
+        )));
+    }
+
+    match cfg.engine {
+        DbEngine::Sqlite => Err(AppError::InvalidInput(
+            "Hapus file SQLite melalui File Explorer atau hapus koneksinya.".into(),
+        )),
+        DbEngine::Mysql => {
+            let mut conn = open_mysql_conn(cfg, None).await?;
+            let sql = format!("DROP DATABASE `{}`", name.replace('`', "``"));
+            conn.query_drop(&sql)
+                .await
+                .map_err(|e| AppError::ExecutionFailed(format!("Gagal menghapus database MySQL '{name}': {e}")))?;
+            let _ = conn.disconnect().await;
+            Ok(())
+        }
+        DbEngine::Postgres => {
+            let client = open_pg_client(cfg, None).await?;
+            let sql = format!("DROP DATABASE \"{}\"", name.replace('"', "\"\""));
+            client
+                .batch_execute(&sql)
+                .await
+                .map_err(|e| AppError::ExecutionFailed(format!("Gagal menghapus database PostgreSQL '{name}': {e}")))?;
+            Ok(())
+        }
+    }
+}
+
 pub async fn list_databases(cfg: &DbConnectionConfig) -> AppResult<Vec<String>> {
     match cfg.engine {
         DbEngine::Sqlite => {

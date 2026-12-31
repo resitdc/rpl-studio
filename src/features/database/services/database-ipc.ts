@@ -64,6 +64,26 @@ export function listDatabasesIpc(
   );
 }
 
+export function createDatabaseIpc(
+  connection: DbConnectionConfig,
+  database: string,
+): Promise<string> {
+  return invokeCommand<
+    string,
+    { connection: DbConnectionConfig; database: string }
+  >('db_create_database', { connection, database });
+}
+
+export function dropDatabaseIpc(
+  connection: DbConnectionConfig,
+  database: string,
+): Promise<void> {
+  return invokeCommand<
+    void,
+    { connection: DbConnectionConfig; database: string }
+  >('db_drop_database', { connection, database });
+}
+
 export function listSchemasIpc(
   connection: DbConnectionConfig,
   database: string,

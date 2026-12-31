@@ -24,6 +24,8 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
       activeTabId: null,
       queryHistory: [],
       connectionModal: { open: false, editing: null },
+      createDatabaseModal: null,
+      dropDatabaseTarget: null,
       createTableModal: null,
       editTableModal: null,
       rowModal: null,
@@ -535,6 +537,70 @@ describe('Database Workspace (SQLite/MySQL/Postgres, 5 Tabs, Visual Create Table
         ]),
       );
       expect(screen.getAllByText('siswa').length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  it('creates and drops a MySQL database directly from Database Manager sidebar', async () => {
+    const conn = {
+      id: 'mysql-1',
+      name: 'MySQL Lokal',
+      engine: 'mysql' as const,
+      host: '127.0.0.1',
+      port: 3306,
+      username: 'root',
+      password: '',
+    };
+    useDatabaseStore.setState({
+      connections: [conn],
+      expandedNodes: { 'conn:mysql-1': true },
+      databasesByConn: { 'mysql-1': ['rpl_studio'] },
+    });
+
+    const createDbSpy = vi
+      .spyOn(dbIpc, 'createDatabaseIpc')
+      .mockResolvedValue('wordpress');
+    const dropDbSpy = vi
+      .spyOn(dbIpc, 'dropDatabaseIpc')
+      .mockResolvedValue(undefined);
+    const listDbsSpy = vi
+      .spyOn(dbIpc, 'listDatabasesIpc')
+      .mockResolvedValueOnce(['rpl_studio', 'wordpress'])
+      .mockResolvedValueOnce(['rpl_studio']);
+    vi.spyOn(dbIpc, 'listTablesIpc').mockResolvedValue([]);
+    vi.spyOn(dbIpc, 'saveQueryHistoryIpc').mockResolvedValue(undefined);
+
+    render(<App />);
+
+    // Open Create Database modal from MySQL connection row
+    fireEvent.click(screen.getByLabelText('Buat Database di MySQL Lokal'));
+    expect(screen.getByText('Buat Database Baru (MySQL Lokal)')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Nama Database'), {
+      target: { value: 'wordpress' },
+    });
+    expect(screen.getByText('CREATE DATABASE `wordpress`;')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Buat Database' }));
+    });
+
+    await waitFor(() => {
+      expect(createDbSpy).toHaveBeenCalledWith(conn, 'wordpress');
+      expect(screen.getAllByText('wordpress').length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Drop the created database with confirmation
+    fireEvent.click(screen.getByLabelText('Hapus Database wordpress'));
+    expect(screen.getByText('Hapus Database?')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Hapus Database' }));
+    });
+
+    await waitFor(() => {
+      expect(dropDbSpy).toHaveBeenCalledWith(conn, 'wordpress');
+      expect(listDbsSpy).toHaveBeenCalledTimes(2);
+      expect(screen.queryByLabelText('Hapus Database wordpress')).not.toBeInTheDocument();
     });
   });
 });

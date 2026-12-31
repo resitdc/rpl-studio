@@ -99,6 +99,8 @@ pub fn run() {
             features::database::commands::db_save_query_history,
             features::database::commands::db_test_connection,
             features::database::commands::db_list_databases,
+            features::database::commands::db_create_database,
+            features::database::commands::db_drop_database,
             features::database::commands::db_list_schemas,
             features::database::commands::db_list_tables,
             features::database::commands::db_get_table_structure,

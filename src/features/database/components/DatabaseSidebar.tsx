@@ -48,6 +48,10 @@ export function DatabaseSidebar() {
   const openSqlEditorTab = useDatabaseStore((s) => s.openSqlEditorTab);
   const openDatabaseInfoTab = useDatabaseStore((s) => s.openDatabaseInfoTab);
   const openQueryHistoryTab = useDatabaseStore((s) => s.openQueryHistoryTab);
+  const openCreateDatabaseModal = useDatabaseStore(
+    (s) => s.openCreateDatabaseModal,
+  );
+  const requestDropDatabase = useDatabaseStore((s) => s.requestDropDatabase);
   const openCreateTableModal = useDatabaseStore((s) => s.openCreateTableModal);
   const openEditTableModal = useDatabaseStore((s) => s.openEditTableModal);
   const requestDropTable = useDatabaseStore((s) => s.requestDropTable);
@@ -165,6 +169,17 @@ export function DatabaseSidebar() {
                     className={styles.rowHoverActions}
                     onClick={(e) => e.stopPropagation()}
                   >
+                    {conn.engine !== 'sqlite' ? (
+                      <button
+                        type="button"
+                        className={styles.iconBtn}
+                        title="Buat Database Baru"
+                        aria-label={`Buat Database di ${conn.name}`}
+                        onClick={() => openCreateDatabaseModal(conn.id)}
+                      >
+                        <Plus size={12} />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className={styles.iconBtn}
@@ -283,6 +298,25 @@ export function DatabaseSidebar() {
                               >
                                 <Terminal size={12} />
                               </button>
+                              {conn.engine !== 'sqlite' ? (
+                                <button
+                                  type="button"
+                                  className={cn(
+                                    styles.iconBtn,
+                                    styles.iconBtnDanger,
+                                  )}
+                                  title="Hapus Database"
+                                  aria-label={`Hapus Database ${dbName}`}
+                                  onClick={() =>
+                                    requestDropDatabase({
+                                      connectionId: conn.id,
+                                      database: dbName,
+                                    })
+                                  }
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              ) : null}
                             </span>
                           </div>
 
@@ -580,6 +614,26 @@ export function DatabaseSidebar() {
             </button>
           ) : null}
 
+          {ctxMenu.kind === 'database' &&
+          ctxMenu.connection.engine !== 'sqlite' &&
+          ctxMenu.database ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={cn(styles.ctxItem, styles.ctxItemDanger)}
+              onClick={() => {
+                requestDropDatabase({
+                  connectionId: ctxMenu.connection.id,
+                  database: ctxMenu.database!,
+                });
+                setCtxMenu(null);
+              }}
+            >
+              <Trash2 size={13} />
+              <span>Hapus Database</span>
+            </button>
+          ) : null}
+
           {ctxMenu.kind === 'table' && ctxMenu.table ? (
             <>
               <button
@@ -655,6 +709,20 @@ export function DatabaseSidebar() {
 
           {ctxMenu.kind === 'connection' ? (
             <>
+              {ctxMenu.connection.engine !== 'sqlite' ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.ctxItem}
+                  onClick={() => {
+                    openCreateDatabaseModal(ctxMenu.connection.id);
+                    setCtxMenu(null);
+                  }}
+                >
+                  <Plus size={13} className={styles.dbIcon} />
+                  <span>Buat Database Baru</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 role="menuitem"

@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import {
   alterTableIpc,
+  createDatabaseIpc,
   createTableIpc,
   deleteRowIpc,
+  dropDatabaseIpc,
   dropTableIpc,
   executeQueryIpc,
   getTableDataIpc,
@@ -155,6 +157,8 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
     queryHistory: [],
 
     connectionModal: { open: false, editing: null },
+    createDatabaseModal: null,
+    dropDatabaseTarget: null,
     createTableModal: null,
     editTableModal: null,
     rowModal: null,
@@ -1226,6 +1230,109 @@ export const useDatabaseStore = create<DatabaseState>((set, get) => {
             ? currentPage - 1
             : currentPage;
         await get().loadTableTabPage(tab.id, nextPage);
+      } catch (err) {
+        set({ errorMessage: formatErr(err) });
+      }
+    },
+
+    openCreateDatabaseModal: (connectionId) =>
+      set({ createDatabaseModal: { connectionId }, errorMessage: null }),
+    closeCreateDatabaseModal: () => set({ createDatabaseModal: null }),
+
+    submitCreateDatabase: async (databaseName) => {
+      const modal = get().createDatabaseModal;
+      if (!modal) return false;
+      const conn = findConn(modal.connectionId);
+      if (!conn) return false;
+      const trimmed = databaseName.trim();
+      if (!trimmed) {
+        set({ errorMessage: 'Nama database tidak boleh kosong.' });
+        return false;
+      }
+      try {
+        const created = await createDatabaseIpc(conn, trimmed);
+        const dbs = await listDatabasesIpc(conn);
+        set((state) => ({
+          createDatabaseModal: null,
+          databasesByConn: { ...state.databasesByConn, [conn.id]: dbs },
+          expandedNodes: {
+            ...state.expandedNodes,
+            [`conn:${conn.id}`]: true,
+            [`db:${conn.id}:${created}`]: true,
+          },
+          errorMessage: null,
+        }));
+        await appendHistory({
+          id: nextId('qh'),
+          connectionId: conn.id,
+          connectionName: conn.name,
+          database: created,
+          sql:
+            conn.engine === 'mysql'
+              ? `CREATE DATABASE \`${created}\``
+              : `CREATE DATABASE "${created}"`,
+          durationMs: 0,
+          rowCount: 0,
+          error: null,
+          timestamp: Date.now(),
+        });
+        showToast(`Database "${created}" berhasil dibuat`);
+        if (conn.engine !== 'postgres') {
+          await get().openDatabaseInfoTab(conn.id, created);
+        }
+        return true;
+      } catch (err) {
+        set({ errorMessage: formatErr(err) });
+        return false;
+      }
+    },
+
+    requestDropDatabase: (target) => set({ dropDatabaseTarget: target }),
+    cancelDropDatabase: () => set({ dropDatabaseTarget: null }),
+    confirmDropDatabase: async () => {
+      const target = get().dropDatabaseTarget;
+      if (!target) return;
+      const conn = findConn(target.connectionId);
+      set({ dropDatabaseTarget: null });
+      if (!conn) return;
+      try {
+        await dropDatabaseIpc(conn, target.database);
+        const dbs = await listDatabasesIpc(conn);
+        set((state) => {
+          const remainingTabs = state.tabs.filter(
+            (t) =>
+              !(
+                t.connectionId === target.connectionId &&
+                t.database === target.database
+              ),
+          );
+          const activeStillExists = remainingTabs.some(
+            (t) => t.id === state.activeTabId,
+          );
+          return {
+            databasesByConn: { ...state.databasesByConn, [conn.id]: dbs },
+            tabs: remainingTabs,
+            activeTabId: activeStillExists
+              ? state.activeTabId
+              : (remainingTabs[remainingTabs.length - 1]?.id ?? null),
+            errorMessage: null,
+          };
+        });
+        await appendHistory({
+          id: nextId('qh'),
+          connectionId: conn.id,
+          connectionName: conn.name,
+          database: target.database,
+          sql:
+            conn.engine === 'mysql'
+              ? `DROP DATABASE \`${target.database}\``
+              : `DROP DATABASE "${target.database}"`,
+          durationMs: 0,
+          rowCount: 0,
+          error: null,
+          timestamp: Date.now(),
+        });
+        showToast(`Database "${target.database}" berhasil dihapus`);
       } catch (err) {
         set({ errorMessage: formatErr(err) });
       }
