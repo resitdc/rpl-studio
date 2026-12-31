@@ -1,6 +1,6 @@
 [package]
 name = "rpl-studio"
-version = "0.0.3"
+version = "0.0.4"
 description = "RPL Studio - Official IDE for Rakoda Programming Language (Tauri v2)"
 authors = ["Restu Dwi Cahyo"]
 edition = "2021"
