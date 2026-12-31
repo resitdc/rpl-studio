@@ -201,11 +201,6 @@ describe('Embedded MySQL Server (Runtime Activation, Home Strip, Manager & DB Au
     );
     expect(startSpy).toHaveBeenCalled();
 
-    // Switch snippet tab to Laravel .env and confirm dynamic port/user reflected
-    fireEvent.click(screen.getByRole('tab', { name: 'Laravel .env' }));
-    expect(screen.getByText(/DB_PORT=3307/)).toBeInTheDocument();
-    expect(screen.getByText(/DB_USERNAME=guru/)).toBeInTheDocument();
-
     // Close overlay, enter a project, and verify Status Bar shows MySQL :3307
     fireEvent.click(screen.getByLabelText('Kembali'));
     act(() => {

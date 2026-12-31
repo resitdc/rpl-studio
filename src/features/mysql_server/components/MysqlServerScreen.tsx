@@ -1,10 +1,8 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  Check,
   CheckCircle2,
-  Copy,
   Database,
   Eye,
   EyeOff,
@@ -23,69 +21,12 @@ import { useMysqlServerStore } from '../store/mysql-server-store';
 import type { MysqlServerStatus } from '../types/mysql-server.types';
 import styles from './MysqlServerScreen.module.scss';
 
-type SnippetLang = 'mysqli' | 'pdo' | 'laravel' | 'node';
-
 function formatLogTime(ts: number): string {
   const d = new Date(ts);
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   const ss = String(d.getSeconds()).padStart(2, '0');
   return `${hh}:${mm}:${ss}`;
-}
-
-function buildConnectionSnippet(
-  lang: SnippetLang,
-  status: MysqlServerStatus,
-): string {
-  const dbName = status.databases[0] || 'rpl_studio';
-  const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-
-  switch (lang) {
-    case 'mysqli':
-      return `<?php
-$conn = new mysqli(
-  '${esc(status.host)}',
-  '${esc(status.username)}',
-  '${esc(status.password)}',
-  '${esc(dbName)}',
-  ${status.port}
-);
-
-if ($conn->connect_error) {
-  die('Koneksi gagal: ' . $conn->connect_error);
-}
-echo 'Terhubung ke MySQL RPL Studio!';`;
-
-    case 'pdo':
-      return `<?php
-$dsn = 'mysql:host=${esc(status.host)};port=${status.port};dbname=${esc(dbName)};charset=utf8mb4';
-$pdo = new PDO($dsn, '${esc(status.username)}', '${esc(status.password)}', [
-  PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-]);
-echo 'PDO terhubung!';`;
-
-    case 'laravel':
-      return `DB_CONNECTION=mysql
-DB_HOST=${status.host}
-DB_PORT=${status.port}
-DB_DATABASE=${dbName}
-DB_USERNAME=${status.username}
-DB_PASSWORD=${status.password}`;
-
-    case 'node':
-      return `import mysql from 'mysql2/promise';
-
-const conn = await mysql.createConnection({
-  host: '${esc(status.host)}',
-  port: ${status.port},
-  user: '${esc(status.username)}',
-  password: '${esc(status.password)}',
-  database: '${esc(dbName)}',
-});
-
-const [rows] = await conn.execute('SELECT 1 + 1 AS hasil');
-console.log(rows);`;
-  }
 }
 
 function MysqlConfigForm({
@@ -253,27 +194,6 @@ export function MysqlServerScreen({ onBack }: { onBack?: () => void }) {
   const updateConfig = useMysqlServerStore((s) => s.updateConfig);
   const applySuggestedPort = useMysqlServerStore((s) => s.applySuggestedPort);
   const clearLogs = useMysqlServerStore((s) => s.clearLogs);
-  const showToast = useMysqlServerStore((s) => s.showToast);
-
-  const [snippetLang, setSnippetLang] = useState<SnippetLang>('mysqli');
-  const [copiedSnippet, setCopiedSnippet] = useState(false);
-
-  const snippetCode = useMemo(() => {
-    if (!status) return '';
-    return buildConnectionSnippet(snippetLang, status);
-  }, [snippetLang, status]);
-
-  const handleCopySnippet = async () => {
-    if (!snippetCode) return;
-    try {
-      await navigator.clipboard.writeText(snippetCode);
-      setCopiedSnippet(true);
-      showToast('Kode koneksi disalin ke clipboard');
-      setTimeout(() => setCopiedSnippet(false), 1800);
-    } catch {
-      showToast('Gagal menyalin kode');
-    }
-  };
 
   const configKey = status
     ? `${status.username}|${status.password}|${status.port}|${status.autoStart}`
@@ -458,53 +378,7 @@ export function MysqlServerScreen({ onBack }: { onBack?: () => void }) {
                 />
               </section>
 
-              {/* 3. Connection Snippets Card */}
-              <section className={styles.card} aria-label="Contoh Kode Koneksi">
-                <div className={styles.cardHeaderRow}>
-                  <h2 className={styles.sectionTitle}>CONTOH KODE KONEKSI</h2>
-                  <button
-                    type="button"
-                    className={styles.copySnippetBtn}
-                    onClick={() => void handleCopySnippet()}
-                  >
-                    {copiedSnippet ? <Check size={13} /> : <Copy size={13} />}
-                    <span>{copiedSnippet ? 'Disalin' : 'Salin Kode'}</span>
-                  </button>
-                </div>
-
-                <div className={styles.snippetTabs} role="tablist" aria-label="Bahasa Snippet">
-                  {(
-                    [
-                      { id: 'mysqli', label: 'PHP mysqli' },
-                      { id: 'pdo', label: 'PHP PDO' },
-                      { id: 'laravel', label: 'Laravel .env' },
-                      { id: 'node', label: 'Node mysql2' },
-                    ] as Array<{ id: SnippetLang; label: string }>
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={snippetLang === tab.id}
-                      className={cn(
-                        styles.snippetTab,
-                        snippetLang === tab.id && styles.snippetTabActive,
-                      )}
-                      onClick={() => setSnippetLang(tab.id)}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                <pre className={styles.snippetPre}>{snippetCode}</pre>
-                <p className={styles.helperNote}>
-                  Untuk mengelola tabel &amp; data, buka <strong>Database Manager</strong>{' '}
-                  di dalam project lalu pilih <strong>Isi Otomatis MySQL Lokal</strong>.
-                </p>
-              </section>
-
-              {/* 4. Live Query Log Card */}
+              {/* 3. Live Query Log Card */}
               <section className={styles.card} aria-label="Live Query Log">
                 <div className={styles.cardHeaderRow}>
                   <div className={styles.logTitleGroup}>
