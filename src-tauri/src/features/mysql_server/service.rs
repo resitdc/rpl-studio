@@ -604,4 +604,229 @@ mod tests {
         assert_eq!(bind_host_for(false), "127.0.0.1");
         assert_eq!(bind_host_for(true), "0.0.0.0");
     }
+
+    #[tokio::test]
+    async fn wordpress_and_extended_mysql_compatibility_end_to_end() {
+        let tmp = std::env::temp_dir().join(format!(
+            "rpl_wp_mysql_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+
+        let (port, shutdown_tx, handle) =
+            spawn_test_mysql_server(tmp.clone(), "root", "").await;
+
+        let opts = OptsBuilder::default()
+            .ip_or_hostname("127.0.0.1")
+            .tcp_port(port)
+            .user(Some("root"))
+            .pass(Some(""));
+        let mut conn = Conn::new(opts).await.expect("connect");
+
+        // 1. WordPress session init
+        conn.query_drop("SET NAMES 'utf8mb4' COLLATE 'utf8mb4_unicode_520_ci'")
+            .await
+            .expect("set names");
+        conn.query_drop("CREATE DATABASE IF NOT EXISTS `wordpress`")
+            .await
+            .expect("create wp db");
+        conn.query_drop("USE `wordpress`").await.expect("use wp db");
+
+        // 2. Real WordPress core table DDL (prefix lengths (191), double spaces, charset/collate, KEYs)
+        conn.query_drop(
+            "CREATE TABLE wp_options (
+                option_id bigint(20) unsigned NOT NULL auto_increment,
+                option_name varchar(191) NOT NULL default '',
+                option_value longtext NOT NULL,
+                autoload varchar(20) NOT NULL default 'yes',
+                PRIMARY KEY  (option_id),
+                UNIQUE KEY option_name (option_name(191)),
+                KEY autoload (autoload)
+            ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci",
+        )
+        .await
+        .expect("create wp_options");
+
+        conn.query_drop(
+            "CREATE TABLE wp_posts (
+                ID bigint(20) unsigned NOT NULL auto_increment,
+                post_author bigint(20) unsigned NOT NULL default '0',
+                post_date datetime NOT NULL default '0000-00-00 00:00:00',
+                post_content longtext NOT NULL,
+                post_title text NOT NULL,
+                post_status varchar(20) NOT NULL default 'publish',
+                post_name varchar(200) NOT NULL default '',
+                post_type varchar(20) NOT NULL default 'post',
+                PRIMARY KEY  (ID),
+                KEY post_name (post_name(191)),
+                KEY type_status_date (post_type,post_status,post_date,ID)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci",
+        )
+        .await
+        .expect("create wp_posts");
+
+        // 3. SHOW TABLES LIKE 'wp\_options' (WordPress install check)
+        let matched_tables: Vec<String> = conn
+            .query("SHOW TABLES LIKE 'wp\\_options'")
+            .await
+            .expect("show tables like");
+        assert_eq!(matched_tables, vec!["wp_options".to_string()]);
+
+        // 4. SHOW FULL COLUMNS & SHOW INDEX (WordPress dbDelta)
+        let full_cols: Vec<mysql_async::Row> = conn
+            .query("SHOW FULL COLUMNS FROM `wp_posts`")
+            .await
+            .expect("show full columns");
+        assert_eq!(full_cols.len(), 8);
+        let indexes: Vec<mysql_async::Row> = conn
+            .query("SHOW INDEX FROM `wp_posts`")
+            .await
+            .expect("show index");
+        assert!(indexes.len() >= 3);
+
+        // 5. wp_options upsert with ON DUPLICATE KEY UPDATE + MySQL backslash-escaped quotes
+        conn.query_drop(
+            r#"INSERT INTO `wp_options` (`option_name`, `option_value`, `autoload`)
+               VALUES ('blogname', 'Kantin\'s SMK RPL', 'yes')
+               ON DUPLICATE KEY UPDATE `option_name` = VALUES(`option_name`), `option_value` = VALUES(`option_value`), `autoload` = VALUES(`autoload`)"#,
+        )
+        .await
+        .expect("wp_options insert");
+        conn.query_drop(
+            r#"INSERT INTO `wp_options` (`option_name`, `option_value`, `autoload`)
+               VALUES ('blogname', 'Website SMK\'s Baru', 'yes')
+               ON DUPLICATE KEY UPDATE `option_value` = VALUES(`option_value`)"#,
+        )
+        .await
+        .expect("wp_options upsert update");
+        let blogname: Option<String> = conn
+            .query_first("SELECT option_value FROM wp_options WHERE option_name = 'blogname'")
+            .await
+            .expect("select blogname");
+        assert_eq!(blogname.as_deref(), Some("Website SMK's Baru"));
+
+        // 6. INSERT ... SET syntax
+        conn.query_drop(
+            "INSERT INTO wp_posts SET post_title = 'Artikel 1', post_content = 'Isi 1', post_date = '2026-03-15 08:30:00', post_name = 'artikel-1'",
+        )
+        .await
+        .expect("insert set 1");
+        conn.query_drop(
+            "INSERT INTO wp_posts SET post_title = 'Artikel 2', post_content = 'Isi 2', post_date = '2026-04-20 10:00:00', post_name = 'artikel-2'",
+        )
+        .await
+        .expect("insert set 2");
+        conn.query_drop(
+            "INSERT INTO wp_posts SET post_title = 'Artikel 3', post_content = 'Isi 3', post_date = '2026-05-01 14:15:00', post_name = 'artikel-3'",
+        )
+        .await
+        .expect("insert set 3");
+
+        // 7. WP_Query: SQL_CALC_FOUND_ROWS + ORDER BY FIELD(...) + LIMIT 0, 2 + SELECT FOUND_ROWS()
+        let page_rows: Vec<(i64, String)> = conn
+            .query(
+                "SELECT SQL_CALC_FOUND_ROWS ID, post_title
+                 FROM wp_posts
+                 WHERE post_status = 'publish' AND post_type = 'post'
+                 ORDER BY FIELD(ID, 3, 1, 2)
+                 LIMIT 0, 2",
+            )
+            .await
+            .expect("wp_query");
+        assert_eq!(
+            page_rows,
+            vec![
+                (3, "Artikel 3".to_string()),
+                (1, "Artikel 1".to_string()),
+            ]
+        );
+        let found: Option<i64> = conn
+            .query_first("SELECT FOUND_ROWS()")
+            .await
+            .expect("found_rows");
+        assert_eq!(found, Some(3));
+
+        // 8. Date, Interval, String, Hash, REGEXP, JSON, Locks
+        let date_vals: Option<(i64, i64, String, i64)> = conn
+            .query_first(
+                "SELECT YEAR(post_date), MONTH(post_date), DATE_FORMAT(post_date, '%Y/%m/%d'), DATEDIFF('2026-04-20', '2026-03-15')
+                 FROM wp_posts WHERE ID = 1",
+            )
+            .await
+            .expect("date funcs");
+        assert_eq!(date_vals, Some((2026, 3, "2026/03/15".to_string(), 36)));
+
+        let sub_date: Option<String> = conn
+            .query_first("SELECT DATE_SUB('2026-05-10 12:00:00', INTERVAL 10 DAY)")
+            .await
+            .expect("date_sub");
+        assert_eq!(sub_date.as_deref(), Some("2026-04-30 12:00:00"));
+
+        let add_infix: Option<String> = conn
+            .query_first("SELECT '2026-01-31 00:00:00' + INTERVAL 1 MONTH")
+            .await
+            .expect("infix interval");
+        assert_eq!(add_infix.as_deref(), Some("2026-02-28 00:00:00"));
+
+        let md5_val: Option<String> = conn
+            .query_first("SELECT MD5('rakoda')")
+            .await
+            .expect("md5");
+        assert_eq!(md5_val.as_deref().map(str::len), Some(32));
+
+        let json_val: Option<String> = conn
+            .query_first(r#"SELECT '{"nama":"Budi","nilai":95}'->>'$.nama'"#)
+            .await
+            .expect("json arrow");
+        assert_eq!(json_val.as_deref(), Some("Budi"));
+
+        let rx_hits: Vec<String> = conn
+            .query("SELECT post_name FROM wp_posts WHERE post_name REGEXP '^artikel-[13]$' ORDER BY ID")
+            .await
+            .expect("regexp");
+        assert_eq!(rx_hits, vec!["artikel-1".to_string(), "artikel-3".to_string()]);
+
+        let lock_ok: Option<i64> = conn
+            .query_first("SELECT GET_LOCK('wp_cron', 0)")
+            .await
+            .expect("get_lock");
+        assert_eq!(lock_ok, Some(1));
+
+        // 9. DELETE ... LIMIT 1 & WordPress transient multi-alias DELETE a, b
+        conn.query_drop("INSERT INTO wp_options (option_name, option_value) VALUES ('_transient_a', '1')")
+            .await
+            .expect("insert trans 1");
+        conn.query_drop("INSERT INTO wp_options (option_name, option_value) VALUES ('_transient_timeout_a', '100')")
+            .await
+            .expect("insert trans 2");
+        conn.query_drop(
+            "DELETE a, b FROM wp_options a, wp_options b
+             WHERE a.option_name LIKE '\\_transient\\_%'
+               AND a.option_name NOT LIKE '\\_transient\\_timeout\\_%'
+               AND b.option_name = CONCAT('_transient_timeout_', SUBSTR(a.option_name, 12))",
+        )
+        .await
+        .expect("wp multi delete");
+        let left_trans: Option<i64> = conn
+            .query_first("SELECT COUNT(*) FROM wp_options WHERE option_name LIKE '_transient%'")
+            .await
+            .expect("count trans");
+        assert_eq!(left_trans, Some(0));
+
+        // 10. ALTER TABLE ADD INDEX / DROP INDEX
+        conn.query_drop("ALTER TABLE wp_posts ADD INDEX idx_custom_title (post_title(100))")
+            .await
+            .expect("alter add index");
+        conn.query_drop("ALTER TABLE wp_posts DROP INDEX idx_custom_title")
+            .await
+            .expect("alter drop index");
+
+        let _ = conn.disconnect().await;
+        let _ = shutdown_tx.send(true);
+        let _ = handle.await;
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

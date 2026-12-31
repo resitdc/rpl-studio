@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::functions::FunctionFlags;
@@ -8,6 +9,14 @@ use rusqlite::types::{Value as SqliteValue, ValueRef as SqliteValueRef};
 use rusqlite::{params_from_iter, Connection as SqliteConn};
 
 use crate::features::mysql_server::models::DEFAULT_MYSQL_VERSION;
+use crate::features::mysql_server::mysql_compat::{
+    build_count_sql_for_found_rows, convert_mysql_string_escapes, extract_insert_table_name,
+    find_top_level_keyword_first, find_top_level_phrase_first, register_extended_mysql_functions,
+    replace_set_type_with_text, rewrite_date_intervals, rewrite_delete_or_update_limit,
+    rewrite_extract_expr, rewrite_group_concat, rewrite_insert_set, rewrite_json_arrows,
+    rewrite_misc_mysql_operators, rewrite_on_duplicate_key_update, rewrite_wordpress_multi_delete,
+    sql_like_match, strip_any_charset_collate, strip_index_prefix_lengths, strip_select_hints,
+};
 
 pub const DEFAULT_STARTER_DB: &str = "rpl_studio";
 
@@ -107,6 +116,8 @@ pub struct SqlEngine {
     current_db: Option<String>,
     sqlite_conn: Option<SqliteConn>,
     last_insert_id: u64,
+    last_found_rows: Arc<Mutex<i64>>,
+    last_row_count: i64,
 }
 
 impl SqlEngine {
@@ -118,6 +129,8 @@ impl SqlEngine {
             current_db: None,
             sqlite_conn: None,
             last_insert_id: 0,
+            last_found_rows: Arc::new(Mutex::new(0)),
+            last_row_count: 0,
         }
     }
 
@@ -140,7 +153,13 @@ impl SqlEngine {
         let _ = conn.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
         );
-        register_mysql_functions(&conn, Some(db_name), &self.username, self.conn_id);
+        register_mysql_functions(
+            &conn,
+            Some(db_name),
+            &self.username,
+            self.conn_id,
+            Arc::clone(&self.last_found_rows),
+        );
         Ok(conn)
     }
 
@@ -208,8 +227,16 @@ impl SqlEngine {
 
         let upper = cleaned.to_ascii_uppercase();
 
-        // 1. Session SET commands
-        if upper.starts_with("SET ") {
+        // 1. Session SET / LOCK / FLUSH / maintenance commands
+        if upper.starts_with("SET ")
+            || upper.starts_with("LOCK TABLES")
+            || upper == "UNLOCK TABLES"
+            || upper.starts_with("FLUSH ")
+            || upper.starts_with("ANALYZE TABLE")
+            || upper.starts_with("OPTIMIZE TABLE")
+            || upper.starts_with("CHECK TABLE")
+            || upper.starts_with("REPAIR TABLE")
+        {
             return Ok(QueryOutcome::Affected {
                 rows_affected: 0,
                 last_insert_id: self.last_insert_id,
@@ -261,7 +288,7 @@ impl SqlEngine {
             } else {
                 cleaned[5..].trim()
             };
-            return self.handle_describe_table(rest, None);
+            return self.handle_describe_table(rest, None, false);
         }
 
         // 5. INFORMATION_SCHEMA virtual queries
@@ -319,18 +346,43 @@ impl SqlEngine {
             });
         }
 
-        // 9. CREATE TABLE translation
+        // 9. CREATE TABLE translation (including secondary indexes from KEY/INDEX clauses)
         if upper.starts_with("CREATE TABLE") || upper.starts_with("CREATE TEMPORARY TABLE") {
-            let translated = translate_create_table(cleaned);
+            let (translated_table, index_stmts) = translate_create_table_with_indexes(cleaned);
             let conn = self.ensure_conn()?;
-            conn.execute_batch(&translated).map_err(map_sqlite_err)?;
+            conn.execute_batch(&translated_table).map_err(map_sqlite_err)?;
+            for idx_sql in index_stmts {
+                let _ = conn.execute_batch(&idx_sql);
+            }
             return Ok(QueryOutcome::Affected {
                 rows_affected: 0,
                 last_insert_id: 0,
             });
         }
 
-        // 10. ALTER TABLE (supports CHANGE COLUMN / MODIFY COLUMN via safe rebuild + ADD/DROP/RENAME)
+        // 9b. DROP TEMPORARY TABLE -> DROP TABLE
+        if upper.starts_with("DROP TEMPORARY TABLE") {
+            let rewritten = format!("DROP TABLE{}", &cleaned[20..]);
+            let conn = self.ensure_conn()?;
+            conn.execute_batch(&rewritten).map_err(map_sqlite_err)?;
+            return Ok(QueryOutcome::Affected {
+                rows_affected: 0,
+                last_insert_id: 0,
+            });
+        }
+
+        // 9c. CREATE [UNIQUE] INDEX with prefix lengths like `(191)`
+        if upper.starts_with("CREATE INDEX ") || upper.starts_with("CREATE UNIQUE INDEX ") {
+            let rewritten = strip_index_prefix_lengths(cleaned);
+            let conn = self.ensure_conn()?;
+            conn.execute_batch(&rewritten).map_err(map_sqlite_err)?;
+            return Ok(QueryOutcome::Affected {
+                rows_affected: 0,
+                last_insert_id: 0,
+            });
+        }
+
+        // 10. ALTER TABLE (supports CHANGE/MODIFY/ADD/DROP COLUMN, ADD/DROP INDEX, CONVERT/ENGINE no-ops)
         if upper.starts_with("ALTER TABLE ") {
             return self.handle_alter_table(cleaned);
         }
@@ -341,19 +393,60 @@ impl SqlEngine {
             || upper.starts_with("EXPLAIN")
             || upper.starts_with("PRAGMA");
 
-        let translated = translate_dml_sql(cleaned);
+        let (without_hints, had_calc_found_rows) = if is_result_query {
+            strip_select_hints(cleaned)
+        } else {
+            (cleaned.to_string(), false)
+        };
+
+        let mut translated = translate_dml_sql(&without_hints);
         let sqlite_params: Vec<SqliteValue> = params.iter().map(cell_to_sqlite_value).collect();
 
+        // Resolve ON DUPLICATE KEY UPDATE using table's real unique/PK constraints
+        if find_top_level_phrase_first(&translated, "ON DUPLICATE KEY UPDATE").is_some() {
+            let conflict_cols = if let Some(tbl) = extract_insert_table_name(&translated) {
+                let conn = self.ensure_conn()?;
+                resolve_conflict_columns(conn, &tbl, &translated)
+            } else {
+                Vec::new()
+            };
+            translated = rewrite_on_duplicate_key_update(&translated, &conflict_cols);
+        }
+
         if is_result_query && self.current_db.is_none() {
-            // Allow `SELECT 1 + 1`, `SELECT NOW()`, etc. without selecting a DB
+            // Allow `SELECT 1 + 1`, `SELECT NOW()`, `SELECT FOUND_ROWS()`, etc. without selecting a DB
             let mem = SqliteConn::open_in_memory().map_err(map_sqlite_err)?;
-            register_mysql_functions(&mem, None, &self.username, self.conn_id);
+            register_mysql_functions(
+                &mem,
+                None,
+                &self.username,
+                self.conn_id,
+                Arc::clone(&self.last_found_rows),
+            );
             return run_select_on_conn(&mem, &translated, &sqlite_params);
         }
 
+        let found_rows_arc = Arc::clone(&self.last_found_rows);
         let conn = self.ensure_conn()?;
         if is_result_query {
-            run_select_on_conn(conn, &translated, &sqlite_params)
+            let total_before_limit = if had_calc_found_rows {
+                let count_sql = build_count_sql_for_found_rows(&translated);
+                conn.query_row(&count_sql, params_from_iter(sqlite_params.iter()), |r| {
+                    r.get::<_, i64>(0)
+                })
+                .ok()
+            } else {
+                None
+            };
+
+            let outcome = run_select_on_conn(conn, &translated, &sqlite_params)?;
+            if let QueryOutcome::ResultSet { ref rows, .. } = outcome {
+                let count = total_before_limit.unwrap_or(rows.len() as i64);
+                if let Ok(mut guard) = found_rows_arc.lock() {
+                    *guard = count;
+                }
+            }
+            Ok(outcome)
         } else {
             let affected = conn
                 .execute(&translated, params_from_iter(sqlite_params))
@@ -366,6 +459,7 @@ impl SqlEngine {
             if last_id > 0 {
                 self.last_insert_id = last_id;
             }
+            self.last_row_count = affected as i64;
             Ok(QueryOutcome::Affected {
                 rows_affected: affected as u64,
                 last_insert_id: last_id,
@@ -454,6 +548,8 @@ impl SqlEngine {
     }
 
     fn handle_show_command(&mut self, sql: &str, upper: &str) -> Result<QueryOutcome, SqlErr> {
+        let like_pattern = extract_like_pattern(sql);
+
         if upper.starts_with("SHOW TABLES") || upper.starts_with("SHOW FULL TABLES") {
             let full = upper.starts_with("SHOW FULL TABLES");
             let target_db = extract_from_db(sql)
@@ -477,6 +573,11 @@ impl SqlEngine {
                 })
                 .map_err(map_sqlite_err)?;
             for item in iter.flatten() {
+                if let Some(ref pat) = like_pattern {
+                    if !sql_like_match(&item.0, pat) {
+                        continue;
+                    }
+                }
                 if full {
                     let kind = if item.1.eq_ignore_ascii_case("view") {
                         "VIEW"
@@ -506,7 +607,8 @@ impl SqlEngine {
         }
 
         if upper.starts_with("SHOW COLUMNS") || upper.starts_with("SHOW FULL COLUMNS") {
-            // SHOW [FULL] COLUMNS FROM `tbl` [FROM `db`]
+            let full = upper.starts_with("SHOW FULL COLUMNS");
+            // SHOW [FULL] COLUMNS FROM `tbl` [FROM `db`] [LIKE '...']
             let after_from = sql
                 .split_whitespace()
                 .skip_while(|w| !w.eq_ignore_ascii_case("FROM") && !w.eq_ignore_ascii_case("IN"))
@@ -524,7 +626,7 @@ impl SqlEngine {
             } else {
                 None
             };
-            return self.handle_describe_table(tbl, db_override);
+            return self.handle_describe_table(tbl, db_override, full);
         }
 
         if upper.starts_with("SHOW CREATE TABLE") {
@@ -558,14 +660,22 @@ impl SqlEngine {
                 ("version", DEFAULT_MYSQL_VERSION),
                 ("character_set_server", "utf8mb4"),
                 ("character_set_client", "utf8mb4"),
-                ("collation_server", "utf8mb4_general_ci"),
+                ("character_set_connection", "utf8mb4"),
+                ("character_set_results", "utf8mb4"),
+                ("collation_server", "utf8mb4_unicode_520_ci"),
+                ("collation_connection", "utf8mb4_unicode_520_ci"),
                 ("max_allowed_packet", "67108864"),
-                ("sql_mode", "STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION"),
+                ("sql_mode", "NO_ENGINE_SUBSTITUTION"),
                 ("time_zone", "SYSTEM"),
                 ("autocommit", "ON"),
+                ("lower_case_table_names", "1"),
             ];
             let rows = vars
                 .into_iter()
+                .filter(|(k, _)| match &like_pattern {
+                    Some(pat) => sql_like_match(k, pat),
+                    None => true,
+                })
                 .map(|(k, v)| vec![CellValue::Text(k.into()), CellValue::Text(v.into())])
                 .collect();
             return Ok(QueryOutcome::ResultSet {
@@ -623,10 +733,10 @@ impl SqlEngine {
         }
 
         if upper.starts_with("SHOW TABLE STATUS") {
-            let db_clean = self
-                .current_db
-                .clone()
+            let db_clean = extract_from_db(sql)
+                .or_else(|| self.current_db.clone())
                 .ok_or_else(|| (1046, "3D000", "No database selected".to_string()))?;
+            let db_clean = sanitize_db_name(&db_clean)?;
             let conn = self.open_sqlite_for(&db_clean)?;
             let mut stmt = conn
                 .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -635,16 +745,24 @@ impl SqlEngine {
                 .query_map([], |r| r.get::<_, String>(0))
                 .map_err(map_sqlite_err)?
                 .flatten()
+                .filter(|n| match &like_pattern {
+                    Some(pat) => sql_like_match(n, pat),
+                    None => true,
+                })
                 .collect();
             let rows = names
                 .into_iter()
                 .map(|n| {
+                    let row_count: i64 = conn
+                        .query_row(&format!("SELECT COUNT(*) FROM {}", quote_double(&n)), [], |r| r.get(0))
+                        .unwrap_or(0);
                     vec![
                         CellValue::Text(n),
                         CellValue::Text("InnoDB".into()),
                         CellValue::Integer(10),
                         CellValue::Text("Dynamic".into()),
-                        CellValue::Integer(0),
+                        CellValue::Integer(row_count),
+                        CellValue::Text("utf8mb4_unicode_520_ci".into()),
                     ]
                 })
                 .collect();
@@ -655,12 +773,112 @@ impl SqlEngine {
                     ColumnMeta { name: "Version".into(), col_type: ColumnType::Integer },
                     ColumnMeta { name: "Row_format".into(), col_type: ColumnType::Text },
                     ColumnMeta { name: "Rows".into(), col_type: ColumnType::Integer },
+                    ColumnMeta { name: "Collation".into(), col_type: ColumnType::Text },
                 ],
                 rows,
             });
         }
 
         if upper.starts_with("SHOW INDEX") || upper.starts_with("SHOW KEYS") {
+            let after_from: Vec<&str> = sql
+                .split_whitespace()
+                .skip_while(|w| !w.eq_ignore_ascii_case("FROM") && !w.eq_ignore_ascii_case("IN"))
+                .skip(1)
+                .collect();
+            let mut rows = Vec::new();
+            if let Some(tbl_raw) = after_from.first() {
+                let tbl = unquote_ident(tbl_raw);
+                if let Ok(conn) = self.ensure_conn() {
+                    // 1. PRIMARY KEY columns from PRAGMA table_info
+                    if let Ok(mut pk_stmt) =
+                        conn.prepare(&format!("PRAGMA table_info({})", quote_double(&tbl)))
+                    {
+                        let mut pk_cols: Vec<(i64, String)> = pk_stmt
+                            .query_map([], |r| Ok((r.get::<_, i64>(5)?, r.get::<_, String>(1)?)))
+                            .ok()
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                            .filter(|(pk, _)| *pk > 0)
+                            .collect();
+                        pk_cols.sort_by_key(|(pk, _)| *pk);
+                        for (seq, col_name) in pk_cols {
+                            rows.push(vec![
+                                CellValue::Text(tbl.clone()),
+                                CellValue::Integer(0),
+                                CellValue::Text("PRIMARY".into()),
+                                CellValue::Integer(seq),
+                                CellValue::Text(col_name),
+                                CellValue::Text("A".into()),
+                                CellValue::Integer(0),
+                                CellValue::Null,
+                                CellValue::Null,
+                                CellValue::Text("".into()),
+                                CellValue::Text("BTREE".into()),
+                                CellValue::Text("".into()),
+                                CellValue::Text("".into()),
+                            ]);
+                        }
+                    }
+                    // 2. Named & auto indexes from PRAGMA index_list + index_info
+                    if let Ok(mut idx_stmt) =
+                        conn.prepare(&format!("PRAGMA index_list({})", quote_double(&tbl)))
+                    {
+                        let idx_list: Vec<(String, i64, String)> = idx_stmt
+                            .query_map([], |r| {
+                                Ok((
+                                    r.get::<_, String>(1)?,
+                                    r.get::<_, i64>(2)?,
+                                    r.get::<_, String>(3).unwrap_or_default(),
+                                ))
+                            })
+                            .ok()
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                            .collect();
+                        for (idx_name, is_unique, origin) in idx_list {
+                            if origin == "pk" {
+                                continue;
+                            }
+                            let key_display = idx_name
+                                .strip_prefix(&format!("idx_{tbl}_"))
+                                .unwrap_or(&idx_name)
+                                .to_string();
+                            if let Ok(mut info_stmt) = conn
+                                .prepare(&format!("PRAGMA index_info({})", quote_double(&idx_name)))
+                            {
+                                let cols: Vec<(i64, String)> = info_stmt
+                                    .query_map([], |r| {
+                                        Ok((r.get::<_, i64>(0)? + 1, r.get::<_, String>(2)?))
+                                    })
+                                    .ok()
+                                    .into_iter()
+                                    .flatten()
+                                    .flatten()
+                                    .collect();
+                                for (seq, col_name) in cols {
+                                    rows.push(vec![
+                                        CellValue::Text(tbl.clone()),
+                                        CellValue::Integer(if is_unique != 0 { 0 } else { 1 }),
+                                        CellValue::Text(key_display.clone()),
+                                        CellValue::Integer(seq),
+                                        CellValue::Text(col_name),
+                                        CellValue::Text("A".into()),
+                                        CellValue::Integer(0),
+                                        CellValue::Null,
+                                        CellValue::Null,
+                                        CellValue::Text("YES".into()),
+                                        CellValue::Text("BTREE".into()),
+                                        CellValue::Text("".into()),
+                                        CellValue::Text("".into()),
+                                    ]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             return Ok(QueryOutcome::ResultSet {
                 columns: vec![
                     ColumnMeta { name: "Table".into(), col_type: ColumnType::Text },
@@ -668,8 +886,69 @@ impl SqlEngine {
                     ColumnMeta { name: "Key_name".into(), col_type: ColumnType::Text },
                     ColumnMeta { name: "Seq_in_index".into(), col_type: ColumnType::Integer },
                     ColumnMeta { name: "Column_name".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Collation".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Cardinality".into(), col_type: ColumnType::Integer },
+                    ColumnMeta { name: "Sub_part".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Packed".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Null".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Index_type".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Comment".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Index_comment".into(), col_type: ColumnType::Text },
                 ],
-                rows: Vec::new(),
+                rows,
+            });
+        }
+
+        if upper.starts_with("SHOW COLLATION") {
+            return Ok(QueryOutcome::ResultSet {
+                columns: vec![
+                    ColumnMeta { name: "Collation".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Charset".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Id".into(), col_type: ColumnType::Integer },
+                    ColumnMeta { name: "Default".into(), col_type: ColumnType::Text },
+                ],
+                rows: vec![
+                    vec![
+                        CellValue::Text("utf8mb4_unicode_520_ci".into()),
+                        CellValue::Text("utf8mb4".into()),
+                        CellValue::Integer(246),
+                        CellValue::Text("Yes".into()),
+                    ],
+                    vec![
+                        CellValue::Text("utf8mb4_general_ci".into()),
+                        CellValue::Text("utf8mb4".into()),
+                        CellValue::Integer(45),
+                        CellValue::Text("".into()),
+                    ],
+                ],
+            });
+        }
+
+        if upper.starts_with("SHOW ENGINES") {
+            return Ok(QueryOutcome::ResultSet {
+                columns: vec![
+                    ColumnMeta { name: "Engine".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Support".into(), col_type: ColumnType::Text },
+                    ColumnMeta { name: "Comment".into(), col_type: ColumnType::Text },
+                ],
+                rows: vec![vec![
+                    CellValue::Text("InnoDB".into()),
+                    CellValue::Text("DEFAULT".into()),
+                    CellValue::Text("RPL Studio Embedded SQLite Storage Engine".into()),
+                ]],
+            });
+        }
+
+        if upper.starts_with("SHOW GRANTS") {
+            return Ok(QueryOutcome::ResultSet {
+                columns: vec![ColumnMeta {
+                    name: format!("Grants for {}@localhost", self.username),
+                    col_type: ColumnType::Text,
+                }],
+                rows: vec![vec![CellValue::Text(format!(
+                    "GRANT ALL PRIVILEGES ON *.* TO '{}'@'localhost' WITH GRANT OPTION",
+                    self.username
+                ))]],
             });
         }
 
@@ -687,6 +966,7 @@ impl SqlEngine {
         &mut self,
         raw_table: &str,
         db_override: Option<&str>,
+        full: bool,
     ) -> Result<QueryOutcome, SqlErr> {
         let (db_name, table_name) = if let Some((left, right)) = raw_table.split_once('.') {
             (sanitize_db_name(left)?, unquote_ident(right))
@@ -747,30 +1027,68 @@ impl SqlEngine {
             } else {
                 ""
             };
-            rows.push(vec![
-                CellValue::Text(name),
-                CellValue::Text(if dtype.is_empty() { "TEXT".into() } else { dtype }),
-                CellValue::Text(if not_null || pk { "NO".into() } else { "YES".into() }),
-                CellValue::Text(key.into()),
-                match default_val {
-                    Some(v) => CellValue::Text(v),
-                    None => CellValue::Null,
-                },
-                CellValue::Text(extra.into()),
-            ]);
+            if full {
+                let is_text_like = {
+                    let du = dtype.to_ascii_uppercase();
+                    du.contains("CHAR") || du.contains("TEXT") || du.is_empty()
+                };
+                rows.push(vec![
+                    CellValue::Text(name),
+                    CellValue::Text(if dtype.is_empty() { "TEXT".into() } else { dtype }),
+                    if is_text_like {
+                        CellValue::Text("utf8mb4_unicode_520_ci".into())
+                    } else {
+                        CellValue::Null
+                    },
+                    CellValue::Text(if not_null || pk { "NO".into() } else { "YES".into() }),
+                    CellValue::Text(key.into()),
+                    match default_val {
+                        Some(v) => CellValue::Text(v),
+                        None => CellValue::Null,
+                    },
+                    CellValue::Text(extra.into()),
+                    CellValue::Text("select,insert,update,references".into()),
+                    CellValue::Text("".into()),
+                ]);
+            } else {
+                rows.push(vec![
+                    CellValue::Text(name),
+                    CellValue::Text(if dtype.is_empty() { "TEXT".into() } else { dtype }),
+                    CellValue::Text(if not_null || pk { "NO".into() } else { "YES".into() }),
+                    CellValue::Text(key.into()),
+                    match default_val {
+                        Some(v) => CellValue::Text(v),
+                        None => CellValue::Null,
+                    },
+                    CellValue::Text(extra.into()),
+                ]);
+            }
         }
 
-        Ok(QueryOutcome::ResultSet {
-            columns: vec![
+        let columns = if full {
+            vec![
+                ColumnMeta { name: "Field".into(), col_type: ColumnType::Text },
+                ColumnMeta { name: "Type".into(), col_type: ColumnType::Text },
+                ColumnMeta { name: "Collation".into(), col_type: ColumnType::Text },
+                ColumnMeta { name: "Null".into(), col_type: ColumnType::Text },
+                ColumnMeta { name: "Key".into(), col_type: ColumnType::Text },
+                ColumnMeta { name: "Default".into(), col_type: ColumnType::Text },
+                ColumnMeta { name: "Extra".into(), col_type: ColumnType::Text },
+                ColumnMeta { name: "Privileges".into(), col_type: ColumnType::Text },
+                ColumnMeta { name: "Comment".into(), col_type: ColumnType::Text },
+            ]
+        } else {
+            vec![
                 ColumnMeta { name: "Field".into(), col_type: ColumnType::Text },
                 ColumnMeta { name: "Type".into(), col_type: ColumnType::Text },
                 ColumnMeta { name: "Null".into(), col_type: ColumnType::Text },
                 ColumnMeta { name: "Key".into(), col_type: ColumnType::Text },
                 ColumnMeta { name: "Default".into(), col_type: ColumnType::Text },
                 ColumnMeta { name: "Extra".into(), col_type: ColumnType::Text },
-            ],
-            rows,
-        })
+            ]
+        };
+
+        Ok(QueryOutcome::ResultSet { columns, rows })
     }
 
     fn try_handle_information_schema(
@@ -941,6 +1259,25 @@ impl SqlEngine {
                 rows: vec![vec![CellValue::Integer(self.last_insert_id as i64)]],
             });
         }
+        if upper_expr == "FOUND_ROWS()" {
+            let val = *self.last_found_rows.lock().unwrap_or_else(|e| e.into_inner());
+            return Some(QueryOutcome::ResultSet {
+                columns: vec![ColumnMeta {
+                    name: "FOUND_ROWS()".into(),
+                    col_type: ColumnType::Integer,
+                }],
+                rows: vec![vec![CellValue::Integer(val)]],
+            });
+        }
+        if upper_expr == "ROW_COUNT()" {
+            return Some(QueryOutcome::ResultSet {
+                columns: vec![ColumnMeta {
+                    name: "ROW_COUNT()".into(),
+                    col_type: ColumnType::Integer,
+                }],
+                rows: vec![vec![CellValue::Integer(self.last_row_count)]],
+            });
+        }
         if upper_expr.starts_with("@@MAX_ALLOWED_PACKET") {
             return Some(QueryOutcome::ResultSet {
                 columns: vec![ColumnMeta {
@@ -1038,6 +1375,72 @@ impl SqlEngine {
         let table_name = unquote_ident(raw_table);
         let action = action_raw.trim();
         let action_upper = action.to_ascii_uppercase();
+
+        // MySQL table-option no-ops (WordPress/Laravel migrations)
+        if action_upper.starts_with("CONVERT TO ")
+            || action_upper.starts_with("DEFAULT CHARACTER SET")
+            || action_upper.starts_with("CHARACTER SET")
+            || action_upper.starts_with("COLLATE ")
+            || action_upper.starts_with("ENGINE")
+            || action_upper.starts_with("AUTO_INCREMENT")
+        {
+            return Ok(QueryOutcome::Affected {
+                rows_affected: 0,
+                last_insert_id: 0,
+            });
+        }
+
+        // Handle ADD [UNIQUE] INDEX / KEY idx_name (cols...)
+        if action_upper.starts_with("ADD INDEX ")
+            || action_upper.starts_with("ADD KEY ")
+            || action_upper.starts_with("ADD UNIQUE INDEX ")
+            || action_upper.starts_with("ADD UNIQUE KEY ")
+            || action_upper.starts_with("ADD UNIQUE ")
+        {
+            let is_unique = action_upper.contains("UNIQUE");
+            if let (Some(open), Some(close)) = (action.find('('), action.rfind(')')) {
+                let prefix = action[..open].trim();
+                let idx_raw = prefix.split_whitespace().last().unwrap_or("idx");
+                let idx_clean = unquote_ident(idx_raw);
+                let idx_name = if idx_clean.eq_ignore_ascii_case("INDEX")
+                    || idx_clean.eq_ignore_ascii_case("KEY")
+                    || idx_clean.eq_ignore_ascii_case("UNIQUE")
+                {
+                    format!("idx_{table_name}_auto")
+                } else {
+                    format!("idx_{table_name}_{idx_clean}")
+                };
+                let cols = strip_index_prefix_lengths(&action[open + 1..close]);
+                let uniq_kw = if is_unique { "UNIQUE " } else { "" };
+                let create_idx = format!(
+                    "CREATE {uniq_kw}INDEX IF NOT EXISTS {} ON {} ({cols})",
+                    quote_double(&idx_name),
+                    quote_double(&table_name)
+                );
+                let conn = self.ensure_conn()?;
+                conn.execute_batch(&create_idx).map_err(map_sqlite_err)?;
+            }
+            return Ok(QueryOutcome::Affected {
+                rows_affected: 0,
+                last_insert_id: 0,
+            });
+        }
+
+        // Handle DROP INDEX / KEY idx_name
+        if action_upper.starts_with("DROP INDEX ") || action_upper.starts_with("DROP KEY ") {
+            let idx_raw = action.split_whitespace().nth(2).unwrap_or("");
+            let idx_clean = unquote_ident(idx_raw);
+            let conn = self.ensure_conn()?;
+            let _ = conn.execute_batch(&format!(
+                "DROP INDEX IF EXISTS {}; DROP INDEX IF EXISTS {};",
+                quote_double(&format!("idx_{table_name}_{idx_clean}")),
+                quote_double(&idx_clean)
+            ));
+            return Ok(QueryOutcome::Affected {
+                rows_affected: 0,
+                last_insert_id: 0,
+            });
+        }
 
         // Handle CHANGE [COLUMN] old_col new_col <def> or MODIFY [COLUMN] col <def>
         if action_upper.starts_with("CHANGE ") || action_upper.starts_with("MODIFY ") {
@@ -1339,6 +1742,7 @@ fn register_mysql_functions(
     db_name: Option<&str>,
     username: &str,
     conn_id: u32,
+    found_rows_ref: Arc<Mutex<i64>>,
 ) {
     let _ = conn.create_scalar_function("NOW", 0, FunctionFlags::SQLITE_UTF8, |_| {
         Ok(format_utc_datetime(current_unix_secs()))
@@ -1471,6 +1875,7 @@ fn register_mysql_functions(
         FunctionFlags::SQLITE_UTF8,
         move |_| Ok(conn_id as i64),
     );
+    register_extended_mysql_functions(conn, found_rows_ref);
 }
 
 fn current_unix_secs() -> i64 {
@@ -1596,15 +2001,150 @@ fn extract_quoted_eq_value(sql: &str, column_upper: &str) -> Option<String> {
     None
 }
 
+fn extract_like_pattern(sql: &str) -> Option<String> {
+    let like_pos = find_top_level_keyword_first(sql, "LIKE")?;
+    let after = sql[like_pos + 4..].trim_start();
+    if let Some(stripped) = after.strip_prefix('\'') {
+        let mut pat = String::new();
+        let mut chars = stripped.chars();
+        while let Some(c) = chars.next() {
+            if c == '\'' {
+                break;
+            }
+            if c == '\\' {
+                if let Some(next) = chars.next() {
+                    pat.push('\\');
+                    pat.push(next);
+                }
+            } else {
+                pat.push(c);
+            }
+        }
+        return Some(pat);
+    }
+    if let Some(stripped) = after.strip_prefix('"') {
+        if let Some(end) = stripped.find('"') {
+            return Some(stripped[..end].to_string());
+        }
+    }
+    None
+}
+
+/// Resolves the conflict target column(s) for `INSERT ... ON DUPLICATE KEY UPDATE`:
+/// prefers a UNIQUE index whose columns are all present in the INSERT column list (e.g. `wp_options.option_name`),
+/// otherwise falls back to the table's PRIMARY KEY column(s).
+fn resolve_conflict_columns(conn: &SqliteConn, table_name: &str, insert_sql: &str) -> Vec<String> {
+    let insert_cols: HashSet<String> = extract_insert_column_list(insert_sql)
+        .into_iter()
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+
+    // 1. Check UNIQUE indexes via PRAGMA index_list + PRAGMA index_info
+    if let Ok(mut idx_stmt) =
+        conn.prepare(&format!("PRAGMA index_list({})", quote_double(table_name)))
+    {
+        let idx_list: Vec<(String, i64, String)> = idx_stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3).unwrap_or_default(),
+                ))
+            })
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+
+        for (idx_name, is_unique, origin) in idx_list {
+            if is_unique == 0 || origin == "pk" {
+                continue;
+            }
+            if let Ok(mut info_stmt) =
+                conn.prepare(&format!("PRAGMA index_info({})", quote_double(&idx_name)))
+            {
+                let cols: Vec<String> = info_stmt
+                    .query_map([], |r| r.get::<_, String>(2))
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .collect();
+                if !cols.is_empty()
+                    && (insert_cols.is_empty()
+                        || cols.iter().all(|c| insert_cols.contains(&c.to_ascii_lowercase())))
+                {
+                    return cols;
+                }
+            }
+        }
+    }
+
+    // 2. Fall back to PRIMARY KEY columns
+    if let Ok(mut pk_stmt) =
+        conn.prepare(&format!("PRAGMA table_info({})", quote_double(table_name)))
+    {
+        let mut pk_cols: Vec<(i64, String)> = pk_stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(5)?, r.get::<_, String>(1)?)))
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|(pk, _)| *pk > 0)
+            .collect();
+        pk_cols.sort_by_key(|(pk, _)| *pk);
+        return pk_cols.into_iter().map(|(_, name)| name).collect();
+    }
+
+    Vec::new()
+}
+
+fn extract_insert_column_list(sql: &str) -> Vec<String> {
+    let Some(into_pos) = find_top_level_keyword_first(sql, "INTO") else {
+        return Vec::new();
+    };
+    let rest = sql[into_pos + 4..].trim_start();
+    let (_, after_tbl) = split_first_ident(rest);
+    let after_tbl = after_tbl.trim_start();
+    if !after_tbl.starts_with('(') {
+        return Vec::new();
+    }
+    let Some(close) = find_matching_paren(after_tbl, 0) else {
+        return Vec::new();
+    };
+    after_tbl[1..close]
+        .split(',')
+        .map(unquote_ident)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 fn translate_dml_sql(sql: &str) -> String {
-    let mut out = sql.to_string();
+    let mut out = convert_mysql_string_escapes(sql);
+    // Convert MySQL `INSERT [IGNORE] INTO tbl SET col = val, ...`
+    out = rewrite_insert_set(&out);
     // Convert MySQL `INSERT IGNORE INTO` -> `INSERT OR IGNORE INTO`
     let upper = out.to_ascii_uppercase();
     if upper.starts_with("INSERT IGNORE ") {
         out = format!("INSERT OR IGNORE {}", &out[14..]);
     }
+    // WordPress multi-alias delete (`DELETE a, b FROM wp_options a, wp_options b WHERE ...`)
+    out = rewrite_wordpress_multi_delete(&out);
+    // Rewrite DATE_ADD/DATE_SUB and +/- INTERVAL n UNIT
+    out = rewrite_date_intervals(&out);
+    // Rewrite EXTRACT(YEAR FROM x)
+    out = rewrite_extract_expr(&out);
+    // Rewrite GROUP_CONCAT(... ORDER BY ... SEPARATOR ...)
+    out = rewrite_group_concat(&out);
+    // Rewrite JSON arrow operators -> and ->>
+    out = rewrite_json_arrows(&out);
+    // Rewrite RLIKE -> REGEXP, strip BINARY operator & non-SQLite COLLATE clauses
+    out = rewrite_misc_mysql_operators(&out);
     // Convert `LIMIT offset, count` -> `LIMIT count OFFSET offset`
     out = rewrite_mysql_limit_comma(&out);
+    // Rewrite `DELETE/UPDATE ... LIMIT n` to `WHERE rowid IN (SELECT rowid ... LIMIT n)`
+    out = rewrite_delete_or_update_limit(&out);
     out
 }
 
@@ -1628,20 +2168,27 @@ fn rewrite_mysql_limit_comma(sql: &str) -> String {
     sql.to_string()
 }
 
-/// Translates MySQL `CREATE TABLE (...) ENGINE=... CHARSET=...` into SQLite-compatible DDL.
-pub fn translate_create_table(sql: &str) -> String {
+/// Translates MySQL `CREATE TABLE (...) ENGINE=... CHARSET=...` into SQLite-compatible DDL
+/// plus separate `CREATE INDEX IF NOT EXISTS` statements for MySQL `KEY` / `INDEX` clauses.
+pub fn translate_create_table_with_indexes(sql: &str) -> (String, Vec<String>) {
     let Some(open_paren) = sql.find('(') else {
-        return sql.to_string();
+        return (sql.to_string(), Vec::new());
     };
     let Some(close_paren) = find_matching_paren(sql, open_paren) else {
-        return sql.to_string();
+        return (sql.to_string(), Vec::new());
     };
 
     let header = sql[..open_paren].trim();
+    let table_name = header
+        .split_whitespace()
+        .last()
+        .map(unquote_ident)
+        .unwrap_or_default();
     let body = &sql[open_paren + 1..close_paren];
     let parts = split_top_level_commas(body);
 
     let mut translated_items: Vec<String> = Vec::new();
+    let mut secondary_indexes: Vec<String> = Vec::new();
     let mut table_pk_cols: Vec<String> = Vec::new();
 
     // First pass: check if there's a standalone `PRIMARY KEY (col)` paired with an AUTO_INCREMENT column
@@ -1650,7 +2197,8 @@ pub fn translate_create_table(sql: &str) -> String {
         let upper = trimmed.to_ascii_uppercase();
         if upper.starts_with("PRIMARY KEY") {
             if let (Some(p1), Some(p2)) = (trimmed.find('('), trimmed.rfind(')')) {
-                let cols: Vec<String> = trimmed[p1 + 1..p2]
+                let cleaned_cols = strip_index_prefix_lengths(&trimmed[p1 + 1..p2]);
+                let cols: Vec<String> = cleaned_cols
                     .split(',')
                     .map(unquote_ident)
                     .filter(|s| !s.is_empty())
@@ -1664,33 +2212,56 @@ pub fn translate_create_table(sql: &str) -> String {
 
     let mut promoted_pk_col: Option<String> = None;
 
-    for part in &parts {
+    for (idx_i, part) in parts.iter().enumerate() {
         let trimmed = part.trim();
         if trimmed.is_empty() {
             continue;
         }
         let upper = trimmed.to_ascii_uppercase();
 
-        // Skip MySQL non-unique secondary index clauses inside CREATE TABLE
+        // Convert MySQL non-unique secondary index clauses inside CREATE TABLE into CREATE INDEX statements
         if upper.starts_with("KEY ")
             || upper.starts_with("INDEX ")
             || upper.starts_with("FULLTEXT ")
             || upper.starts_with("SPATIAL ")
         {
+            if !table_name.is_empty() && !upper.starts_with("FULLTEXT ") && !upper.starts_with("SPATIAL ") {
+                if let (Some(p1), Some(p2)) = (trimmed.find('('), trimmed.rfind(')')) {
+                    let prefix = trimmed[..p1].trim();
+                    let raw_key = prefix.split_whitespace().nth(1).unwrap_or("");
+                    let key_clean = unquote_ident(raw_key);
+                    let idx_name = if key_clean.is_empty() {
+                        format!("idx_{table_name}_{idx_i}")
+                    } else {
+                        format!("idx_{table_name}_{key_clean}")
+                    };
+                    let cols = strip_index_prefix_lengths(&trimmed[p1 + 1..p2]);
+                    secondary_indexes.push(format!(
+                        "CREATE INDEX IF NOT EXISTS {} ON {} ({cols})",
+                        quote_double(&idx_name),
+                        quote_double(&table_name)
+                    ));
+                }
+            }
             continue;
         }
 
-        // Convert `UNIQUE KEY idx_name (col)` / `UNIQUE INDEX idx_name (col)` -> `UNIQUE (col)`
+        // Convert `UNIQUE KEY idx_name (col(191))` / `UNIQUE INDEX idx_name (col)` -> `UNIQUE (col)`
         if upper.starts_with("UNIQUE KEY") || upper.starts_with("UNIQUE INDEX") {
             if let (Some(p1), Some(p2)) = (trimmed.find('('), trimmed.rfind(')')) {
-                translated_items.push(format!("UNIQUE ({})", &trimmed[p1 + 1..p2]));
+                let cols = strip_index_prefix_lengths(&trimmed[p1 + 1..p2]);
+                translated_items.push(format!("UNIQUE ({cols})"));
             }
             continue;
         }
 
         if upper.starts_with("PRIMARY KEY") {
-            // Defer: skip if we promoted a single-column AUTO_INCREMENT PK inline
-            translated_items.push(trimmed.to_string());
+            if let (Some(p1), Some(p2)) = (trimmed.find('('), trimmed.rfind(')')) {
+                let cols = strip_index_prefix_lengths(&trimmed[p1 + 1..p2]);
+                translated_items.push(format!("PRIMARY KEY ({cols})"));
+            } else {
+                translated_items.push(trimmed.to_string());
+            }
             continue;
         }
 
@@ -1699,7 +2270,7 @@ pub fn translate_create_table(sql: &str) -> String {
             || upper.starts_with("UNIQUE")
             || upper.starts_with("CHECK")
         {
-            translated_items.push(trimmed.to_string());
+            translated_items.push(strip_index_prefix_lengths(trimmed));
             continue;
         }
 
@@ -1722,7 +2293,13 @@ pub fn translate_create_table(sql: &str) -> String {
         translated_items.retain(|item| !item.to_ascii_uppercase().starts_with("PRIMARY KEY"));
     }
 
-    format!("{header} (\n  {}\n)", translated_items.join(",\n  "))
+    let create_sql = format!("{header} (\n  {}\n)", translated_items.join(",\n  "));
+    (create_sql, secondary_indexes)
+}
+
+#[allow(dead_code)]
+pub fn translate_create_table(sql: &str) -> String {
+    translate_create_table_with_indexes(sql).0
 }
 
 fn translate_column_def(raw: &str) -> String {
@@ -1740,16 +2317,15 @@ fn translate_column_def(raw: &str) -> String {
     }
 
     let mut cleaned_rest = rest.trim().to_string();
-    // Replace ENUM(...) with TEXT
+    // Replace ENUM(...) and SET(...) with TEXT
     cleaned_rest = replace_enum_with_text(&cleaned_rest);
+    cleaned_rest = replace_set_type_with_text(&cleaned_rest);
+    // Strip any CHARACTER SET <x> / CHARSET <x> / COLLATE <x>
+    cleaned_rest = strip_any_charset_collate(&cleaned_rest);
     // Remove MySQL-only keywords
     cleaned_rest = remove_ci_phrase(&cleaned_rest, "ON UPDATE CURRENT_TIMESTAMP");
     cleaned_rest = remove_ci_word(&cleaned_rest, "UNSIGNED");
     cleaned_rest = remove_ci_word(&cleaned_rest, "ZEROFILL");
-    cleaned_rest = remove_ci_phrase(&cleaned_rest, "CHARACTER SET UTF8MB4");
-    cleaned_rest = remove_ci_phrase(&cleaned_rest, "CHARACTER SET UTF8");
-    cleaned_rest = remove_ci_phrase(&cleaned_rest, "COLLATE UTF8MB4_GENERAL_CI");
-    cleaned_rest = remove_ci_phrase(&cleaned_rest, "COLLATE UTF8MB4_UNICODE_CI");
 
     format!("{} {}", quote_double(&col_name), cleaned_rest.trim())
 }
