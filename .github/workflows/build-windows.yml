@@ -48,6 +48,10 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Sync version from git tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: node scripts/sync-version.mjs "${{ github.ref_name }}"
+
       - name: Build Tauri Windows bundles
         env:
           NODE_OPTIONS: --max-old-space-size=4096

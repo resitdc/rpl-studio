@@ -1,0 +1,42 @@
+name: Sync Version from Tag
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'studio-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  sync-version:
+    name: Sync version files to main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sync version files from tag
+        run: node scripts/sync-version.mjs "${{ github.ref_name }}"
+
+      - name: Commit and push version sync if changed
+        run: |
+          if git diff --quiet package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock; then
+            echo "Version files already match ${{ github.ref_name }}."
+            exit 0
+          fi
+          APP_VERSION=$(node -p "require('./package.json').version")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git commit -m "bump app version to ${APP_VERSION}"
+          git push origin main
