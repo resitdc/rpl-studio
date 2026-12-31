@@ -253,6 +253,16 @@ describe('Embedded MySQL Server (Runtime Activation, Home Strip, Manager & DB Au
 
     render(<App />);
 
+    // Hidden while engine is SQLite
+    expect(
+      screen.queryByRole('button', { name: /Isi Otomatis MySQL Lokal/i }),
+    ).not.toBeInTheDocument();
+
+    // Switch engine to MySQL -> local MySQL banner appears
+    fireEvent.change(screen.getByLabelText('Engine Database'), {
+      target: { value: 'mysql' },
+    });
+
     await waitFor(() => {
       expect(
         screen.getByRole('button', { name: /Isi Otomatis MySQL Lokal/i }),

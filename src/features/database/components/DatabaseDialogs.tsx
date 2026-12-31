@@ -261,7 +261,38 @@ function ConnectionModalInner({
       }
     >
       <div className={styles.modalForm}>
-        {localMysql ? (
+        <div className={styles.formRow}>
+          <label className={styles.fieldLabel} htmlFor="db-conn-name">
+            Nama Koneksi
+          </label>
+          <input
+            id="db-conn-name"
+            type="text"
+            className={styles.textInput}
+            placeholder="Mis. Database Sekolah"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </div>
+
+        <div className={styles.formRow}>
+          <label className={styles.fieldLabel} htmlFor="db-engine-select">
+            Engine Database
+          </label>
+          <Select
+            id="db-engine-select"
+            size="sm"
+            fullWidth
+            value={engine}
+            onChange={(e) => handleEngineChange(e.target.value as DbEngine)}
+          >
+            <option value="sqlite">SQLITE</option>
+            <option value="mysql">MYSQL / MARIADB</option>
+            <option value="postgres">POSTGRESQL</option>
+          </Select>
+        </div>
+
+        {engine === 'mysql' && localMysql ? (
           <div className={styles.localMysqlBanner}>
             <div className={styles.localMysqlInfo}>
               <Database size={14} className={styles.localMysqlIcon} />
@@ -298,37 +329,6 @@ function ConnectionModalInner({
             </div>
           </div>
         ) : null}
-
-        <div className={styles.formRow}>
-          <label className={styles.fieldLabel} htmlFor="db-conn-name">
-            Nama Koneksi
-          </label>
-          <input
-            id="db-conn-name"
-            type="text"
-            className={styles.textInput}
-            placeholder="Mis. Database Sekolah"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </div>
-
-        <div className={styles.formRow}>
-          <label className={styles.fieldLabel} htmlFor="db-engine-select">
-            Engine Database
-          </label>
-          <Select
-            id="db-engine-select"
-            size="sm"
-            fullWidth
-            value={engine}
-            onChange={(e) => handleEngineChange(e.target.value as DbEngine)}
-          >
-            <option value="sqlite">SQLITE</option>
-            <option value="mysql">MYSQL / MARIADB</option>
-            <option value="postgres">POSTGRESQL</option>
-          </Select>
-        </div>
 
         {engine === 'sqlite' ? (
           <div className={styles.formRow}>
