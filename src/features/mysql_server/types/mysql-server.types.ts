@@ -1,3 +1,32 @@
+export interface MysqlGrant {
+  database: string;
+  table: string;
+  privileges: string[];
+  withGrantOption: boolean;
+}
+
+export interface MysqlUserInfo {
+  username: string;
+  host: string;
+  hasPassword: boolean;
+  isPrimaryAdmin: boolean;
+  grants: MysqlGrant[];
+}
+
+export interface MysqlCreateUserRequest {
+  username: string;
+  host: string;
+  password: string;
+  grants: MysqlGrant[];
+}
+
+export interface MysqlUpdateUserRequest {
+  username: string;
+  host: string;
+  password?: string | null;
+  grants?: MysqlGrant[] | null;
+}
+
 export interface MysqlQueryLogEntry {
   id: number;
   timestampMs: number;
@@ -22,6 +51,7 @@ export interface MysqlServerStatus {
   dataDir: string;
   version: string;
   databases: string[];
+  users: MysqlUserInfo[];
   activeConnections: number;
   portConflict: boolean;
   suggestedPort: number | null;

@@ -2,17 +2,22 @@ import { create } from 'zustand';
 import { isTauriRuntime } from '@/core/ipc';
 import {
   mysqlClearLogsIpc,
+  mysqlCreateUserIpc,
+  mysqlDeleteUserIpc,
   mysqlGetStatusIpc,
   mysqlRestartIpc,
   mysqlSetEnabledIpc,
   mysqlStartIpc,
   mysqlStopIpc,
   mysqlUpdateConfigIpc,
+  mysqlUpdateUserIpc,
 } from '../services/mysql-server-ipc';
 import type {
+  MysqlCreateUserRequest,
   MysqlQueryLogEntry,
   MysqlServerStatus,
   MysqlUpdateConfigRequest,
+  MysqlUpdateUserRequest,
 } from '../types/mysql-server.types';
 
 const MAX_LOGS = 100;
@@ -34,6 +39,9 @@ interface MysqlServerStoreState {
   restartServer: () => Promise<void>;
   toggleServer: () => Promise<void>;
   updateConfig: (req: MysqlUpdateConfigRequest) => Promise<boolean>;
+  createUser: (req: MysqlCreateUserRequest) => Promise<boolean>;
+  updateUser: (req: MysqlUpdateUserRequest) => Promise<boolean>;
+  deleteUser: (username: string, host: string) => Promise<boolean>;
   applySuggestedPort: () => Promise<void>;
   clearLogs: () => Promise<void>;
   applyStatusEvent: (status: MysqlServerStatus) => void;
@@ -181,6 +189,54 @@ export const useMysqlServerStore = create<MysqlServerStoreState>((set, get) => (
           ? `Konfigurasi disimpan & server dimulai ulang di port ${status.port}`
           : 'Konfigurasi MySQL Server disimpan',
       );
+      return true;
+    } catch (err) {
+      set({
+        isBusy: false,
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  },
+
+  createUser: async (req) => {
+    set({ isBusy: true, errorMessage: null });
+    try {
+      const status = await mysqlCreateUserIpc(req);
+      set({ status, isBusy: false });
+      get().showToast(`Pengguna '${req.username}'@'${req.host}' berhasil dibuat`);
+      return true;
+    } catch (err) {
+      set({
+        isBusy: false,
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  },
+
+  updateUser: async (req) => {
+    set({ isBusy: true, errorMessage: null });
+    try {
+      const status = await mysqlUpdateUserIpc(req);
+      set({ status, isBusy: false });
+      get().showToast(`Pengguna '${req.username}'@'${req.host}' diperbarui`);
+      return true;
+    } catch (err) {
+      set({
+        isBusy: false,
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  },
+
+  deleteUser: async (username, host) => {
+    set({ isBusy: true, errorMessage: null });
+    try {
+      const status = await mysqlDeleteUserIpc(username, host);
+      set({ status, isBusy: false });
+      get().showToast(`Pengguna '${username}'@'${host}' dihapus`);
       return true;
     } catch (err) {
       set({

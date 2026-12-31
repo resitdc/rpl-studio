@@ -1,9 +1,11 @@
 import { listen } from '@tauri-apps/api/event';
 import { invokeCommand, isTauriRuntime } from '@/core/ipc';
 import type {
+  MysqlCreateUserRequest,
   MysqlQueryLogEntry,
   MysqlServerStatus,
   MysqlUpdateConfigRequest,
+  MysqlUpdateUserRequest,
 } from '../types/mysql-server.types';
 
 export function mysqlGetStatusIpc(): Promise<MysqlServerStatus> {
@@ -40,6 +42,34 @@ export function mysqlUpdateConfigIpc(
 
 export function mysqlClearLogsIpc(): Promise<MysqlServerStatus> {
   return invokeCommand<MysqlServerStatus>('mysql_clear_logs');
+}
+
+export function mysqlCreateUserIpc(
+  request: MysqlCreateUserRequest,
+): Promise<MysqlServerStatus> {
+  return invokeCommand<MysqlServerStatus, { request: MysqlCreateUserRequest }>(
+    'mysql_create_user',
+    { request },
+  );
+}
+
+export function mysqlUpdateUserIpc(
+  request: MysqlUpdateUserRequest,
+): Promise<MysqlServerStatus> {
+  return invokeCommand<MysqlServerStatus, { request: MysqlUpdateUserRequest }>(
+    'mysql_update_user',
+    { request },
+  );
+}
+
+export function mysqlDeleteUserIpc(
+  username: string,
+  host: string,
+): Promise<MysqlServerStatus> {
+  return invokeCommand<MysqlServerStatus, { username: string; host: string }>(
+    'mysql_delete_user',
+    { username, host },
+  );
 }
 
 export async function listenMysqlStatusChangedIpc(

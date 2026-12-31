@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use crate::features::mysql_server::models::{MysqlQueryLogEntry, DEFAULT_MYSQL_VE
 use crate::features::mysql_server::sql_engine::{
     CellValue, ColumnMeta, ColumnType, QueryOutcome, SqlEngine,
 };
+use crate::features::mysql_server::users::UserStore;
 
 // MySQL capability flags
 const CLIENT_LONG_PASSWORD: u32 = 0x0000_0001;
@@ -66,15 +68,16 @@ const MYSQL_TYPE_VAR_STRING: u8 = 0xFD;
 const MYSQL_TYPE_STRING: u8 = 0xFE;
 
 pub type QueryLogCallback = Arc<dyn Fn(MysqlQueryLogEntry) + Send + Sync>;
+pub type UsersChangedCallback = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone)]
 pub struct ConnectionContext {
     pub data_dir: PathBuf,
-    pub expected_username: String,
-    pub expected_password: String,
+    pub user_store: Arc<UserStore>,
     pub active_connections: Arc<AtomicUsize>,
     pub log_seq: Arc<AtomicU64>,
     pub on_query_log: QueryLogCallback,
+    pub on_users_changed: UsersChangedCallback,
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +156,7 @@ pub fn sha1_digest(data: &[u8]) -> [u8; 20] {
     out
 }
 
+#[allow(dead_code)]
 pub fn mysql_native_password_token(password: &str, scramble: &[u8; 20]) -> Vec<u8> {
     if password.is_empty() {
         return Vec::new();
@@ -168,17 +172,6 @@ pub fn mysql_native_password_token(password: &str, scramble: &[u8; 20]) -> Vec<u
         out[i] = stage1[i] ^ stage3[i];
     }
     out
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }
 
 fn generate_scramble(conn_id: u32) -> [u8; 20] {
@@ -752,12 +745,19 @@ fn should_log_query(sql: &str) -> bool {
 
 pub async fn handle_client_connection(
     mut stream: TcpStream,
+    peer_addr: SocketAddr,
     conn_id: u32,
     ctx: ConnectionContext,
 ) {
     let _ = stream.set_nodelay(true);
     ctx.active_connections.fetch_add(1, Ordering::SeqCst);
     let _guard = ActiveConnectionGuard(Arc::clone(&ctx.active_connections));
+    let peer_ip = peer_addr.ip();
+    let peer_host_display = if peer_ip.is_loopback() {
+        "localhost".to_string()
+    } else {
+        peer_ip.to_string()
+    };
 
     let scramble = generate_scramble(conn_id);
     let mut seq: u8 = 0;
@@ -832,11 +832,18 @@ pub async fn handle_client_connection(
         String::new()
     };
 
+    // 3. Look up matching user account for `(username, peer_ip)`
+    let matched_account = ctx.user_store.find_matching_account(&username, peer_ip);
+
     // If client tried a different auth plugin (e.g., caching_sha2_password) while a password is set,
     // ask it to switch to mysql_native_password cleanly.
+    let needs_plugin_switch = matched_account
+        .as_ref()
+        .map(|acc| !acc.password_hash.is_empty())
+        .unwrap_or(false);
     if !client_plugin.is_empty()
         && client_plugin != "mysql_native_password"
-        && !ctx.expected_password.is_empty()
+        && needs_plugin_switch
     {
         let mut switch_pkt = Vec::with_capacity(48);
         switch_pkt.push(0xFE);
@@ -853,19 +860,14 @@ pub async fn handle_client_connection(
         auth_response = switch_resp;
     }
 
-    // 3. Verify credentials
-    let expected_token = mysql_native_password_token(&ctx.expected_password, &scramble);
-    let user_ok = username == ctx.expected_username;
-    let pass_ok = if ctx.expected_password.is_empty() {
-        auth_response.is_empty()
-    } else {
-        constant_time_eq(&auth_response, &expected_token)
-    };
-
-    if !user_ok || !pass_ok {
+    // Verify credentials against matched account
+    let Some(account) = matched_account.filter(|acc| {
+        UserStore::verify_auth_token(&acc.password_hash, &scramble, &auth_response)
+    }) else {
         let msg = format!(
-            "Access denied for user '{}'@'localhost' (using password: {})",
+            "Access denied for user '{}'@'{}' (using password: {})",
             username,
+            peer_host_display,
             if auth_response.is_empty() { "NO" } else { "YES" }
         );
         let _ = write_packet(
@@ -875,9 +877,17 @@ pub async fn handle_client_connection(
         )
         .await;
         return;
-    }
+    };
 
-    let mut engine = SqlEngine::new(ctx.data_dir.clone(), username.clone(), conn_id);
+    let mut engine = SqlEngine::new(
+        ctx.data_dir.clone(),
+        account.username,
+        account.host,
+        peer_host_display,
+        conn_id,
+        Arc::clone(&ctx.user_store),
+        Arc::clone(&ctx.on_users_changed),
+    );
     if let Some(ref db_name) = initial_db {
         if let Err((code, state, msg)) = engine.select_database(db_name) {
             let _ = write_packet(

@@ -24,6 +24,22 @@ function makeStatus(overrides: Partial<MysqlServerStatus> = {}): MysqlServerStat
     dataDir: '/tmp/mysql_data',
     version: '8.0.36-RPLStudio-Lite',
     databases: ['rpl_studio'],
+    users: [
+      {
+        username: 'root',
+        host: '%',
+        hasPassword: false,
+        isPrimaryAdmin: true,
+        grants: [
+          {
+            database: '*',
+            table: '*',
+            privileges: ['ALL PRIVILEGES'],
+            withGrantOption: true,
+          },
+        ],
+      },
+    ],
     activeConnections: 0,
     portConflict: false,
     suggestedPort: null,
@@ -326,5 +342,101 @@ describe('Embedded MySQL Server (Runtime Activation, Home Strip, Manager & DB Au
     await waitFor(() => {
       expect(screen.getByText('192.168.1.42:3307')).toBeInTheDocument();
     });
+  });
+
+  it('creates, edits, and deletes MySQL users with privilege presets from the Manager UI', async () => {
+    const initialStatus = makeStatus({
+      enabled: true,
+      running: true,
+      databases: ['db_kelas', 'rpl_studio'],
+    });
+    const afterCreateStatus = makeStatus({
+      enabled: true,
+      running: true,
+      databases: ['db_kelas', 'rpl_studio'],
+      users: [
+        ...initialStatus.users,
+        {
+          username: 'siswa1',
+          host: 'localhost',
+          hasPassword: true,
+          isPrimaryAdmin: false,
+          grants: [
+            {
+              database: 'db_kelas',
+              table: '*',
+              privileges: ['SELECT'],
+              withGrantOption: false,
+            },
+          ],
+        },
+      ],
+    });
+    const afterDeleteStatus = initialStatus;
+
+    useMysqlServerStore.setState({ status: initialStatus });
+    vi.spyOn(mysqlIpc, 'mysqlGetStatusIpc').mockResolvedValue(initialStatus);
+    const createSpy = vi
+      .spyOn(mysqlIpc, 'mysqlCreateUserIpc')
+      .mockResolvedValue(afterCreateStatus);
+    const deleteSpy = vi
+      .spyOn(mysqlIpc, 'mysqlDeleteUserIpc')
+      .mockResolvedValue(afterDeleteStatus);
+
+    render(<App />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Kelola' }));
+    });
+
+    // Primary admin rendered with Admin Utama badge
+    expect(await screen.findByText('Admin Utama')).toBeInTheDocument();
+
+    // Open Add User modal
+    fireEvent.click(screen.getByRole('button', { name: 'Tambah Pengguna' }));
+    expect(screen.getByRole('dialog', { name: 'Tambah Pengguna MySQL' })).toBeInTheDocument();
+
+    // Fill username, pick localhost preset, enter password, apply Read-Only preset
+    fireEvent.change(screen.getByLabelText('Username', { selector: '#mysql-user-name' }), {
+      target: { value: 'siswa1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lokal (localhost)' }));
+    fireEvent.change(screen.getByLabelText('Password', { selector: '#mysql-user-password' }), {
+      target: { value: 'rahasia' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preset: Read-Only' }));
+
+    // Live SQL preview reflects user + grant
+    expect(screen.getByText(/CREATE USER 'siswa1'@'localhost'/i)).toBeInTheDocument();
+    expect(screen.getByText(/GRANT SELECT ON `db_kelas`\.\* TO 'siswa1'@'localhost'/i)).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Buat Pengguna' }));
+    });
+
+    expect(createSpy).toHaveBeenCalledWith({
+      username: 'siswa1',
+      host: 'localhost',
+      password: 'rahasia',
+      grants: [
+        {
+          database: 'db_kelas',
+          table: '*',
+          privileges: ['SELECT'],
+          withGrantOption: false,
+        },
+      ],
+    });
+
+    // Newly created user appears in list
+    expect(await screen.findByText("'siswa1'@'localhost'")).toBeInTheDocument();
+
+    // Delete user with 2-step confirmation
+    fireEvent.click(screen.getByLabelText('Hapus pengguna siswa1@localhost'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Hapus' }));
+    });
+
+    expect(deleteSpy).toHaveBeenCalledWith('siswa1', 'localhost');
   });
 });

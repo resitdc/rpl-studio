@@ -21,6 +21,7 @@ import { Button, ToggleSwitch } from '@/components/ui';
 import { cn } from '@/utils/cn';
 import { useMysqlServerStore } from '../store/mysql-server-store';
 import type { MysqlServerStatus } from '../types/mysql-server.types';
+import { MysqlUsersSection } from './MysqlUsersSection';
 import styles from './MysqlServerScreen.module.scss';
 
 function formatLogTime(ts: number): string {
@@ -233,6 +234,9 @@ export function MysqlServerScreen({ onBack }: { onBack?: () => void }) {
   const stopServer = useMysqlServerStore((s) => s.stopServer);
   const restartServer = useMysqlServerStore((s) => s.restartServer);
   const updateConfig = useMysqlServerStore((s) => s.updateConfig);
+  const createUser = useMysqlServerStore((s) => s.createUser);
+  const updateUser = useMysqlServerStore((s) => s.updateUser);
+  const deleteUser = useMysqlServerStore((s) => s.deleteUser);
   const applySuggestedPort = useMysqlServerStore((s) => s.applySuggestedPort);
   const clearLogs = useMysqlServerStore((s) => s.clearLogs);
   const showToast = useMysqlServerStore((s) => s.showToast);
@@ -462,7 +466,17 @@ export function MysqlServerScreen({ onBack }: { onBack?: () => void }) {
                 />
               </section>
 
-              {/* 3. Live Query Log Card */}
+              {/* 3. Multi-User & Privileges Card */}
+              <MysqlUsersSection
+                users={status.users ?? []}
+                databases={status.databases}
+                isBusy={isBusy}
+                onCreateUser={createUser}
+                onUpdateUser={updateUser}
+                onDeleteUser={deleteUser}
+              />
+
+              {/* 4. Live Query Log Card */}
               <section className={styles.card} aria-label="Live Query Log">
                 <div className={styles.cardHeaderRow}>
                   <div className={styles.logTitleGroup}>

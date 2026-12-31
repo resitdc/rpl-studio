@@ -75,6 +75,52 @@ pub struct MysqlQueryLogEntry {
     pub rows_affected: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MysqlGrant {
+    pub database: String,
+    pub table: String,
+    pub privileges: Vec<String>,
+    #[serde(default)]
+    pub with_grant_option: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MysqlUserInfo {
+    pub username: String,
+    pub host: String,
+    pub has_password: bool,
+    pub is_primary_admin: bool,
+    pub grants: Vec<MysqlGrant>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MysqlCreateUserRequest {
+    pub username: String,
+    #[serde(default = "default_user_host")]
+    pub host: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub grants: Vec<MysqlGrant>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MysqlUpdateUserRequest {
+    pub username: String,
+    pub host: String,
+    /// `None` = keep existing password, `Some("")` = clear password, `Some(pw)` = set new password
+    pub password: Option<String>,
+    pub grants: Option<Vec<MysqlGrant>>,
+}
+
+fn default_user_host() -> String {
+    "%".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MysqlServerStatus {
@@ -90,6 +136,7 @@ pub struct MysqlServerStatus {
     pub data_dir: String,
     pub version: String,
     pub databases: Vec<String>,
+    pub users: Vec<MysqlUserInfo>,
     pub active_connections: usize,
     pub port_conflict: bool,
     pub suggested_port: Option<u16>,

@@ -20,6 +20,8 @@ use crate::features::mysql_server::mysql_compat::{
     strip_any_charset_collate, strip_index_prefix_lengths, strip_select_hints,
     strip_select_locking_clauses,
 };
+use crate::features::mysql_server::protocol::UsersChangedCallback;
+use crate::features::mysql_server::users::{try_parse_dcl, DclCommand, RequiredPrivilege, UserStore};
 
 pub const DEFAULT_STARTER_DB: &str = "rpl_studio";
 
@@ -115,7 +117,11 @@ pub fn ensure_default_database(data_dir: &Path) {
 pub struct SqlEngine {
     data_dir: PathBuf,
     username: String,
+    account_host: String,
+    peer_host: String,
     conn_id: u32,
+    user_store: Arc<UserStore>,
+    on_users_changed: UsersChangedCallback,
     current_db: Option<String>,
     sqlite_conn: Option<SqliteConn>,
     last_insert_id: u64,
@@ -124,16 +130,107 @@ pub struct SqlEngine {
 }
 
 impl SqlEngine {
-    pub fn new(data_dir: PathBuf, username: String, conn_id: u32) -> Self {
+    pub fn new(
+        data_dir: PathBuf,
+        username: String,
+        account_host: String,
+        peer_host: String,
+        conn_id: u32,
+        user_store: Arc<UserStore>,
+        on_users_changed: UsersChangedCallback,
+    ) -> Self {
         Self {
             data_dir,
             username,
+            account_host,
+            peer_host,
             conn_id,
+            user_store,
+            on_users_changed,
             current_db: None,
             sqlite_conn: None,
             last_insert_id: 0,
             last_found_rows: Arc::new(Mutex::new(0)),
             last_row_count: 0,
+        }
+    }
+
+    fn has_priv(&self, db: Option<&str>, table: Option<&str>, req: RequiredPrivilege) -> bool {
+        self.user_store
+            .has_privilege(&self.username, &self.account_host, db, table, req)
+    }
+
+    fn require_db_access(&self, db: &str) -> Result<(), SqlErr> {
+        if db.eq_ignore_ascii_case("information_schema") {
+            return Ok(());
+        }
+        if self.has_priv(Some(db), None, RequiredPrivilege::AnyAccess) {
+            Ok(())
+        } else {
+            Err((
+                1044,
+                "42000",
+                format!(
+                    "Access denied for user '{}'@'{}' to database '{db}'",
+                    self.username, self.peer_host
+                ),
+            ))
+        }
+    }
+
+    fn require_privilege(
+        &self,
+        db: Option<&str>,
+        table: Option<&str>,
+        req: RequiredPrivilege,
+    ) -> Result<(), SqlErr> {
+        if self.has_priv(db, table, req) {
+            return Ok(());
+        }
+        match req {
+            RequiredPrivilege::CreateUser | RequiredPrivilege::GrantOption => Err((
+                1227,
+                "42000",
+                format!(
+                    "Access denied; you need (at least one of) the {} privilege(s) for this operation",
+                    req.as_str()
+                ),
+            )),
+            RequiredPrivilege::AnyAccess => Err((
+                1044,
+                "42000",
+                format!(
+                    "Access denied for user '{}'@'{}' to database '{}'",
+                    self.username,
+                    self.peer_host,
+                    db.unwrap_or("")
+                ),
+            )),
+            other => {
+                if let Some(tbl) = table {
+                    Err((
+                        1142,
+                        "42000",
+                        format!(
+                            "{} command denied to user '{}'@'{}' for table '{tbl}'",
+                            other.as_str(),
+                            self.username,
+                            self.peer_host
+                        ),
+                    ))
+                } else {
+                    Err((
+                        1044,
+                        "42000",
+                        format!(
+                            "Access denied for user '{}'@'{}' to database '{}'",
+                            self.username,
+                            self.peer_host,
+                            db.unwrap_or("*")
+                        ),
+                    ))
+                }
+            }
         }
     }
 
@@ -173,6 +270,7 @@ impl SqlEngine {
             self.sqlite_conn = None;
             return Ok(());
         }
+        self.require_db_access(&db)?;
         let conn = self.open_sqlite_for(&db)?;
         self.current_db = Some(db);
         self.sqlite_conn = Some(conn);
@@ -230,6 +328,26 @@ impl SqlEngine {
 
         let upper = cleaned.to_ascii_uppercase();
 
+        // 0. SQL DCL: CREATE USER, ALTER USER, SET PASSWORD, DROP USER, RENAME USER, GRANT, REVOKE, SHOW GRANTS
+        if upper.starts_with("CREATE USER")
+            || upper.starts_with("ALTER USER")
+            || upper.starts_with("SET PASSWORD")
+            || upper.starts_with("DROP USER")
+            || upper.starts_with("RENAME USER")
+            || upper.starts_with("GRANT ")
+            || upper.starts_with("REVOKE ")
+            || upper.starts_with("SHOW GRANTS")
+        {
+            if let Some(dcl) = try_parse_dcl(cleaned)? {
+                return self.handle_dcl_command(dcl);
+            }
+        }
+
+        // 0b. Virtual `mysql.user` table queries (e.g. `SELECT User, Host FROM mysql.user`)
+        if upper.starts_with("SELECT ") && upper.contains("MYSQL.USER") {
+            return self.handle_mysql_user_select(cleaned);
+        }
+
         // 1. Session SET / LOCK / FLUSH / maintenance commands
         if upper.starts_with("SET ")
             || upper.starts_with("LOCK TABLES")
@@ -260,6 +378,7 @@ impl SqlEngine {
             let dbs = list_databases_in_dir(&self.data_dir);
             let rows = dbs
                 .into_iter()
+                .filter(|d| self.has_priv(Some(d), None, RequiredPrivilege::AnyAccess))
                 .map(|d| vec![CellValue::Text(d)])
                 .collect();
             return Ok(QueryOutcome::ResultSet {
@@ -339,6 +458,12 @@ impl SqlEngine {
                 target
             };
             let tbl_clean = unquote_ident(tbl);
+            let db_snap = self.current_db.clone();
+            if !self.has_priv(db_snap.as_deref(), Some(&tbl_clean), RequiredPrivilege::Drop)
+                && !self.has_priv(db_snap.as_deref(), Some(&tbl_clean), RequiredPrivilege::Delete)
+            {
+                self.require_privilege(db_snap.as_deref(), Some(&tbl_clean), RequiredPrivilege::Drop)?;
+            }
             let conn = self.ensure_conn()?;
             let affected = conn
                 .execute(&format!("DELETE FROM {}", quote_double(&tbl_clean)), [])
@@ -355,6 +480,12 @@ impl SqlEngine {
 
         // 9. CREATE TABLE translation (including secondary indexes from KEY/INDEX clauses)
         if upper.starts_with("CREATE TABLE") || upper.starts_with("CREATE TEMPORARY TABLE") {
+            let target_tbl = extract_ddl_table_name(cleaned);
+            self.require_privilege(
+                self.current_db.as_deref(),
+                target_tbl.as_deref(),
+                RequiredPrivilege::Create,
+            )?;
             let (translated_table, index_stmts) = translate_create_table_with_indexes(cleaned);
             let conn = self.ensure_conn()?;
             conn.execute_batch(&translated_table).map_err(map_sqlite_err)?;
@@ -370,6 +501,12 @@ impl SqlEngine {
         // 9b. DROP TEMPORARY TABLE -> DROP TABLE
         if upper.starts_with("DROP TEMPORARY TABLE") {
             let rewritten = format!("DROP TABLE{}", &cleaned[20..]);
+            let target_tbl = extract_ddl_table_name(&rewritten);
+            self.require_privilege(
+                self.current_db.as_deref(),
+                target_tbl.as_deref(),
+                RequiredPrivilege::Drop,
+            )?;
             let conn = self.ensure_conn()?;
             conn.execute_batch(&rewritten).map_err(map_sqlite_err)?;
             return Ok(QueryOutcome::Affected {
@@ -380,6 +517,12 @@ impl SqlEngine {
 
         // 9c. CREATE [UNIQUE] INDEX with prefix lengths like `(191)`
         if upper.starts_with("CREATE INDEX ") || upper.starts_with("CREATE UNIQUE INDEX ") {
+            let target_tbl = extract_create_index_table_name(cleaned);
+            self.require_privilege(
+                self.current_db.as_deref(),
+                target_tbl.as_deref(),
+                RequiredPrivilege::Index,
+            )?;
             let rewritten = strip_index_prefix_lengths(cleaned);
             let conn = self.ensure_conn()?;
             conn.execute_batch(&rewritten).map_err(map_sqlite_err)?;
@@ -391,8 +534,17 @@ impl SqlEngine {
 
         // 10. ALTER TABLE (supports CHANGE/MODIFY/ADD/DROP COLUMN, ADD/DROP INDEX, CONVERT/ENGINE no-ops)
         if upper.starts_with("ALTER TABLE ") {
+            let target_tbl = extract_ddl_table_name(cleaned);
+            self.require_privilege(
+                self.current_db.as_deref(),
+                target_tbl.as_deref(),
+                RequiredPrivilege::Alter,
+            )?;
             return self.handle_alter_table(cleaned);
         }
+
+        // 10b. Enforce DML / generic DDL privileges before running on SQLite
+        self.enforce_sql_privileges(cleaned, &upper)?;
 
         // 11. Standard SQL execution on active database (or in-memory fallback for pure SELECT expressions)
         let is_result_query = upper.starts_with("SELECT")
@@ -490,6 +642,7 @@ impl SqlEngine {
             return Err((1064, "42000", "You have an error in your SQL syntax near 'CREATE DATABASE'".into()));
         };
         let db = sanitize_db_name(raw_name)?;
+        self.require_privilege(Some(&db), None, RequiredPrivilege::Create)?;
         let path = self.db_file_path(&db);
         if path.exists() {
             if if_not_exists {
@@ -528,6 +681,7 @@ impl SqlEngine {
             return Err((1064, "42000", "You have an error in your SQL syntax near 'DROP DATABASE'".into()));
         };
         let db = sanitize_db_name(raw_name)?;
+        self.require_privilege(Some(&db), None, RequiredPrivilege::Drop)?;
         let path = self.db_file_path(&db);
         if !path.exists() {
             if if_exists {
@@ -564,6 +718,7 @@ impl SqlEngine {
                 .ok_or_else(|| (1046, "3D000", "No database selected".to_string()))?;
 
             let db_clean = sanitize_db_name(&target_db)?;
+            self.require_db_access(&db_clean)?;
             let conn = self.open_sqlite_for(&db_clean)?;
             let mut stmt = conn
                 .prepare(
@@ -580,6 +735,9 @@ impl SqlEngine {
                 })
                 .map_err(map_sqlite_err)?;
             for item in iter.flatten() {
+                if !self.has_priv(Some(&db_clean), Some(&item.0), RequiredPrivilege::AnyAccess) {
+                    continue;
+                }
                 if let Some(ref pat) = like_pattern {
                     if !sql_like_match(&item.0, pat) {
                         continue;
@@ -639,6 +797,11 @@ impl SqlEngine {
         if upper.starts_with("SHOW CREATE TABLE") {
             let tbl_raw = sql[17..].trim();
             let tbl = unquote_ident(tbl_raw);
+            self.require_privilege(
+                self.current_db.as_deref(),
+                Some(&tbl),
+                RequiredPrivilege::AnyAccess,
+            )?;
             let conn = self.ensure_conn()?;
             let create_sql: String = conn
                 .query_row(
@@ -744,6 +907,7 @@ impl SqlEngine {
                 .or_else(|| self.current_db.clone())
                 .ok_or_else(|| (1046, "3D000", "No database selected".to_string()))?;
             let db_clean = sanitize_db_name(&db_clean)?;
+            self.require_db_access(&db_clean)?;
             let conn = self.open_sqlite_for(&db_clean)?;
             let mut stmt = conn
                 .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -752,6 +916,7 @@ impl SqlEngine {
                 .query_map([], |r| r.get::<_, String>(0))
                 .map_err(map_sqlite_err)?
                 .flatten()
+                .filter(|n| self.has_priv(Some(&db_clean), Some(n), RequiredPrivilege::AnyAccess))
                 .filter(|n| match &like_pattern {
                     Some(pat) => sql_like_match(n, pat),
                     None => true,
@@ -985,6 +1150,7 @@ impl SqlEngine {
             (sanitize_db_name(&db)?, unquote_ident(raw_table))
         };
 
+        self.require_privilege(Some(&db_name), Some(&table_name), RequiredPrivilege::AnyAccess)?;
         let conn = self.open_sqlite_for(&db_name)?;
         let create_sql: String = conn
             .query_row(
@@ -1107,6 +1273,7 @@ impl SqlEngine {
             let dbs = list_databases_in_dir(&self.data_dir);
             let rows = dbs
                 .into_iter()
+                .filter(|d| self.has_priv(Some(d), None, RequiredPrivilege::AnyAccess))
                 .map(|d| vec![CellValue::Text(d)])
                 .collect();
             return Ok(Some(QueryOutcome::ResultSet {
@@ -1134,6 +1301,9 @@ impl SqlEngine {
             };
             let mut rows = Vec::new();
             for db in target_dbs {
+                if !self.has_priv(Some(&db), None, RequiredPrivilege::AnyAccess) {
+                    continue;
+                }
                 if let Ok(conn) = self.open_sqlite_for(&db) {
                     if let Ok(mut stmt) = conn.prepare(
                         "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -1142,6 +1312,9 @@ impl SqlEngine {
                             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                         }) {
                             for (name, kind) in iter.flatten() {
+                                if !self.has_priv(Some(&db), Some(&name), RequiredPrivilege::AnyAccess) {
+                                    continue;
+                                }
                                 if let Some(ref eq_name) = filter_name_eq {
                                     if !name.eq_ignore_ascii_case(eq_name) {
                                         continue;
@@ -1350,13 +1523,28 @@ impl SqlEngine {
                 rows: vec![vec![CellValue::Text("REPEATABLE-READ".into())]],
             });
         }
-        if upper_expr.starts_with("USER()") || upper_expr.starts_with("CURRENT_USER()") {
+        if upper_expr.starts_with("CURRENT_USER()") || upper_expr == "CURRENT_USER" {
             return Some(QueryOutcome::ResultSet {
                 columns: vec![ColumnMeta {
                     name: expr_part.to_string(),
                     col_type: ColumnType::Text,
                 }],
-                rows: vec![vec![CellValue::Text(format!("{}@localhost", self.username))]],
+                rows: vec![vec![CellValue::Text(format!(
+                    "{}@{}",
+                    self.username, self.account_host
+                ))]],
+            });
+        }
+        if upper_expr.starts_with("USER()") {
+            return Some(QueryOutcome::ResultSet {
+                columns: vec![ColumnMeta {
+                    name: expr_part.to_string(),
+                    col_type: ColumnType::Text,
+                }],
+                rows: vec![vec![CellValue::Text(format!(
+                    "{}@{}",
+                    self.username, self.peer_host
+                ))]],
             });
         }
         if upper_expr.starts_with("CONNECTION_ID()") {
@@ -1399,6 +1587,324 @@ impl SqlEngine {
             });
         }
         None
+    }
+
+    fn handle_dcl_command(&mut self, cmd: DclCommand) -> Result<QueryOutcome, SqlErr> {
+        match cmd {
+            DclCommand::CreateUser {
+                if_not_exists,
+                username,
+                host,
+                password,
+            } => {
+                self.require_privilege(None, None, RequiredPrivilege::CreateUser)?;
+                self.user_store
+                    .create_user(&username, &host, &password, Vec::new(), if_not_exists)?;
+                (self.on_users_changed)();
+                Ok(QueryOutcome::Affected {
+                    rows_affected: 0,
+                    last_insert_id: 0,
+                })
+            }
+            DclCommand::AlterUser {
+                if_exists,
+                username,
+                host,
+                password,
+            } => {
+                let is_self = username == self.username
+                    && host.eq_ignore_ascii_case(&self.account_host);
+                if !is_self {
+                    self.require_privilege(None, None, RequiredPrivilege::CreateUser)?;
+                }
+                self.user_store
+                    .alter_user_password(&username, &host, &password, if_exists)?;
+                (self.on_users_changed)();
+                Ok(QueryOutcome::Affected {
+                    rows_affected: 0,
+                    last_insert_id: 0,
+                })
+            }
+            DclCommand::SetPassword { target, password } => {
+                let (username, host) = match target {
+                    Some((u, h)) => {
+                        let is_self = u == self.username
+                            && h.eq_ignore_ascii_case(&self.account_host);
+                        if !is_self {
+                            self.require_privilege(None, None, RequiredPrivilege::CreateUser)?;
+                        }
+                        (u, h)
+                    }
+                    None => (self.username.clone(), self.account_host.clone()),
+                };
+                self.user_store
+                    .alter_user_password(&username, &host, &password, false)?;
+                (self.on_users_changed)();
+                Ok(QueryOutcome::Affected {
+                    rows_affected: 0,
+                    last_insert_id: 0,
+                })
+            }
+            DclCommand::DropUser { if_exists, users } => {
+                self.require_privilege(None, None, RequiredPrivilege::CreateUser)?;
+                for (u, h) in users {
+                    self.user_store.drop_user(&u, &h, if_exists)?;
+                }
+                (self.on_users_changed)();
+                Ok(QueryOutcome::Affected {
+                    rows_affected: 0,
+                    last_insert_id: 0,
+                })
+            }
+            DclCommand::RenameUser {
+                old_user,
+                old_host,
+                new_user,
+                new_host,
+            } => {
+                self.require_privilege(None, None, RequiredPrivilege::CreateUser)?;
+                self.user_store
+                    .rename_user(&old_user, &old_host, &new_user, &new_host)?;
+                (self.on_users_changed)();
+                Ok(QueryOutcome::Affected {
+                    rows_affected: 0,
+                    last_insert_id: 0,
+                })
+            }
+            DclCommand::Grant {
+                privileges,
+                database,
+                table,
+                username,
+                host,
+                identified_by,
+                with_grant_option,
+            } => {
+                let scope_db = if database == "*" {
+                    None
+                } else {
+                    Some(database.as_str())
+                };
+                let scope_tbl = if table == "*" {
+                    None
+                } else {
+                    Some(table.as_str())
+                };
+                if !self.user_store.is_admin(&self.username, &self.account_host) {
+                    self.require_privilege(scope_db, scope_tbl, RequiredPrivilege::GrantOption)?;
+                }
+                self.user_store.grant_privileges(
+                    &username,
+                    &host,
+                    &database,
+                    &table,
+                    &privileges,
+                    with_grant_option,
+                    identified_by.as_deref(),
+                )?;
+                (self.on_users_changed)();
+                Ok(QueryOutcome::Affected {
+                    rows_affected: 0,
+                    last_insert_id: 0,
+                })
+            }
+            DclCommand::Revoke {
+                privileges,
+                database,
+                table,
+                username,
+                host,
+                all_scopes,
+            } => {
+                let scope_db = if database == "*" {
+                    None
+                } else {
+                    Some(database.as_str())
+                };
+                let scope_tbl = if table == "*" {
+                    None
+                } else {
+                    Some(table.as_str())
+                };
+                if !self.user_store.is_admin(&self.username, &self.account_host) {
+                    self.require_privilege(scope_db, scope_tbl, RequiredPrivilege::GrantOption)?;
+                }
+                self.user_store.revoke_privileges(
+                    &username,
+                    &host,
+                    &database,
+                    &table,
+                    &privileges,
+                    all_scopes,
+                )?;
+                (self.on_users_changed)();
+                Ok(QueryOutcome::Affected {
+                    rows_affected: 0,
+                    last_insert_id: 0,
+                })
+            }
+            DclCommand::ShowGrants { target } => {
+                let (target_user, target_host) = match target {
+                    Some((u, h)) => {
+                        let is_self = u == self.username
+                            && h.eq_ignore_ascii_case(&self.account_host);
+                        if !is_self
+                            && !self.user_store.is_admin(&self.username, &self.account_host)
+                            && !self.has_priv(None, None, RequiredPrivilege::CreateUser)
+                        {
+                            return Err((
+                                1142,
+                                "42000",
+                                format!(
+                                    "SELECT command denied to user '{}'@'{}' for table 'user'",
+                                    self.username, self.peer_host
+                                ),
+                            ));
+                        }
+                        if self.user_store.user_exists(&u, &h) {
+                            (u, h)
+                        } else if h == "%" {
+                            self.user_store
+                                .find_user_by_name_any_host(&u)
+                                .unwrap_or((u, h))
+                        } else {
+                            (u, h)
+                        }
+                    }
+                    None => (self.username.clone(), self.account_host.clone()),
+                };
+                let grants = self
+                    .user_store
+                    .format_grants_for(&target_user, &target_host)?;
+                let rows = grants
+                    .into_iter()
+                    .map(|line| vec![CellValue::Text(line)])
+                    .collect();
+                Ok(QueryOutcome::ResultSet {
+                    columns: vec![ColumnMeta {
+                        name: format!("Grants for {target_user}@{target_host}"),
+                        col_type: ColumnType::Text,
+                    }],
+                    rows,
+                })
+            }
+        }
+    }
+
+    fn handle_mysql_user_select(&self, _sql: &str) -> Result<QueryOutcome, SqlErr> {
+        if !self.user_store.is_admin(&self.username, &self.account_host)
+            && !self.has_priv(Some("mysql"), Some("user"), RequiredPrivilege::Select)
+        {
+            return Err((
+                1142,
+                "42000",
+                format!(
+                    "SELECT command denied to user '{}'@'{}' for table 'user'",
+                    self.username, self.peer_host
+                ),
+            ));
+        }
+        let users = self.user_store.list_users();
+        let rows = users
+            .into_iter()
+            .map(|u| {
+                vec![
+                    CellValue::Text(u.username),
+                    CellValue::Text(u.host),
+                    CellValue::Text("mysql_native_password".into()),
+                    CellValue::Text(if u.has_password { "YES" } else { "NO" }.into()),
+                ]
+            })
+            .collect();
+        Ok(QueryOutcome::ResultSet {
+            columns: vec![
+                ColumnMeta {
+                    name: "User".into(),
+                    col_type: ColumnType::Text,
+                },
+                ColumnMeta {
+                    name: "Host".into(),
+                    col_type: ColumnType::Text,
+                },
+                ColumnMeta {
+                    name: "plugin".into(),
+                    col_type: ColumnType::Text,
+                },
+                ColumnMeta {
+                    name: "has_password".into(),
+                    col_type: ColumnType::Text,
+                },
+            ],
+            rows,
+        })
+    }
+
+    fn enforce_sql_privileges(&self, sql: &str, upper: &str) -> Result<(), SqlErr> {
+        if self.user_store.is_admin(&self.username, &self.account_host) {
+            return Ok(());
+        }
+        let db = self.current_db.as_deref();
+
+        if upper.starts_with("SELECT") || upper.starts_with("WITH") {
+            let tables = extract_select_table_names(sql);
+            for tbl in tables {
+                let (t_db, t_name) = split_qualified_table(&tbl, db);
+                self.require_privilege(t_db.as_deref(), Some(&t_name), RequiredPrivilege::Select)?;
+            }
+            return Ok(());
+        }
+
+        if upper.starts_with("INSERT") || upper.starts_with("REPLACE") {
+            let tbl = extract_insert_table_name(sql).or_else(|| extract_dml_table_name(sql, "INTO"));
+            if let Some(t) = tbl {
+                let (t_db, t_name) = split_qualified_table(&t, db);
+                self.require_privilege(t_db.as_deref(), Some(&t_name), RequiredPrivilege::Insert)?;
+            } else {
+                self.require_privilege(db, None, RequiredPrivilege::Insert)?;
+            }
+            return Ok(());
+        }
+
+        if upper.starts_with("UPDATE") {
+            let tbl = extract_update_table_name(sql);
+            if let Some(t) = tbl {
+                let (t_db, t_name) = split_qualified_table(&t, db);
+                self.require_privilege(t_db.as_deref(), Some(&t_name), RequiredPrivilege::Update)?;
+            } else {
+                self.require_privilege(db, None, RequiredPrivilege::Update)?;
+            }
+            return Ok(());
+        }
+
+        if upper.starts_with("DELETE") {
+            let tbl = extract_dml_table_name(sql, "FROM");
+            if let Some(t) = tbl {
+                let (t_db, t_name) = split_qualified_table(&t, db);
+                self.require_privilege(t_db.as_deref(), Some(&t_name), RequiredPrivilege::Delete)?;
+            } else {
+                self.require_privilege(db, None, RequiredPrivilege::Delete)?;
+            }
+            return Ok(());
+        }
+
+        if upper.starts_with("DROP TABLE") || upper.starts_with("DROP VIEW") {
+            let tbl = extract_ddl_table_name(sql);
+            self.require_privilege(db, tbl.as_deref(), RequiredPrivilege::Drop)?;
+            return Ok(());
+        }
+
+        if upper.starts_with("CREATE VIEW") {
+            let tbl = extract_ddl_table_name(sql);
+            self.require_privilege(db, tbl.as_deref(), RequiredPrivilege::Create)?;
+            return Ok(());
+        }
+
+        if upper.starts_with("DROP INDEX") {
+            self.require_privilege(db, None, RequiredPrivilege::Index)?;
+            return Ok(());
+        }
+
+        Ok(())
     }
 
     fn handle_alter_table(&mut self, sql: &str) -> Result<QueryOutcome, SqlErr> {
@@ -2542,4 +3048,195 @@ fn map_sqlite_err(err: rusqlite::Error) -> SqlErr {
     } else {
         (1064, "42000", msg)
     }
+}
+
+fn split_qualified_table(raw: &str, default_db: Option<&str>) -> (Option<String>, String) {
+    if let Some((left, right)) = raw.split_once('.') {
+        (
+            Some(unquote_ident(left)),
+            unquote_ident(right),
+        )
+    } else {
+        (default_db.map(|s| s.to_string()), unquote_ident(raw))
+    }
+}
+
+fn extract_ddl_table_name(sql: &str) -> Option<String> {
+    let tokens: Vec<&str> = sql.split_whitespace().collect();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let up = tokens[i].to_ascii_uppercase();
+        if matches!(up.as_str(), "TABLE" | "VIEW") {
+            i += 1;
+            if i + 2 < tokens.len()
+                && tokens[i].eq_ignore_ascii_case("IF")
+                && tokens[i + 1].eq_ignore_ascii_case("NOT")
+                && tokens[i + 2].eq_ignore_ascii_case("EXISTS")
+            {
+                i += 3;
+            } else if i + 1 < tokens.len()
+                && tokens[i].eq_ignore_ascii_case("IF")
+                && tokens[i + 1].eq_ignore_ascii_case("EXISTS")
+            {
+                i += 2;
+            }
+            if let Some(raw) = tokens.get(i) {
+                let name = raw.split('(').next().unwrap_or(raw);
+                let clean = unquote_ident(name);
+                if !clean.is_empty() {
+                    return Some(clean);
+                }
+            }
+            break;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn extract_create_index_table_name(sql: &str) -> Option<String> {
+    let tokens: Vec<&str> = sql.split_whitespace().collect();
+    for i in 0..tokens.len() {
+        if tokens[i].eq_ignore_ascii_case("ON") {
+            if let Some(raw) = tokens.get(i + 1) {
+                let name = raw.split('(').next().unwrap_or(raw);
+                let clean = unquote_ident(name);
+                if !clean.is_empty() {
+                    return Some(clean);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_dml_table_name(sql: &str, keyword: &str) -> Option<String> {
+    let tokens: Vec<&str> = sql.split_whitespace().collect();
+    for i in 0..tokens.len() {
+        if tokens[i].eq_ignore_ascii_case(keyword) {
+            if let Some(raw) = tokens.get(i + 1) {
+                let trimmed = raw.trim_end_matches(&['(', ',', ';'][..]);
+                if !trimmed.starts_with('(') {
+                    let clean = unquote_ident(trimmed);
+                    if !clean.is_empty() {
+                        return Some(clean);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_update_table_name(sql: &str) -> Option<String> {
+    let tokens: Vec<&str> = sql.split_whitespace().collect();
+    let mut i = 1usize; // after UPDATE
+    while i < tokens.len() {
+        let up = tokens[i].to_ascii_uppercase();
+        if matches!(up.as_str(), "LOW_PRIORITY" | "IGNORE") {
+            i += 1;
+            continue;
+        }
+        let clean = unquote_ident(tokens[i].trim_end_matches(&[',', ';'][..]));
+        if !clean.is_empty() {
+            return Some(clean);
+        }
+        break;
+    }
+    None
+}
+
+fn extract_select_table_names(sql: &str) -> Vec<String> {
+    let mut tables = Vec::new();
+    // Tokenize ignoring quoted strings so string literals containing "FROM" or "JOIN" are skipped
+    let mut words = Vec::new();
+    let chars: Vec<char> = sql.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' || c == '"' {
+            let q = c;
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == q {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c == '`' {
+            let start = i;
+            i += 1;
+            while i < chars.len() && chars[i] != '`' {
+                i += 1;
+            }
+            if i < chars.len() {
+                i += 1;
+            }
+            let ident: String = chars[start..i].iter().collect();
+            words.push(ident);
+            continue;
+        }
+        if c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';') {
+            if matches!(c, '(' | ')') {
+                words.push(c.to_string());
+            }
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len()
+            && !chars[i].is_whitespace()
+            && !matches!(chars[i], '(' | ')' | ',' | ';' | '\'' | '"')
+        {
+            i += 1;
+        }
+        let w: String = chars[start..i].iter().collect();
+        words.push(w);
+    }
+
+    // Collect CTE names (`WITH cte_name AS (`) so we don't treat virtual CTEs as real tables
+    let mut cte_names: HashSet<String> = HashSet::new();
+    for idx in 0..words.len() {
+        if words[idx].eq_ignore_ascii_case("AS")
+            && words.get(idx + 1).map(String::as_str) == Some("(")
+            && idx >= 1
+        {
+            let candidate = words[idx - 1].trim_matches('`').to_ascii_lowercase();
+            if !candidate.is_empty() && candidate != ")" {
+                cte_names.insert(candidate);
+            }
+        }
+    }
+
+    for idx in 0..words.len() {
+        if words[idx].eq_ignore_ascii_case("FROM") || words[idx].eq_ignore_ascii_case("JOIN") {
+            if let Some(next) = words.get(idx + 1) {
+                if next == "(" || next.eq_ignore_ascii_case("DUAL") {
+                    continue;
+                }
+                // Skip EXTRACT(YEAR FROM col) / SUBSTRING(x FROM 1)
+                if words[idx].eq_ignore_ascii_case("FROM") && idx >= 2 {
+                    let prev_prev = words[idx - 2].to_ascii_uppercase();
+                    if prev_prev == "(" {
+                        continue;
+                    }
+                }
+                let cleaned = next.trim_matches('`').to_string();
+                if !cleaned.is_empty()
+                    && !cleaned.eq_ignore_ascii_case("INFORMATION_SCHEMA")
+                    && !cte_names.contains(&cleaned.to_ascii_lowercase())
+                {
+                    tables.push(cleaned);
+                }
+            }
+        }
+    }
+    tables
 }

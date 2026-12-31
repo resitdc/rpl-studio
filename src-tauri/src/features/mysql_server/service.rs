@@ -15,11 +15,13 @@ use tokio::sync::watch;
 use crate::core::error::{AppError, AppResult};
 use crate::features::classroom::room_code::detect_best_local_ipv4;
 use crate::features::mysql_server::models::{
-    MysqlQueryLogEntry, MysqlServerConfig, MysqlServerStatus, MysqlUpdateConfigRequest,
-    DEFAULT_MYSQL_HOST, DEFAULT_MYSQL_VERSION, LAN_MYSQL_BIND_HOST,
+    MysqlCreateUserRequest, MysqlQueryLogEntry, MysqlServerConfig, MysqlServerStatus,
+    MysqlUpdateConfigRequest, MysqlUpdateUserRequest, DEFAULT_MYSQL_HOST, DEFAULT_MYSQL_VERSION,
+    LAN_MYSQL_BIND_HOST,
 };
 use crate::features::mysql_server::protocol::{handle_client_connection, ConnectionContext};
 use crate::features::mysql_server::sql_engine::{ensure_default_database, list_databases_in_dir};
+use crate::features::mysql_server::users::UserStore;
 
 const CONFIG_FILE_NAME: &str = "mysql_server_config.json";
 const MAX_QUERY_LOGS: usize = 100;
@@ -32,6 +34,7 @@ struct RunningServer {
 
 struct InnerState {
     config: Option<MysqlServerConfig>,
+    user_store: Option<Arc<UserStore>>,
     running: Option<RunningServer>,
     last_error: Option<String>,
 }
@@ -55,6 +58,7 @@ impl MysqlServerState {
         Self {
             inner: Mutex::new(InnerState {
                 config: None,
+                user_store: None,
                 running: None,
                 last_error: None,
             }),
@@ -63,6 +67,21 @@ impl MysqlServerState {
             log_seq: Arc::new(AtomicU64::new(0)),
             logs: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_QUERY_LOGS))),
         }
+    }
+
+    fn get_or_init_user_store(&self, app: &AppHandle, cfg: &MysqlServerConfig) -> Arc<UserStore> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref store) = guard.user_store {
+            return Arc::clone(store);
+        }
+        let data_dir = Self::resolve_data_dir(app);
+        let store = Arc::new(UserStore::load_or_init(
+            &data_dir,
+            &cfg.username,
+            &cfg.password,
+        ));
+        guard.user_store = Some(Arc::clone(&store));
+        store
     }
 
     pub fn config_path(app: &AppHandle) -> PathBuf {
@@ -161,6 +180,11 @@ impl MysqlServerState {
             .unwrap_or_default();
 
         let lan_ip = if cfg.enabled { detect_lan_ipv4() } else { None };
+        let users = if cfg.enabled {
+            self.get_or_init_user_store(app, &cfg).list_users()
+        } else {
+            Vec::new()
+        };
 
         MysqlServerStatus {
             enabled: cfg.enabled,
@@ -175,6 +199,7 @@ impl MysqlServerState {
             data_dir: data_dir.to_string_lossy().to_string(),
             version: DEFAULT_MYSQL_VERSION.to_string(),
             databases,
+            users,
             active_connections: self.active_connections.load(Ordering::SeqCst),
             port_conflict,
             suggested_port,
@@ -261,13 +286,22 @@ impl MysqlServerState {
             let _ = app_for_log.emit("mysql:queryLog", &entry);
         });
 
+        let user_store = self.get_or_init_user_store(app, &cfg);
+        user_store.sync_primary_admin(&cfg.username, &cfg.password);
+
+        let app_for_users = app.clone();
+        let on_users_changed = Arc::new(move || {
+            let status = app_for_users.state::<MysqlServerState>().get_status(&app_for_users);
+            let _ = app_for_users.emit("mysql:statusChanged", &status);
+        });
+
         let ctx = ConnectionContext {
             data_dir,
-            expected_username: cfg.username.clone(),
-            expected_password: cfg.password.clone(),
+            user_store,
             active_connections: Arc::clone(&self.active_connections),
             log_seq: Arc::clone(&self.log_seq),
             on_query_log,
+            on_users_changed,
         };
         let next_id = Arc::clone(&self.next_conn_id);
 
@@ -281,11 +315,11 @@ impl MysqlServerState {
                     }
                     accept_res = listener.accept() => {
                         match accept_res {
-                            Ok((stream, _peer)) => {
+                            Ok((stream, peer)) => {
                                 let conn_id = next_id.fetch_add(1, Ordering::SeqCst);
                                 let conn_ctx = ctx.clone();
                                 tokio::spawn(async move {
-                                    handle_client_connection(stream, conn_id, conn_ctx).await;
+                                    handle_client_connection(stream, peer, conn_id, conn_ctx).await;
                                 });
                             }
                             Err(_) => {
@@ -374,6 +408,8 @@ impl MysqlServerState {
         cfg.allow_lan = req.allow_lan;
 
         self.save_config(app, &cfg)?;
+        let user_store = self.get_or_init_user_store(app, &cfg);
+        user_store.sync_primary_admin(&cfg.username, &cfg.password);
         if let Ok(mut guard) = self.inner.lock() {
             guard.last_error = None;
         }
@@ -382,6 +418,52 @@ impl MysqlServerState {
             return self.restart(app).await;
         }
 
+        let status = self.get_status(app);
+        let _ = app.emit("mysql:statusChanged", &status);
+        Ok(status)
+    }
+
+    pub fn create_user(
+        &self,
+        app: &AppHandle,
+        req: MysqlCreateUserRequest,
+    ) -> AppResult<MysqlServerStatus> {
+        let cfg = self.load_config(app);
+        let store = self.get_or_init_user_store(app, &cfg);
+        store
+            .create_user(&req.username, &req.host, &req.password, req.grants, false)
+            .map_err(|(_, _, msg)| AppError::InvalidInput(msg))?;
+        let status = self.get_status(app);
+        let _ = app.emit("mysql:statusChanged", &status);
+        Ok(status)
+    }
+
+    pub fn update_user(
+        &self,
+        app: &AppHandle,
+        req: MysqlUpdateUserRequest,
+    ) -> AppResult<MysqlServerStatus> {
+        let cfg = self.load_config(app);
+        let store = self.get_or_init_user_store(app, &cfg);
+        store
+            .update_user(&req.username, &req.host, req.password.as_deref(), req.grants)
+            .map_err(|(_, _, msg)| AppError::InvalidInput(msg))?;
+        let status = self.get_status(app);
+        let _ = app.emit("mysql:statusChanged", &status);
+        Ok(status)
+    }
+
+    pub fn delete_user(
+        &self,
+        app: &AppHandle,
+        username: String,
+        host: String,
+    ) -> AppResult<MysqlServerStatus> {
+        let cfg = self.load_config(app);
+        let store = self.get_or_init_user_store(app, &cfg);
+        store
+            .drop_user(&username, &host, false)
+            .map_err(|(_, _, msg)| AppError::InvalidInput(msg))?;
         let status = self.get_status(app);
         let _ = app.emit("mysql:statusChanged", &status);
         Ok(status)
@@ -460,13 +542,14 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let (tx, mut rx) = watch::channel(false);
 
+        let user_store = Arc::new(UserStore::load_or_init(&data_dir, user, pass));
         let ctx = ConnectionContext {
             data_dir,
-            expected_username: user.to_string(),
-            expected_password: pass.to_string(),
+            user_store,
             active_connections: Arc::new(AtomicUsize::new(0)),
             log_seq: Arc::new(AtomicU64::new(0)),
             on_query_log: Arc::new(|_| {}),
+            on_users_changed: Arc::new(|| {}),
         };
         let next_id = Arc::new(AtomicU32::new(1));
 
@@ -478,11 +561,11 @@ mod tests {
                             break;
                         }
                     }
-                    Ok((stream, _)) = listener.accept() => {
+                    Ok((stream, peer)) = listener.accept() => {
                         let cid = next_id.fetch_add(1, Ordering::SeqCst);
                         let c = ctx.clone();
                         tokio::spawn(async move {
-                            handle_client_connection(stream, cid, c).await;
+                            handle_client_connection(stream, peer, cid, c).await;
                         });
                     }
                 }
@@ -1095,6 +1178,139 @@ mod tests {
         assert_eq!(extracted_type.as_deref(), Some("section"));
 
         let _ = conn.disconnect().await;
+        let _ = shutdown_tx.send(true);
+        let _ = handle.await;
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn multi_user_and_privileges_end_to_end() {
+        let tmp = std::env::temp_dir().join(format!(
+            "rpl_multi_user_mysql_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+
+        let (port, shutdown_tx, handle) =
+            spawn_test_mysql_server(tmp.clone(), "root", "adminpass").await;
+
+        let connect_as = |u: &str, p: &str| {
+            let opts = OptsBuilder::default()
+                .ip_or_hostname("127.0.0.1")
+                .tcp_port(port)
+                .user(Some(u))
+                .pass(Some(p));
+            Conn::new(opts)
+        };
+
+        // 1. Admin creates 2 databases & tables
+        let mut root = connect_as("root", "adminpass").await.expect("root connect");
+        root.query_drop("CREATE DATABASE db_siswa1").await.unwrap();
+        root.query_drop("CREATE DATABASE db_rahasia").await.unwrap();
+        root.query_drop("USE db_siswa1").await.unwrap();
+        root.query_drop("CREATE TABLE tugas (id INT AUTO_INCREMENT PRIMARY KEY, judul VARCHAR(100))")
+            .await
+            .unwrap();
+        root.query_drop("CREATE TABLE nilai (id INT AUTO_INCREMENT PRIMARY KEY, skor INT)")
+            .await
+            .unwrap();
+        root.query_drop("INSERT INTO tugas (judul) VALUES ('Tugas 1')")
+            .await
+            .unwrap();
+        root.query_drop("INSERT INTO nilai (skor) VALUES (95)")
+            .await
+            .unwrap();
+
+        // 2. CREATE USER + GRANT scoped privileges
+        root.query_drop("CREATE USER 'siswa1'@'localhost' IDENTIFIED BY 'siswa123'")
+            .await
+            .expect("create user siswa1");
+        root.query_drop("CREATE USER 'remote_only'@'192.168.99.%' IDENTIFIED BY 'rem123'")
+            .await
+            .expect("create remote-only user");
+        root.query_drop("GRANT SELECT, INSERT ON `db_siswa1`.`tugas` TO 'siswa1'@'localhost'")
+            .await
+            .expect("grant select insert on tugas");
+
+        // Verify SELECT User, Host FROM mysql.user
+        let user_rows: Vec<(String, String, String, String)> = root
+            .query("SELECT User, Host, plugin, has_password FROM mysql.user")
+            .await
+            .expect("select mysql.user");
+        assert!(user_rows.iter().any(|r| r.0 == "siswa1" && r.1 == "localhost" && r.3 == "YES"));
+        assert!(user_rows.iter().any(|r| r.0 == "root"));
+
+        // Verify SHOW GRANTS FOR 'siswa1'@'localhost'
+        let grants: Vec<String> = root
+            .query("SHOW GRANTS FOR 'siswa1'@'localhost'")
+            .await
+            .expect("show grants for siswa1");
+        assert!(grants.iter().any(|g| g.contains("INSERT") && g.contains("SELECT") && g.contains("`db_siswa1`.`tugas`")));
+
+        // 3. Host restriction: remote_only (192.168.99.%) must be rejected from 127.0.0.1
+        assert!(connect_as("remote_only", "rem123").await.is_err());
+
+        // 4. siswa1 connects with valid password (wrong password rejected)
+        assert!(connect_as("siswa1", "salah").await.is_err());
+        let mut s1 = connect_as("siswa1", "siswa123").await.expect("siswa1 connect");
+
+        // CURRENT_USER() vs USER()
+        let cur_user: Option<String> = s1.query_first("SELECT CURRENT_USER()").await.unwrap();
+        assert_eq!(cur_user.as_deref(), Some("siswa1@localhost"));
+
+        // SHOW DATABASES only reveals db_siswa1 (NOT db_rahasia or rpl_studio)
+        let visible_dbs: Vec<String> = s1.query("SHOW DATABASES").await.unwrap();
+        assert_eq!(visible_dbs, vec!["db_siswa1".to_string()]);
+
+        // USE db_rahasia must fail (1044)
+        assert!(s1.query_drop("USE db_rahasia").await.is_err());
+
+        // USE db_siswa1 succeeds, SHOW TABLES only shows `tugas` (not `nilai`)
+        s1.query_drop("USE db_siswa1").await.unwrap();
+        let visible_tables: Vec<String> = s1.query("SHOW TABLES").await.unwrap();
+        assert_eq!(visible_tables, vec!["tugas".to_string()]);
+
+        // Allowed: SELECT & INSERT on `tugas`
+        let rows: Vec<(i64, String)> = s1.query("SELECT id, judul FROM tugas").await.unwrap();
+        assert_eq!(rows, vec![(1, "Tugas 1".to_string())]);
+        s1.query_drop("INSERT INTO tugas (judul) VALUES ('Tugas 2')")
+            .await
+            .expect("siswa1 insert tugas");
+
+        // Denied: SELECT on `nilai`, DELETE on `tugas`, DROP TABLE, CREATE USER
+        assert!(s1.query::<(i64, i64), _>("SELECT id, skor FROM nilai").await.is_err());
+        assert!(s1.query_drop("DELETE FROM tugas WHERE id = 1").await.is_err());
+        assert!(s1.query_drop("DROP TABLE tugas").await.is_err());
+        assert!(s1.query_drop("CREATE USER 'hacker'@'%' IDENTIFIED BY '123'").await.is_err());
+
+        // 5. REVOKE INSERT immediately blocks further inserts on live connection
+        root.query_drop("REVOKE INSERT ON `db_siswa1`.`tugas` FROM 'siswa1'@'localhost'")
+            .await
+            .expect("revoke insert");
+        assert!(s1.query_drop("INSERT INTO tugas (judul) VALUES ('Tugas 3')").await.is_err());
+        // SELECT still works
+        let count: Option<i64> = s1.query_first("SELECT COUNT(*) FROM tugas").await.unwrap();
+        assert_eq!(count, Some(2));
+
+        // 6. ALTER USER password + reconnect with new password
+        root.query_drop("ALTER USER 'siswa1'@'localhost' IDENTIFIED BY 'baru456'")
+            .await
+            .expect("alter user password");
+        let _ = s1.disconnect().await;
+        assert!(connect_as("siswa1", "siswa123").await.is_err());
+        let s1_new = connect_as("siswa1", "baru456").await.expect("connect with new pw");
+        let _ = s1_new.disconnect().await;
+
+        // 7. DROP USER revokes future login
+        root.query_drop("DROP USER 'siswa1'@'localhost'")
+            .await
+            .expect("drop user");
+        assert!(connect_as("siswa1", "baru456").await.is_err());
+
+        let _ = root.disconnect().await;
         let _ = shutdown_tx.send(true);
         let _ = handle.await;
         let _ = fs::remove_dir_all(&tmp);
