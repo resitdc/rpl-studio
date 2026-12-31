@@ -14,8 +14,11 @@ use crate::features::mysql_server::mysql_compat::{
     find_top_level_keyword_first, find_top_level_phrase_first, register_extended_mysql_functions,
     replace_set_type_with_text, rewrite_date_intervals, rewrite_delete_or_update_limit,
     rewrite_extract_expr, rewrite_group_concat, rewrite_insert_set, rewrite_json_arrows,
-    rewrite_misc_mysql_operators, rewrite_on_duplicate_key_update, rewrite_wordpress_multi_delete,
-    sql_like_match, strip_any_charset_collate, strip_index_prefix_lengths, strip_select_hints,
+    rewrite_misc_mysql_operators, rewrite_mysql_casts, rewrite_on_duplicate_key_update,
+    rewrite_substring_from, rewrite_timestampdiff, rewrite_update_join,
+    rewrite_wordpress_multi_delete, split_top_level_commas_pub, sql_like_match,
+    strip_any_charset_collate, strip_index_prefix_lengths, strip_select_hints,
+    strip_select_locking_clauses,
 };
 
 pub const DEFAULT_STARTER_DB: &str = "rpl_studio";
@@ -306,7 +309,11 @@ impl SqlEngine {
         }
 
         // 7. Transactions
-        if upper == "START TRANSACTION" || upper == "BEGIN" || upper == "BEGIN WORK" {
+        if upper == "START TRANSACTION"
+            || upper.starts_with("START TRANSACTION ")
+            || upper == "BEGIN"
+            || upper == "BEGIN WORK"
+        {
             let conn = self.ensure_conn()?;
             let _ = conn.execute_batch("BEGIN");
             return Ok(QueryOutcome::Affected {
@@ -1119,6 +1126,12 @@ impl SqlEngine {
                     _ => list_databases_in_dir(&self.data_dir),
                 },
             };
+            let filter_name_eq = extract_quoted_eq_value(sql, "TABLE_NAME");
+            let filter_name_like = if filter_name_eq.is_none() && upper.contains("TABLE_NAME") {
+                extract_like_pattern(sql)
+            } else {
+                None
+            };
             let mut rows = Vec::new();
             for db in target_dbs {
                 if let Ok(conn) = self.open_sqlite_for(&db) {
@@ -1129,6 +1142,16 @@ impl SqlEngine {
                             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                         }) {
                             for (name, kind) in iter.flatten() {
+                                if let Some(ref eq_name) = filter_name_eq {
+                                    if !name.eq_ignore_ascii_case(eq_name) {
+                                        continue;
+                                    }
+                                }
+                                if let Some(ref pat) = filter_name_like {
+                                    if !sql_like_match(&name, pat) {
+                                        continue;
+                                    }
+                                }
                                 rows.push(vec![
                                     CellValue::Text(db.clone()),
                                     CellValue::Text(name),
@@ -1142,6 +1165,15 @@ impl SqlEngine {
                         }
                     }
                 }
+            }
+            if upper.contains("COUNT(") {
+                return Ok(Some(QueryOutcome::ResultSet {
+                    columns: vec![ColumnMeta {
+                        name: "COUNT(*)".into(),
+                        col_type: ColumnType::Integer,
+                    }],
+                    rows: vec![vec![CellValue::Integer(rows.len() as i64)]],
+                }));
             }
             return Ok(Some(QueryOutcome::ResultSet {
                 columns: vec![
@@ -1373,21 +1405,42 @@ impl SqlEngine {
         let rest = sql[12..].trim();
         let (raw_table, action_raw) = split_first_ident(rest);
         let table_name = unquote_ident(raw_table);
-        let action = action_raw.trim();
+
+        // Support multi-action ALTER TABLE (e.g. `ALTER TABLE wp_wc_orders ADD COLUMN a INT, ADD INDEX idx_a (a)`)
+        let sub_actions = split_top_level_commas_pub(action_raw.trim());
+        for sub in sub_actions {
+            let trimmed = sub.trim();
+            if !trimmed.is_empty() {
+                self.execute_single_alter_action(&table_name, trimmed)?;
+            }
+        }
+        Ok(QueryOutcome::Affected {
+            rows_affected: 0,
+            last_insert_id: 0,
+        })
+    }
+
+    fn execute_single_alter_action(
+        &mut self,
+        table_name: &str,
+        action: &str,
+    ) -> Result<(), SqlErr> {
         let action_upper = action.to_ascii_uppercase();
 
-        // MySQL table-option no-ops (WordPress/Laravel migrations)
+        // MySQL table-option & constraint no-ops (WordPress/WooCommerce/Elementor migrations)
         if action_upper.starts_with("CONVERT TO ")
             || action_upper.starts_with("DEFAULT CHARACTER SET")
             || action_upper.starts_with("CHARACTER SET")
             || action_upper.starts_with("COLLATE ")
             || action_upper.starts_with("ENGINE")
             || action_upper.starts_with("AUTO_INCREMENT")
+            || action_upper.starts_with("DROP FOREIGN KEY ")
+            || action_upper.starts_with("ADD CONSTRAINT ")
+            || action_upper.starts_with("ADD FOREIGN KEY ")
+            || action_upper.starts_with("DROP PRIMARY KEY")
+            || action_upper.starts_with("ADD PRIMARY KEY")
         {
-            return Ok(QueryOutcome::Affected {
-                rows_affected: 0,
-                last_insert_id: 0,
-            });
+            return Ok(());
         }
 
         // Handle ADD [UNIQUE] INDEX / KEY idx_name (cols...)
@@ -1415,15 +1468,12 @@ impl SqlEngine {
                 let create_idx = format!(
                     "CREATE {uniq_kw}INDEX IF NOT EXISTS {} ON {} ({cols})",
                     quote_double(&idx_name),
-                    quote_double(&table_name)
+                    quote_double(table_name)
                 );
                 let conn = self.ensure_conn()?;
                 conn.execute_batch(&create_idx).map_err(map_sqlite_err)?;
             }
-            return Ok(QueryOutcome::Affected {
-                rows_affected: 0,
-                last_insert_id: 0,
-            });
+            return Ok(());
         }
 
         // Handle DROP INDEX / KEY idx_name
@@ -1436,10 +1486,7 @@ impl SqlEngine {
                 quote_double(&format!("idx_{table_name}_{idx_clean}")),
                 quote_double(&idx_clean)
             ));
-            return Ok(QueryOutcome::Affected {
-                rows_affected: 0,
-                last_insert_id: 0,
-            });
+            return Ok(());
         }
 
         // Handle CHANGE [COLUMN] old_col new_col <def> or MODIFY [COLUMN] col <def>
@@ -1459,11 +1506,8 @@ impl SqlEngine {
             };
 
             let conn = self.ensure_conn()?;
-            rebuild_sqlite_table_column(conn, &table_name, &old_col, &new_col, col_def_raw)?;
-            return Ok(QueryOutcome::Affected {
-                rows_affected: 0,
-                last_insert_id: 0,
-            });
+            rebuild_sqlite_table_column(conn, table_name, &old_col, &new_col, col_def_raw)?;
+            return Ok(());
         }
 
         // Handle ADD [COLUMN] ... (strip MySQL AFTER/FIRST positioning)
@@ -1478,19 +1522,20 @@ impl SqlEngine {
             let translated_col = translate_column_def(body_no_col);
             format!(
                 "ALTER TABLE {} ADD COLUMN {}",
-                quote_double(&table_name),
+                quote_double(table_name),
                 translated_col
             )
         } else {
-            sql.replace('`', "\"")
+            format!(
+                "ALTER TABLE {} {}",
+                quote_double(table_name),
+                action.replace('`', "\"")
+            )
         };
 
         let conn = self.ensure_conn()?;
         conn.execute_batch(&translated).map_err(map_sqlite_err)?;
-        Ok(QueryOutcome::Affected {
-            rows_affected: 0,
-            last_insert_id: 0,
-        })
+        Ok(())
     }
 }
 
@@ -2122,6 +2167,8 @@ fn extract_insert_column_list(sql: &str) -> Vec<String> {
 
 fn translate_dml_sql(sql: &str) -> String {
     let mut out = convert_mysql_string_escapes(sql);
+    // Strip SELECT locking clauses (`FOR UPDATE SKIP LOCKED`, `LOCK IN SHARE MODE`)
+    out = strip_select_locking_clauses(&out);
     // Convert MySQL `INSERT [IGNORE] INTO tbl SET col = val, ...`
     out = rewrite_insert_set(&out);
     // Convert MySQL `INSERT IGNORE INTO` -> `INSERT OR IGNORE INTO`
@@ -2129,8 +2176,16 @@ fn translate_dml_sql(sql: &str) -> String {
     if upper.starts_with("INSERT IGNORE ") {
         out = format!("INSERT OR IGNORE {}", &out[14..]);
     }
-    // WordPress multi-alias delete (`DELETE a, b FROM wp_options a, wp_options b WHERE ...`)
+    // Rewrite MySQL `UPDATE t1 JOIN t2 ON ... SET ...` -> SQLite `UPDATE ... FROM`
+    out = rewrite_update_join(&out);
+    // WordPress / WooCommerce / Action Scheduler multi-table & JOIN deletes
     out = rewrite_wordpress_multi_delete(&out);
+    // Rewrite MySQL CAST(... AS UNSIGNED/DECIMAL/CHAR/DATETIME) & CONVERT(...)
+    out = rewrite_mysql_casts(&out);
+    // Rewrite TIMESTAMPDIFF(UNIT, d1, d2) -> MYSQL_TIMESTAMPDIFF('UNIT', d1, d2)
+    out = rewrite_timestampdiff(&out);
+    // Rewrite SUBSTRING(s FROM pos FOR len) -> SUBSTR(s, pos, len)
+    out = rewrite_substring_from(&out);
     // Rewrite DATE_ADD/DATE_SUB and +/- INTERVAL n UNIT
     out = rewrite_date_intervals(&out);
     // Rewrite EXTRACT(YEAR FROM x)
@@ -2139,7 +2194,7 @@ fn translate_dml_sql(sql: &str) -> String {
     out = rewrite_group_concat(&out);
     // Rewrite JSON arrow operators -> and ->>
     out = rewrite_json_arrows(&out);
-    // Rewrite RLIKE -> REGEXP, strip BINARY operator & non-SQLite COLLATE clauses
+    // Rewrite RLIKE -> REGEXP, <=> -> IS, && -> AND, strip BINARY & non-SQLite COLLATE
     out = rewrite_misc_mysql_operators(&out);
     // Convert `LIMIT offset, count` -> `LIMIT count OFFSET offset`
     out = rewrite_mysql_limit_comma(&out);

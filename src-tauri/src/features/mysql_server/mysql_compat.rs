@@ -448,14 +448,343 @@ pub fn rewrite_insert_set(sql: &str) -> String {
     rebuilt
 }
 
+/// Strips trailing MySQL SELECT locking clauses (`FOR UPDATE [SKIP LOCKED|NOWAIT]`, `FOR SHARE`, `LOCK IN SHARE MODE`).
+pub fn strip_select_locking_clauses(sql: &str) -> String {
+    let mut current = sql.trim_end().to_string();
+    loop {
+        let upper = current.to_ascii_uppercase();
+        let mut stripped = false;
+        for suffix in [
+            " FOR UPDATE SKIP LOCKED",
+            " FOR UPDATE NOWAIT",
+            " FOR UPDATE",
+            " FOR SHARE SKIP LOCKED",
+            " FOR SHARE NOWAIT",
+            " FOR SHARE",
+            " LOCK IN SHARE MODE",
+        ] {
+            if upper.ends_with(suffix) {
+                current.truncate(current.len() - suffix.len());
+                current = current.trim_end().to_string();
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+    current
+}
+
+/// Rewrites MySQL `CAST(expr AS <mysql_type>)` and `CONVERT(expr USING ...)` / `CONVERT(expr, <type>)`
+/// to SQLite-compatible `CAST(expr AS INTEGER|REAL|TEXT|BLOB)`.
+pub fn rewrite_mysql_casts(sql: &str) -> String {
+    let mut cur = rewrite_cast_types(sql);
+    cur = rewrite_convert_fn(&cur);
+    cur
+}
+
+fn map_mysql_cast_type(raw_type: &str) -> &'static str {
+    let up = raw_type.trim().to_ascii_uppercase();
+    if up.starts_with("UNSIGNED") || up.starts_with("SIGNED") || up.starts_with("INT") {
+        "INTEGER"
+    } else if up.starts_with("DECIMAL")
+        || up.starts_with("NUMERIC")
+        || up.starts_with("DOUBLE")
+        || up.starts_with("FLOAT")
+        || up.starts_with("REAL")
+    {
+        "REAL"
+    } else if up.starts_with("BINARY") || up.starts_with("BLOB") {
+        "BLOB"
+    } else {
+        "TEXT"
+    }
+}
+
+fn rewrite_cast_types(sql: &str) -> String {
+    let mut current = sql.to_string();
+    let mut search_from = 0usize;
+    while let Some(rel) = current[search_from..].to_ascii_uppercase().find("CAST(") {
+        let pos = search_from + rel;
+        let prev_ok = pos == 0
+            || (!current.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                && current.as_bytes()[pos - 1] != b'_');
+        if !prev_ok {
+            search_from = pos + 5;
+            continue;
+        }
+        let open = pos + 4;
+        let Some(close) = find_matching_paren_local(&current, open) else {
+            break;
+        };
+        let inner = &current[open + 1..close];
+        if let Some(as_pos) = find_top_level_keyword_last(inner, "AS") {
+            let expr = inner[..as_pos].trim();
+            let raw_ty = inner[as_pos + 2..].trim();
+            let mapped = map_mysql_cast_type(raw_ty);
+            let repl = format!("CAST({expr} AS {mapped})");
+            current = format!("{}{}{}", &current[..pos], repl, &current[close + 1..]);
+            search_from = pos + repl.len();
+        } else {
+            search_from = close + 1;
+        }
+    }
+    current
+}
+
+fn rewrite_convert_fn(sql: &str) -> String {
+    let mut current = sql.to_string();
+    let mut search_from = 0usize;
+    while let Some(rel) = current[search_from..].to_ascii_uppercase().find("CONVERT(") {
+        let pos = search_from + rel;
+        let prev_ok = pos == 0
+            || (!current.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                && current.as_bytes()[pos - 1] != b'_');
+        if !prev_ok {
+            search_from = pos + 8;
+            continue;
+        }
+        let open = pos + 7;
+        let Some(close) = find_matching_paren_local(&current, open) else {
+            break;
+        };
+        let inner = &current[open + 1..close];
+        if let Some(using_pos) = find_top_level_keyword_first(inner, "USING") {
+            let expr = inner[..using_pos].trim();
+            let repl = format!("CAST({expr} AS TEXT)");
+            current = format!("{}{}{}", &current[..pos], repl, &current[close + 1..]);
+            search_from = pos + repl.len();
+            continue;
+        }
+        let args = split_top_level_commas_local(inner);
+        if args.len() == 2 {
+            let mapped = map_mysql_cast_type(&args[1]);
+            let repl = format!("CAST({} AS {mapped})", args[0].trim());
+            current = format!("{}{}{}", &current[..pos], repl, &current[close + 1..]);
+            search_from = pos + repl.len();
+            continue;
+        }
+        search_from = close + 1;
+    }
+    current
+}
+
+/// Rewrites `TIMESTAMPDIFF(UNIT, d1, d2)` -> `MYSQL_TIMESTAMPDIFF('UNIT', d1, d2)` so unquoted unit keywords work.
+pub fn rewrite_timestampdiff(sql: &str) -> String {
+    let mut current = sql.to_string();
+    let mut search_from = 0usize;
+    while let Some(rel) = current[search_from..]
+        .to_ascii_uppercase()
+        .find("TIMESTAMPDIFF(")
+    {
+        let pos = search_from + rel;
+        let open = pos + "TIMESTAMPDIFF".len();
+        let Some(close) = find_matching_paren_local(&current, open) else {
+            break;
+        };
+        let inner = &current[open + 1..close];
+        let args = split_top_level_commas_local(inner);
+        if args.len() == 3 {
+            let unit = args[0].trim().trim_matches('\'').trim_matches('"');
+            let repl = format!(
+                "MYSQL_TIMESTAMPDIFF('{}', {}, {})",
+                unit.to_ascii_uppercase(),
+                args[1].trim(),
+                args[2].trim()
+            );
+            current = format!("{}{}{}", &current[..pos], repl, &current[close + 1..]);
+            search_from = pos + repl.len();
+        } else {
+            search_from = close + 1;
+        }
+    }
+    current
+}
+
+/// Rewrites MySQL `UPDATE t1 [AS] a1 [INNER|LEFT] JOIN t2 [AS] a2 ON cond1 [JOIN ...] SET a1.c = ... [WHERE w]`
+/// into SQLite 3.33+ `UPDATE t1 [AS a1] SET c = ... FROM t2 [AS] a2 [JOIN ...] WHERE (cond1) [AND (w)]`.
+pub fn rewrite_update_join(sql: &str) -> String {
+    let trimmed = sql.trim();
+    let upper = trimmed.to_ascii_uppercase();
+    if !upper.starts_with("UPDATE ") {
+        return sql.to_string();
+    }
+    let Some(set_pos) = find_top_level_keyword_first(trimmed, "SET") else {
+        return sql.to_string();
+    };
+    let head = trimmed[7..set_pos].trim();
+    if find_top_level_keyword_first(head, "JOIN").is_none() {
+        return sql.to_string();
+    }
+
+    // Locate the first join modifier (`INNER JOIN`, `LEFT OUTER JOIN`, `LEFT JOIN`, `CROSS JOIN`, `JOIN`)
+    let first_join_pos = find_first_join_clause_start(head);
+    let Some(join_start) = first_join_pos else {
+        return sql.to_string();
+    };
+
+    let target_spec = head[..join_start].trim(); // e.g. `wp_wc_product_meta_lookup lookup` or `wp_wc_product_meta_lookup AS lookup`
+    let target_tokens: Vec<&str> = target_spec.split_whitespace().collect();
+    let Some(&target_table) = target_tokens.first() else {
+        return sql.to_string();
+    };
+    let target_alias = if target_tokens.len() >= 2 {
+        Some(*target_tokens.last().unwrap())
+    } else {
+        None
+    };
+    // SQLite `UPDATE` requires explicit `AS` before the target table alias
+    let sqlite_target_spec = match target_alias {
+        Some(alias) => format!("{target_table} AS {alias}"),
+        None => target_table.to_string(),
+    };
+
+    // Strip the leading join keyword(s) so `after_first_join_kw` starts with the joined table
+    let after_join = &head[join_start..];
+    let Some(join_kw_pos) = find_top_level_keyword_first(after_join, "JOIN") else {
+        return sql.to_string();
+    };
+    let joined_rest = after_join[join_kw_pos + 4..].trim();
+
+    // Find the first `ON` condition belonging to the first joined table
+    let Some(on_pos) = find_top_level_keyword_first(joined_rest, "ON") else {
+        return sql.to_string();
+    };
+    let first_joined_table = joined_rest[..on_pos].trim();
+    let after_on = joined_rest[on_pos + 2..].trim();
+
+    // If there are additional JOINs after the first ON condition, split them out cleanly
+    let (first_on_cond, extra_joins) = if let Some(next_j) = find_first_join_clause_start(after_on) {
+        (after_on[..next_j].trim(), Some(after_on[next_j..].trim()))
+    } else {
+        (after_on, None)
+    };
+
+    // Split SET clause and optional WHERE clause
+    let after_set = trimmed[set_pos + 3..].trim();
+    let (set_clause, where_clause) =
+        if let Some(wp) = find_top_level_keyword_first(after_set, "WHERE") {
+            (after_set[..wp].trim(), Some(after_set[wp + 5..].trim()))
+        } else {
+            (after_set, None)
+        };
+
+    // Strip target table/alias qualifier from LHS of each SET assignment (SQLite requires unqualified LHS)
+    let stripped_set = strip_set_lhs_qualifier(set_clause, target_table, target_alias);
+
+    let from_part = match extra_joins {
+        Some(ej) => format!("{first_joined_table} {ej}"),
+        None => first_joined_table.to_string(),
+    };
+
+    let combined_where = match where_clause {
+        Some(w) if !w.is_empty() => format!("({first_on_cond}) AND ({w})"),
+        _ => first_on_cond.to_string(),
+    };
+
+    format!("UPDATE {sqlite_target_spec} SET {stripped_set} FROM {from_part} WHERE {combined_where}")
+}
+
+fn find_first_join_clause_start(s: &str) -> Option<usize> {
+    let join_pos = find_top_level_keyword_first(s, "JOIN")?;
+    let before = s[..join_pos].trim_end();
+    let up = before.to_ascii_uppercase();
+    for prefix in ["LEFT OUTER", "RIGHT OUTER", "INNER", "LEFT", "RIGHT", "CROSS"] {
+        if let Some(stripped) = up.strip_suffix(prefix) {
+            if stripped.is_empty() || stripped.ends_with(char::is_whitespace) {
+                return Some(before.len() - prefix.len());
+            }
+        }
+    }
+    Some(join_pos)
+}
+
+fn strip_set_lhs_qualifier(set_clause: &str, table: &str, alias: Option<&str>) -> String {
+    let items = split_top_level_commas_local(set_clause);
+    let tbl_clean = table.trim_matches('`').trim_matches('"');
+    let alias_clean = alias.map(|a| a.trim_matches('`').trim_matches('"'));
+
+    items
+        .into_iter()
+        .map(|item| {
+            let Some(eq_idx) = find_top_level_char(&item, '=') else {
+                return item;
+            };
+            let lhs = item[..eq_idx].trim();
+            let rhs = item[eq_idx + 1..].trim();
+            let new_lhs = if let Some((qual, col)) = lhs.split_once('.') {
+                let q = qual.trim().trim_matches('`').trim_matches('"');
+                if q.eq_ignore_ascii_case(tbl_clean)
+                    || alias_clean.is_some_and(|a| q.eq_ignore_ascii_case(a))
+                {
+                    col.trim().to_string()
+                } else {
+                    lhs.to_string()
+                }
+            } else {
+                lhs.to_string()
+            };
+            format!("{new_lhs} = {rhs}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Rewrites `SUBSTRING(expr FROM pos [FOR len])` -> `SUBSTR(expr, pos[, len])`.
+pub fn rewrite_substring_from(sql: &str) -> String {
+    let mut current = sql.to_string();
+    let mut search_from = 0usize;
+    while let Some(rel) = current[search_from..].to_ascii_uppercase().find("SUBSTRING(") {
+        let pos = search_from + rel;
+        let open = pos + "SUBSTRING".len();
+        let Some(close) = find_matching_paren_local(&current, open) else {
+            break;
+        };
+        let inner = &current[open + 1..close];
+        if let Some(from_pos) = find_top_level_keyword_first(inner, "FROM") {
+            let expr = inner[..from_pos].trim();
+            let rest = inner[from_pos + 4..].trim();
+            let repl = if let Some(for_pos) = find_top_level_keyword_first(rest, "FOR") {
+                format!(
+                    "SUBSTR({expr}, {}, {})",
+                    rest[..for_pos].trim(),
+                    rest[for_pos + 3..].trim()
+                )
+            } else {
+                format!("SUBSTR({expr}, {rest})")
+            };
+            current = format!("{}{}{}", &current[..pos], repl, &current[close + 1..]);
+            search_from = pos + repl.len();
+        } else {
+            search_from = close + 1;
+        }
+    }
+    current
+}
+
+/// Splits top-level comma-separated clauses (e.g. multi-action `ALTER TABLE tbl ADD ..., ADD ...`).
+pub fn split_top_level_commas_pub(s: &str) -> Vec<String> {
+    split_top_level_commas_local(s)
+}
+
 /// Rewrites `INSERT [OR IGNORE] INTO tbl ... ON DUPLICATE KEY UPDATE ...` into SQLite `ON CONFLICT(cols) DO UPDATE SET ...`.
 pub fn rewrite_on_duplicate_key_update(sql: &str, conflict_cols: &[String]) -> String {
     let Some(odku_pos) = find_top_level_phrase_first(sql, "ON DUPLICATE KEY UPDATE") else {
         return sql.to_string();
     };
 
-    let insert_part = sql[..odku_pos].trim_end();
+    let mut insert_part = sql[..odku_pos].trim_end().to_string();
     let update_part = sql[odku_pos + "ON DUPLICATE KEY UPDATE".len()..].trim();
+
+    // SQLite requires a `WHERE` clause before `ON CONFLICT` when using `INSERT ... SELECT`
+    if find_top_level_keyword_first(&insert_part, "SELECT").is_some()
+        && find_top_level_keyword_first(&insert_part, "VALUES").is_none()
+        && find_top_level_keyword_last(&insert_part, "WHERE").is_none()
+    {
+        insert_part.push_str(" WHERE 1=1");
+    }
 
     // Rewrite `VALUES(col)` / `VALUES(`col`)` inside update clause to `excluded."col"`
     let rewritten_update = rewrite_values_fn_to_excluded(update_part);
@@ -613,6 +942,36 @@ pub fn rewrite_wordpress_multi_delete(sql: &str) -> String {
             if let Some(wc) = where_clause {
                 return format!(
                     "DELETE FROM {tbl} WHERE rowid IN (SELECT {a1}.rowid FROM {from_clause} WHERE {wc}) OR rowid IN (SELECT {a2}.rowid FROM {from_clause} WHERE {wc})"
+                );
+            }
+        }
+    }
+
+    // Pattern 1b: WooCommerce / Action Scheduler JOIN delete:
+    // `DELETE logs FROM wp_actionscheduler_logs [AS] logs LEFT JOIN wp_actionscheduler_actions actions ON ... WHERE ...`
+    if find_top_level_keyword_first(from_clause, "JOIN").is_some() {
+        let target_alias = trimmed[7..from_pos]
+            .trim()
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches(".*");
+        if let Some(join_start) = find_first_join_clause_start(from_clause) {
+            let first_tbl_spec = from_clause[..join_start].trim();
+            let first_tokens: Vec<&str> = first_tbl_spec.split_whitespace().collect();
+            if let Some(&first_tbl) = first_tokens.first() {
+                let first_alias = first_tokens.last().copied().unwrap_or(first_tbl);
+                let sel_alias = if target_alias.is_empty() {
+                    first_alias
+                } else {
+                    target_alias
+                };
+                let where_part = where_clause
+                    .map(|w| format!(" WHERE {w}"))
+                    .unwrap_or_default();
+                return format!(
+                    "DELETE FROM {first_tbl} WHERE rowid IN (SELECT {sel_alias}.rowid FROM {from_clause}{where_part})"
                 );
             }
         }
@@ -892,10 +1251,11 @@ pub fn rewrite_json_arrows(sql: &str) -> String {
     current
 }
 
-/// Strips standalone `BINARY ` operator prefix in predicates (`WHERE BINARY col = 'x'`)
-/// and converts ` RLIKE ` to ` REGEXP `.
+/// Strips standalone `BINARY ` operator prefix in predicates (`WHERE BINARY col = 'x'`),
+/// converts ` RLIKE ` to ` REGEXP `, `<=>` to ` IS `, and `&&` to ` AND `.
 pub fn rewrite_misc_mysql_operators(sql: &str) -> String {
-    let mut out = sql.to_string();
+    let mut out = replace_outside_quotes(sql, "<=>", " IS ");
+    out = replace_outside_quotes(&out, "&&", " AND ");
     // Replace standalone `RLIKE` with `REGEXP`
     for pos in find_all_top_level_keyword(&out, "RLIKE").into_iter().rev() {
         out.replace_range(pos..pos + 5, "REGEXP");
@@ -924,6 +1284,51 @@ pub fn rewrite_misc_mysql_operators(sql: &str) -> String {
         {
             out.replace_range(pos..pos + 7 + ws_len + coll_len, "");
         }
+    }
+    out
+}
+
+fn replace_outside_quotes(s: &str, needle: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let nlen = needle.len();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut in_backtick = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' && !in_double && !in_backtick {
+            in_single = !in_single;
+            out.push('\'');
+            i += 1;
+            continue;
+        }
+        if b == b'"' && !in_single && !in_backtick {
+            in_double = !in_double;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if b == b'`' && !in_single && !in_double {
+            in_backtick = !in_backtick;
+            out.push('`');
+            i += 1;
+            continue;
+        }
+        if !in_single
+            && !in_double
+            && !in_backtick
+            && i + nlen <= bytes.len()
+            && &s[i..i + nlen] == needle
+        {
+            out.push_str(replacement);
+            i += nlen;
+            continue;
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
@@ -2143,4 +2548,318 @@ pub fn register_extended_mysql_functions(
         };
         Ok(SqliteValue::Integer(if sql_like_match(&val, &pat) { 1 } else { 0 }))
     });
+
+    // WooCommerce Analytics & Geolocation functions
+    let _ = conn.create_scalar_function("CONVERT_TZ", 3, det, |ctx| {
+        let (Some(raw), Some(from_tz), Some(to_tz)) = (
+            raw_arg_to_string(ctx.get_raw(0)),
+            raw_arg_to_string(ctx.get_raw(1)),
+            raw_arg_to_string(ctx.get_raw(2)),
+        ) else {
+            return Ok(SqliteValue::Null);
+        };
+        let Some(dt) = parse_mysql_datetime(&raw) else {
+            return Ok(SqliteValue::Null);
+        };
+        let from_off = parse_tz_offset_secs(&from_tz);
+        let to_off = parse_tz_offset_secs(&to_tz);
+        let shifted = unix_to_datetime(datetime_to_unix(dt) - from_off + to_off);
+        Ok(SqliteValue::Text(format_dt(shifted)))
+    });
+    let _ = conn.create_scalar_function("MYSQL_TIMESTAMPDIFF", 3, det, |ctx| {
+        let (Some(unit), Some(a), Some(b)) = (
+            raw_arg_to_string(ctx.get_raw(0)),
+            raw_arg_to_string(ctx.get_raw(1)),
+            raw_arg_to_string(ctx.get_raw(2)),
+        ) else {
+            return Ok(SqliteValue::Null);
+        };
+        let (Some(da), Some(db)) = (parse_mysql_datetime(&a), parse_mysql_datetime(&b)) else {
+            return Ok(SqliteValue::Null);
+        };
+        let diff_secs = datetime_to_unix(db) - datetime_to_unix(da);
+        let res = match unit.to_ascii_uppercase().as_str() {
+            "SECOND" | "SECONDS" => diff_secs,
+            "MINUTE" | "MINUTES" => diff_secs / 60,
+            "HOUR" | "HOURS" => diff_secs / 3600,
+            "DAY" | "DAYS" => diff_secs / 86400,
+            "WEEK" | "WEEKS" => diff_secs / (7 * 86400),
+            "MONTH" | "MONTHS" => (db.year - da.year) * 12 + (db.month as i64 - da.month as i64),
+            "YEAR" | "YEARS" => db.year - da.year,
+            _ => diff_secs,
+        };
+        Ok(SqliteValue::Integer(res))
+    });
+    let _ = conn.create_scalar_function("QUARTER", 1, det, |ctx| {
+        Ok(raw_arg_to_string(ctx.get_raw(0))
+            .and_then(|s| parse_mysql_datetime(&s))
+            .map(|dt| SqliteValue::Integer(((dt.month.saturating_sub(1)) / 3 + 1) as i64))
+            .unwrap_or(SqliteValue::Null))
+    });
+    let _ = conn.create_scalar_function("LAST_DAY", 1, det, |ctx| {
+        Ok(raw_arg_to_string(ctx.get_raw(0))
+            .and_then(|s| parse_mysql_datetime(&s))
+            .map(|dt| {
+                let d = days_in_month(dt.year, dt.month.clamp(1, 12));
+                SqliteValue::Text(format!("{:04}-{:02}-{:02}", dt.year, dt.month, d))
+            })
+            .unwrap_or(SqliteValue::Null))
+    });
+    let _ = conn.create_scalar_function("DAYOFYEAR", 1, det, |ctx| {
+        Ok(raw_arg_to_string(ctx.get_raw(0))
+            .and_then(|s| parse_mysql_datetime(&s))
+            .map(|dt| {
+                let doy = days_from_civil(dt.year, dt.month.max(1), dt.day.max(1))
+                    - days_from_civil(dt.year, 1, 1)
+                    + 1;
+                SqliteValue::Integer(doy)
+            })
+            .unwrap_or(SqliteValue::Null))
+    });
+    let _ = conn.create_scalar_function("WEEKDAY", 1, det, |ctx| {
+        Ok(raw_arg_to_string(ctx.get_raw(0))
+            .and_then(|s| parse_mysql_datetime(&s))
+            .map(|dt| {
+                let d = days_from_civil(dt.year, dt.month.max(1), dt.day.max(1));
+                // Mon=0..Sun=6
+                SqliteValue::Integer((d + 3).rem_euclid(7))
+            })
+            .unwrap_or(SqliteValue::Null))
+    });
+    for arity in [1, 2] {
+        let _ = conn.create_scalar_function("WEEK", arity, det, |ctx| {
+            Ok(raw_arg_to_string(ctx.get_raw(0))
+                .and_then(|s| parse_mysql_datetime(&s))
+                .map(|dt| {
+                    let doy = days_from_civil(dt.year, dt.month.max(1), dt.day.max(1))
+                        - days_from_civil(dt.year, 1, 1);
+                    SqliteValue::Integer((doy / 7) + 1)
+                })
+                .unwrap_or(SqliteValue::Null))
+        });
+        let _ = conn.create_scalar_function("YEARWEEK", arity, det, |ctx| {
+            Ok(raw_arg_to_string(ctx.get_raw(0))
+                .and_then(|s| parse_mysql_datetime(&s))
+                .map(|dt| {
+                    let doy = days_from_civil(dt.year, dt.month.max(1), dt.day.max(1))
+                        - days_from_civil(dt.year, 1, 1);
+                    let w = (doy / 7) + 1;
+                    SqliteValue::Integer(dt.year * 100 + w)
+                })
+                .unwrap_or(SqliteValue::Null))
+        });
+    }
+    let _ = conn.create_scalar_function("STR_TO_DATE", 2, det, |ctx| {
+        let (Some(s), Some(fmt)) = (raw_arg_to_string(ctx.get_raw(0)), raw_arg_to_string(ctx.get_raw(1))) else {
+            return Ok(SqliteValue::Null);
+        };
+        Ok(parse_str_to_date(&s, &fmt)
+            .map(SqliteValue::Text)
+            .unwrap_or(SqliteValue::Null))
+    });
+    let _ = conn.create_scalar_function("INET_ATON", 1, det, |ctx| {
+        let Some(ip_str) = raw_arg_to_string(ctx.get_raw(0)) else {
+            return Ok(SqliteValue::Null);
+        };
+        let Ok(ip) = ip_str.trim().parse::<std::net::Ipv4Addr>() else {
+            return Ok(SqliteValue::Null);
+        };
+        Ok(SqliteValue::Integer(u32::from(ip) as i64))
+    });
+    let _ = conn.create_scalar_function("INET_NTOA", 1, det, |ctx| {
+        let Some(n) = raw_arg_to_f64(ctx.get_raw(0)) else {
+            return Ok(SqliteValue::Null);
+        };
+        if n < 0.0 || n > (u32::MAX as f64) {
+            return Ok(SqliteValue::Null);
+        }
+        let ip = std::net::Ipv4Addr::from(n as u32);
+        Ok(SqliteValue::Text(ip.to_string()))
+    });
+    let _ = conn.create_scalar_function("CRC32", 1, det, |ctx| {
+        let Some(s) = raw_arg_to_string(ctx.get_raw(0)) else {
+            return Ok(SqliteValue::Null);
+        };
+        Ok(SqliteValue::Integer(crc32_ieee(s.as_bytes()) as i64))
+    });
+    let _ = conn.create_scalar_function("TRUNCATE", 2, det, |ctx| {
+        let (Some(v), Some(d)) = (raw_arg_to_f64(ctx.get_raw(0)), raw_arg_to_f64(ctx.get_raw(1))) else {
+            return Ok(SqliteValue::Null);
+        };
+        let factor = 10f64.powi((d as i32).clamp(-15, 15));
+        Ok(SqliteValue::Real((v * factor).trunc() / factor))
+    });
+    let _ = conn.create_scalar_function("FORMAT", 2, det, |ctx| {
+        let (Some(v), Some(d)) = (raw_arg_to_f64(ctx.get_raw(0)), raw_arg_to_f64(ctx.get_raw(1))) else {
+            return Ok(SqliteValue::Null);
+        };
+        let dec = (d as i64).clamp(0, 10) as usize;
+        Ok(SqliteValue::Text(format_number_with_commas(v, dec)))
+    });
+    let _ = conn.create_scalar_function("UNHEX", 1, det, |ctx| {
+        let Some(s) = raw_arg_to_string(ctx.get_raw(0)) else {
+            return Ok(SqliteValue::Null);
+        };
+        let trimmed = s.trim();
+        if trimmed.len() % 2 != 0 {
+            return Ok(SqliteValue::Null);
+        }
+        let mut bytes = Vec::with_capacity(trimmed.len() / 2);
+        for pair in trimmed.as_bytes().chunks_exact(2) {
+            let Ok(h) = std::str::from_utf8(pair) else {
+                return Ok(SqliteValue::Null);
+            };
+            let Ok(b) = u8::from_str_radix(h, 16) else {
+                return Ok(SqliteValue::Null);
+            };
+            bytes.push(b);
+        }
+        Ok(SqliteValue::Blob(bytes))
+    });
+    let _ = conn.create_scalar_function("MID", 3, det, |ctx| {
+        let (Some(s), Some(pos), Some(len)) = (
+            raw_arg_to_string(ctx.get_raw(0)),
+            raw_arg_to_f64(ctx.get_raw(1)),
+            raw_arg_to_f64(ctx.get_raw(2)),
+        ) else {
+            return Ok(SqliteValue::Null);
+        };
+        let chars: Vec<char> = s.chars().collect();
+        let p = pos as i64;
+        let start = if p > 0 {
+            (p - 1) as usize
+        } else if p < 0 {
+            chars.len().saturating_sub((-p) as usize)
+        } else {
+            return Ok(SqliteValue::Text(String::new()));
+        };
+        let take = (len as i64).max(0) as usize;
+        let out: String = chars.into_iter().skip(start).take(take).collect();
+        Ok(SqliteValue::Text(out))
+    });
+    let _ = conn.create_scalar_function("ELT", -1, det, |ctx| {
+        if ctx.len() < 2 {
+            return Ok(SqliteValue::Null);
+        }
+        let Some(n) = raw_arg_to_f64(ctx.get_raw(0)) else {
+            return Ok(SqliteValue::Null);
+        };
+        let idx = n as i64;
+        if idx < 1 || (idx as usize) >= ctx.len() {
+            return Ok(SqliteValue::Null);
+        }
+        Ok(raw_arg_to_string(ctx.get_raw(idx as usize))
+            .map(SqliteValue::Text)
+            .unwrap_or(SqliteValue::Null))
+    });
+}
+
+fn parse_tz_offset_secs(tz: &str) -> i64 {
+    let t = tz.trim();
+    if t.eq_ignore_ascii_case("UTC")
+        || t.eq_ignore_ascii_case("GMT")
+        || t.eq_ignore_ascii_case("SYSTEM")
+        || t == "Z"
+    {
+        return 0;
+    }
+    // Common IANA shortcuts (Indonesia + common global)
+    match t {
+        "Asia/Jakarta" | "Asia/Bangkok" | "WIB" => return 7 * 3600,
+        "Asia/Makassar" | "Asia/Singapore" | "WITA" => return 8 * 3600,
+        "Asia/Jayapura" | "Asia/Tokyo" | "WIT" => return 9 * 3600,
+        _ => {}
+    }
+    let sign = if t.starts_with('-') { -1i64 } else { 1i64 };
+    let body = t.trim_start_matches(['+', '-']);
+    let parts: Vec<&str> = body.split(':').collect();
+    let h: i64 = parts.first().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let m: i64 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    sign * (h * 3600 + m * 60)
+}
+
+fn parse_str_to_date(s: &str, fmt: &str) -> Option<String> {
+    if let Some(dt) = parse_mysql_datetime(s) {
+        return Some(format_dt(dt));
+    }
+    // Extract digits in order of format tokens (%Y, %y, %m, %d, %H, %i, %s)
+    let nums: Vec<i64> = s
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| p.parse::<i64>().ok())
+        .collect();
+    let mut year = 1970i64;
+    let mut month = 1u32;
+    let mut day = 1u32;
+    let mut hour = 0u32;
+    let mut min = 0u32;
+    let mut sec = 0u32;
+    let mut ni = 0usize;
+    let mut chars = fmt.chars();
+    let mut has_time = false;
+    while let Some(ch) = chars.next() {
+        if ch == '%' {
+            if let Some(spec) = chars.next() {
+                if let Some(&val) = nums.get(ni) {
+                    match spec {
+                        'Y' => { year = val; ni += 1; }
+                        'y' => { year = if val >= 70 { 1900 + val } else { 2000 + val }; ni += 1; }
+                        'm' | 'c' => { month = val as u32; ni += 1; }
+                        'd' | 'e' => { day = val as u32; ni += 1; }
+                        'H' | 'k' | 'h' | 'I' => { hour = val as u32; has_time = true; ni += 1; }
+                        'i' => { min = val as u32; has_time = true; ni += 1; }
+                        's' | 'S' => { sec = val as u32; has_time = true; ni += 1; }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    if ni == 0 {
+        return None;
+    }
+    if has_time {
+        Some(format!("{year:04}-{month:02}-{day:02} {hour:02}:{min:02}:{sec:02}"))
+    } else {
+        Some(format!("{year:04}-{month:02}-{day:02}"))
+    }
+}
+
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            if crc & 1 != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    !crc
+}
+
+fn format_number_with_commas(v: f64, decimals: usize) -> String {
+    let raw = format!("{:.*}", decimals, v);
+    let (neg, rest) = match raw.strip_prefix('-') {
+        Some(r) => ("-", r),
+        None => ("", raw.as_str()),
+    };
+    let (int_part, frac_part) = match rest.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (rest, None),
+    };
+    let mut grouped = String::new();
+    for (idx, ch) in int_part.chars().rev().enumerate() {
+        if idx > 0 && idx % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    let int_fmt: String = grouped.chars().rev().collect();
+    match frac_part {
+        Some(f) => format!("{neg}{int_fmt}.{f}"),
+        None => format!("{neg}{int_fmt}"),
+    }
 }

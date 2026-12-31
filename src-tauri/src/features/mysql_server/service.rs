@@ -829,4 +829,274 @@ mod tests {
         let _ = handle.await;
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    #[tokio::test]
+    async fn woocommerce_and_elementor_compatibility_end_to_end() {
+        let tmp = std::env::temp_dir().join(format!(
+            "rpl_wc_elementor_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+
+        let (port, shutdown_tx, handle) =
+            spawn_test_mysql_server(tmp.clone(), "root", "").await;
+
+        let opts = OptsBuilder::default()
+            .ip_or_hostname("127.0.0.1")
+            .tcp_port(port)
+            .user(Some("root"))
+            .pass(Some(""));
+        let mut conn = Conn::new(opts).await.expect("connect");
+
+        conn.query_drop("CREATE DATABASE `shop`").await.expect("create shop db");
+        conn.query_drop("USE `shop`").await.expect("use shop db");
+
+        // 1. WooCommerce + Action Scheduler + Elementor core tables
+        conn.query_drop(
+            "CREATE TABLE wp_postmeta (
+                meta_id bigint(20) unsigned NOT NULL auto_increment,
+                post_id bigint(20) unsigned NOT NULL default '0',
+                meta_key varchar(255) default NULL,
+                meta_value longtext,
+                PRIMARY KEY (meta_id),
+                KEY post_id (post_id),
+                KEY meta_key (meta_key(191))
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci",
+        )
+        .await
+        .expect("create wp_postmeta");
+
+        conn.query_drop(
+            "CREATE TABLE wp_wc_product_meta_lookup (
+                product_id bigint(20) NOT NULL,
+                sku varchar(100) NULL default '',
+                min_price decimal(19,4) NULL default NULL,
+                max_price decimal(19,4) NULL default NULL,
+                stock_status varchar(100) NULL default 'instock',
+                PRIMARY KEY (product_id),
+                KEY min_max_price (min_price, max_price)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        )
+        .await
+        .expect("create wp_wc_product_meta_lookup");
+
+        conn.query_drop(
+            "CREATE TABLE wp_woocommerce_sessions (
+                session_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                session_key char(32) NOT NULL,
+                session_value longtext NOT NULL,
+                session_expiry bigint(20) unsigned NOT NULL,
+                PRIMARY KEY (session_id),
+                UNIQUE KEY session_key (session_key)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        )
+        .await
+        .expect("create wp_woocommerce_sessions");
+
+        conn.query_drop(
+            "CREATE TABLE wp_actionscheduler_actions (
+                action_id bigint(20) unsigned NOT NULL auto_increment,
+                hook varchar(191) NOT NULL,
+                status varchar(20) NOT NULL,
+                scheduled_date_gmt datetime NULL default '0000-00-00 00:00:00',
+                PRIMARY KEY (action_id),
+                KEY hook (hook(191))
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        )
+        .await
+        .expect("create wp_actionscheduler_actions");
+
+        conn.query_drop(
+            "CREATE TABLE wp_actionscheduler_logs (
+                log_id bigint(20) unsigned NOT NULL auto_increment,
+                action_id bigint(20) unsigned NOT NULL,
+                message text NOT NULL,
+                PRIMARY KEY (log_id),
+                KEY action_id (action_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        )
+        .await
+        .expect("create wp_actionscheduler_logs");
+
+        conn.query_drop(
+            "CREATE TABLE wp_e_events (
+                id bigint(20) unsigned auto_increment primary key,
+                event_data text null,
+                created_at datetime not null
+            ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci",
+        )
+        .await
+        .expect("create wp_e_events");
+
+        // 2. Elementor INFORMATION_SCHEMA.TABLES existence check with COUNT(*) & TABLE_NAME filter
+        let exists_cnt: Option<i64> = conn
+            .query_first(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'shop' AND table_name = 'wp_e_events'",
+            )
+            .await
+            .expect("info_schema count existing");
+        assert_eq!(exists_cnt, Some(1));
+
+        let missing_cnt: Option<i64> = conn
+            .query_first(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'shop' AND table_name = 'wp_e_nonexistent'",
+            )
+            .await
+            .expect("info_schema count missing");
+        assert_eq!(missing_cnt, Some(0));
+
+        // 3. WooCommerce cart REPLACE INTO
+        conn.query_drop(
+            "REPLACE INTO wp_woocommerce_sessions (session_key, session_value, session_expiry) VALUES ('abc123', 'cart_v1', 999999)",
+        )
+        .await
+        .expect("replace session 1");
+        conn.query_drop(
+            "REPLACE INTO wp_woocommerce_sessions (session_key, session_value, session_expiry) VALUES ('abc123', 'cart_v2', 999999)",
+        )
+        .await
+        .expect("replace session 2");
+        let sess_val: Option<String> = conn
+            .query_first("SELECT session_value FROM wp_woocommerce_sessions WHERE session_key = 'abc123'")
+            .await
+            .expect("select session");
+        assert_eq!(sess_val.as_deref(), Some("cart_v2"));
+
+        // 4. WooCommerce INSERT ... SELECT ... ON DUPLICATE KEY UPDATE
+        conn.query_drop(
+            "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (101, '_price', '49500.50'), (102, '_price', '120000.00')",
+        )
+        .await
+        .expect("seed postmeta");
+        conn.query_drop(
+            "INSERT INTO wp_wc_product_meta_lookup (product_id, sku)
+             SELECT post_id, CONCAT('SKU-', post_id) FROM wp_postmeta
+             ON DUPLICATE KEY UPDATE sku = VALUES(sku)",
+        )
+        .await
+        .expect("insert select odku");
+
+        // 5. WooCommerce UPDATE ... INNER JOIN ... SET ... with CAST(... AS DECIMAL(10,2))
+        conn.query_drop(
+            "UPDATE wp_wc_product_meta_lookup lookup
+             INNER JOIN wp_postmeta meta ON lookup.product_id = meta.post_id
+             SET lookup.min_price = CAST(meta.meta_value AS DECIMAL(10,2)),
+                 lookup.max_price = CAST(meta.meta_value AS DECIMAL(10,2))
+             WHERE meta.meta_key = '_price'",
+        )
+        .await
+        .expect("update inner join");
+        let prices: Vec<(i64, f64)> = conn
+            .query(
+                "SELECT product_id, min_price FROM wp_wc_product_meta_lookup
+                 WHERE CAST(min_price AS UNSIGNED) >= 49000 && stock_status <=> 'instock'
+                 ORDER BY product_id ASC",
+            )
+            .await
+            .expect("select updated lookup");
+        assert_eq!(prices, vec![(101, 49500.5), (102, 120000.0)]);
+
+        // 6. Action Scheduler SELECT ... FOR UPDATE SKIP LOCKED
+        conn.query_drop(
+            "INSERT INTO wp_actionscheduler_actions (hook, status, scheduled_date_gmt) VALUES ('wc_send_email', 'pending', '2026-05-01 08:00:00')",
+        )
+        .await
+        .expect("insert action");
+        let pending_ids: Vec<i64> = conn
+            .query(
+                "SELECT action_id FROM wp_actionscheduler_actions
+                 WHERE status = 'pending'
+                 ORDER BY scheduled_date_gmt ASC
+                 LIMIT 25 FOR UPDATE SKIP LOCKED",
+            )
+            .await
+            .expect("select for update skip locked");
+        assert_eq!(pending_ids, vec![1]);
+
+        // 7. Action Scheduler DELETE alias FROM t1 alias LEFT JOIN t2 ON ... WHERE ...
+        conn.query_drop(
+            "INSERT INTO wp_actionscheduler_logs (action_id, message) VALUES (1, 'ok'), (999, 'orphan')",
+        )
+        .await
+        .expect("insert logs");
+        conn.query_drop(
+            "DELETE logs FROM wp_actionscheduler_logs logs
+             LEFT JOIN wp_actionscheduler_actions actions ON actions.action_id = logs.action_id
+             WHERE actions.action_id IS NULL",
+        )
+        .await
+        .expect("delete left join");
+        let remaining_logs: Vec<i64> = conn
+            .query("SELECT action_id FROM wp_actionscheduler_logs")
+            .await
+            .expect("select remaining logs");
+        assert_eq!(remaining_logs, vec![1]);
+
+        // 8. WooCommerce Analytics & Geolocation functions + CONVERT + SUBSTRING FROM FOR
+        let analytics: Option<(String, i64, i64, String, String, i64, String)> = conn
+            .query_first(
+                "SELECT
+                    CONVERT_TZ('2026-05-01 01:00:00', '+00:00', '+07:00'),
+                    TIMESTAMPDIFF(HOUR, '2026-05-01 01:00:00', '2026-05-01 09:30:00'),
+                    QUARTER('2026-05-01'),
+                    LAST_DAY('2024-02-10'),
+                    FORMAT(1250000.5, 2),
+                    INET_ATON('192.168.1.1'),
+                    SUBSTRING(CONVERT('WooCommerce' USING utf8mb4) FROM 1 FOR 3)",
+            )
+            .await
+            .expect("wc analytics funcs");
+        assert_eq!(
+            analytics,
+            Some((
+                "2026-05-01 08:00:00".to_string(),
+                8,
+                2,
+                "2024-02-29".to_string(),
+                "1,250,000.50".to_string(),
+                3232235777,
+                "Woo".to_string(),
+            ))
+        );
+
+        let ip_back: Option<String> = conn
+            .query_first("SELECT INET_NTOA(3232235777)")
+            .await
+            .expect("inet_ntoa");
+        assert_eq!(ip_back.as_deref(), Some("192.168.1.1"));
+
+        // 9. Multi-action ALTER TABLE (ADD COLUMN + ADD INDEX + DROP INDEX in one query)
+        conn.query_drop(
+            "ALTER TABLE wp_wc_product_meta_lookup ADD COLUMN rating_count INT DEFAULT 0, ADD INDEX idx_rating (rating_count), DROP INDEX idx_rating",
+        )
+        .await
+        .expect("multi-action alter table");
+
+        // 10. Elementor large JSON (_elementor_data ~300 KB) roundtrip over TCP
+        let big_payload = format!(
+            r#"{{"elType":"section","title":"Beranda","padding":"{}"}}"#,
+            "A".repeat(300_000)
+        );
+        conn.exec_drop(
+            "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (?, ?, ?)",
+            (200i64, "_elementor_data", &big_payload),
+        )
+        .await
+        .expect("insert large elementor json");
+        let extracted_type: Option<String> = conn
+            .query_first(
+                "SELECT meta_value->>'$.elType' FROM wp_postmeta WHERE post_id = 200 AND meta_key = '_elementor_data'",
+            )
+            .await
+            .expect("extract elementor json");
+        assert_eq!(extracted_type.as_deref(), Some("section"));
+
+        let _ = conn.disconnect().await;
+        let _ = shutdown_tx.send(true);
+        let _ = handle.await;
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
