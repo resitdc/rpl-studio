@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { Copy, Database, FolderOpen, Plus, Trash2, Zap } from 'lucide-react';
 import { Button, Modal, Select } from '@/components/ui';
-import { commandRegistry } from '@/core/commands';
 import { isTauriRuntime } from '@/core/ipc';
 import { cn } from '@/utils/cn';
 import {
@@ -130,7 +129,7 @@ function ConnectionModalInner({
   useEffect(() => {
     let active = true;
     void getEmbeddedMysqlPresetIpc().then((preset) => {
-      if (active && preset?.enabled) {
+      if (active && preset?.enabled && preset.running) {
         setLocalMysql(preset);
       }
     });
@@ -292,41 +291,23 @@ function ConnectionModalInner({
           </Select>
         </div>
 
-        {engine === 'mysql' && localMysql ? (
+        {engine === 'mysql' && localMysql?.running ? (
           <div className={styles.localMysqlBanner}>
             <div className={styles.localMysqlInfo}>
               <Database size={15} className={styles.localMysqlIcon} />
               <div className={styles.localMysqlText}>
                 <div className={styles.localMysqlHeader}>
                   <strong>MySQL Lokal</strong>
-                  <span
-                    className={cn(
-                      styles.localMysqlBadge,
-                      localMysql.running
-                        ? styles.localMysqlBadgeOn
-                        : styles.localMysqlBadgeOff,
-                    )}
-                  >
-                    {localMysql.running ? 'Aktif' : 'Berhenti'} · :{localMysql.port}
+                  <span className={cn(styles.localMysqlBadge, styles.localMysqlBadgeOn)}>
+                    Aktif · :{localMysql.port}
                   </span>
                 </div>
                 <span>
-                  {localMysql.running
-                    ? 'Langsung isi host, port, username & password secara otomatis.'
-                    : 'Nyalakan dulu server di Kelola MySQL sebelum tes koneksi.'}
+                  Langsung isi host, port, username &amp; password secara otomatis.
                 </span>
               </div>
             </div>
             <div className={styles.localMysqlBtns}>
-              {!localMysql.running ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void commandRegistry.execute('mysql.openManager')}
-                >
-                  Kelola
-                </Button>
-              ) : null}
               <Button
                 variant="secondary"
                 size="sm"
