@@ -193,6 +193,8 @@ git push origin v0.0.4
 ```
 
 > **Android Signing**: agar APK rilis bisa di-update tanpa perlu uninstall versi lama, pastikan secret `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, dan `KEY_PASSWORD` sudah terisi di **GitHub Settings → Secrets and variables → Actions**.
+>
+> **Microsoft Store (MSIX)**: workflow `build-windows.yml` otomatis membuat paket `.msix` (tersimpan di GitHub Actions Artifact `rpl-studio-windows-msix`) yang siap diunggah ke Partner Center. Setelah reservasi nama aplikasi di Partner Center, isi Repository Variables `MSIX_PACKAGE_NAME`, `MSIX_PUBLISHER`, dan `MSIX_PUBLISHER_DISPLAY_NAME` di **GitHub Settings → Secrets and variables → Actions → Variables**.
 
 ---
 
@@ -203,16 +205,9 @@ git push origin v0.0.4
 
 ---
 
-## Code signing policy
+## Kebijakan Privasi
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-### Team roles and members
-- **Committers and reviewers**: Restu Dwi Cahyo ([@resitdc](https://github.com/resitdc))
-- **Approvers**: Restu Dwi Cahyo ([@resitdc](https://github.com/resitdc))
-
-### Privacy policy
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+Aplikasi ini tidak mengirim informasi apa pun ke sistem jaringan lain kecuali jika secara eksplisit diminta oleh pengguna (misalnya mengunduh runtime, menggunakan Postman Lite, Rakoda Room, atau Antigravity AI).
 
 ---
 

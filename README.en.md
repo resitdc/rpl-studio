@@ -193,6 +193,8 @@ git push origin v0.0.4
 ```
 
 > **Android Signing**: to allow in-place APK upgrades without uninstalling previous versions, set `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` under **GitHub Settings → Secrets and variables → Actions**.
+>
+> **Microsoft Store (MSIX)**: `build-windows.yml` automatically produces an unsigned `.msix` package (uploaded as the `rpl-studio-windows-msix` workflow artifact) ready for Microsoft Partner Center ingestion (where Microsoft automatically signs it). After reserving the app in Partner Center, set Repository Variables `MSIX_PACKAGE_NAME`, `MSIX_PUBLISHER`, and `MSIX_PUBLISHER_DISPLAY_NAME` under **GitHub Settings → Secrets and variables → Actions → Variables**.
 
 ---
 
@@ -203,15 +205,8 @@ git push origin v0.0.4
 
 ---
 
-## Code signing policy
+## Privacy Policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-### Team roles and members
-- **Committers and reviewers**: Restu Dwi Cahyo ([@resitdc](https://github.com/resitdc))
-- **Approvers**: Restu Dwi Cahyo ([@resitdc](https://github.com/resitdc))
-
-### Privacy policy
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
 ---
